@@ -25,7 +25,7 @@ Las capas son módulos de la misma biblioteca; no son microservicios ni agentes 
 | Capa | Implementación | Artefacto | Garantía y responsabilidad |
 | --- | --- | --- | --- |
 | 1. Contexto | `context.py` | `ContextBundle` | Conserva afirmación original, fuentes, hashes, revisiones externas, rutas y coordenadas disponibles. No garantiza suficiencia ni verdad externa. |
-| 2. Interpretación | `task_interpretation.py` | `TaskSpec` | Captura objetivos con sujeto, predicado, valor, polaridad, revisión, condiciones y alcance. La equivalencia con la afirmación original pertenece a la LLM. |
+| 2. Interpretación | `task_interpretation.py` | `TaskSpec` | Captura objetivos con sujeto, predicado, valor, polaridad, revisión, condiciones y alcance, y calcula `claim_coverage`: qué palabras de contenido de la afirmación no cita ningún `original_quote`. La equivalencia con la afirmación original pertenece a la LLM; la cobertura es mecánica, no una revisión semántica. |
 | 3. Premisas | `premise_builder.py` | `PremiseSet` | Distingue cita, extracción normalizada, presencia en diff e interpretación del modelo. Guarda lo admitido y rechazado. Una cita auténtica no certifica cualquier lectura del modelo. |
 | 4. Síntesis | `plan_synthesis.py` | `DerivationPlan` | La LLM conecta premisas y operaciones para cada objetivo; declara carencias y operaciones propuestas. La pertinencia de la composición pertenece al modelo. |
 | 5. Núcleo | `verification_core.py` | `VerificationReceipt` | Recomprueba referencias, dependencias, tipos, unidades, reglas, condiciones y ejecución. Compara con objetivos estructurados; no interpreta la afirmación original. |
@@ -71,7 +71,7 @@ El modelo puede equivocarse al elegir un objetivo, una premisa o una composició
 | `derivation_status` | `valid`, `invalid`, `incomplete`, `not_run` |
 | `formal_comparison` | `satisfied`, `contradicted`, `undetermined`, `not_evaluated` |
 
-El recibo agregado conserva objetivos, comprobaciones de evidencia, pasos recalculados, supuestos, carencias y errores. `semantic_coverage` permanece `not_assessed`: contar objetivos cubiertos no demuestra que la LLM no haya omitido una cláusula de la petición.
+El recibo agregado conserva objetivos, comprobaciones de evidencia, pasos recalculados, supuestos, carencias y errores. `semantic_coverage` permanece `not_assessed`: contar objetivos cubiertos no demuestra que la LLM no haya omitido una cláusula de la petición. Lo que sí se registra es la cobertura mecánica de la capa 2 (`TaskSpec.payload.claim_coverage`): tramos de la afirmación que ningún objetivo cita. Se devuelven como `UNCOVERED_CLAIM_SPANS` en la reparación (la LLM puede reinterpretar de forma explícita o justificarlos en `ambiguities`), la decisión los muestra junto al resultado formal y una `ActionPolicy` exige por defecto cobertura completa para autorizar (`require_full_claim_coverage`). Una cobertura completa no certifica que cada objetivo interprete bien su fragmento.
 
 La tarea queda fijada durante la reparación del plan. Una reinterpretación debe ser explícita, genera otro artefacto e invalida sus dependencias sin ampliar el presupuesto. Un intento fallido no reutiliza un recibo exitoso de otro intento.
 

@@ -1,9 +1,42 @@
 """Layer 2: capture the model's interpretation; never certify its semantic fidelity."""
 from __future__ import annotations
 from typing import Any, Mapping
+import re
 from .contracts import ContextBundle, TaskSpec, ContractError
+from .reconstruction import content_tokens
 
-TASK_VERSION='task-1'
+TASK_VERSION='task-2'
+COVERAGE_METHOD='original_quote_span_union-1'
+
+
+def claim_coverage(claim: str, goals) -> dict:
+    """Mechanical coverage of the original claim by the goals' original_quote spans.
+
+    It reports which content words of the claim are not assigned to any goal. It does not judge
+    whether a goal interprets its quote correctly: semantic review remains not_assessed.
+    """
+    covered=[False]*len(claim)
+    for g in goals:
+        q=g['original_quote'];start=claim.find(q)
+        while start>=0:
+            for i in range(start,start+len(q)):covered[i]=True
+            start=claim.find(q,start+1)
+    words=[(m.start(),m.end()) for m in re.finditer(r'\w(?:[\w.\-/]*\w)?',claim) if content_tokens(m.group(0))]
+    uncovered=[(a,b) for a,b in words if not all(covered[a:b])]
+    spans=[]
+    for a,b in uncovered:
+        if spans:
+            gap_start=spans[-1][1]
+            gap_words=re.findall(r'\w(?:[\w.\-/]*\w)?',claim[gap_start:a])
+            if not any(covered[gap_start:a]) and not any(content_tokens(w) for w in gap_words):
+                spans[-1]=(spans[-1][0],b);continue
+        spans.append((a,b))
+    return dict(method=COVERAGE_METHOD,
+                content_words=len(words),covered_content_words=len(words)-len(uncovered),
+                coverage_ratio=round((len(words)-len(uncovered))/len(words),4) if words else 1.0,
+                uncovered_spans=[dict(text=claim[a:b],start=a,end=b) for a,b in spans],
+                complete=not uncovered,
+                meaning='Content words of the original claim not quoted by any goal; not a semantic assessment')
 
 
 def capture_task(raw: Any, context: ContextBundle, producer: Mapping[str,Any]) -> TaskSpec:
@@ -36,6 +69,7 @@ def capture_task(raw: Any, context: ContextBundle, producer: Mapping[str,Any]) -
         goals.append({k:g.get(k,default) for k,default in dict(goal_id=None,subject=None,predicate=None,value=None,
                       unit=None,polarity=1,revision='source',scope={},conditions=[],kind=kind,original_quote=None).items()})
     return TaskSpec.create(dict(goals=goals,ambiguities=raw.get('ambiguities',[]),
+                                claim_coverage=claim_coverage(claim,goals),
                                 semantic_responsibility='model',semantic_review='not_assessed',
                                 coverage_meaning='Model-declared goals; completeness relative to original text is not certified'),
                            producer={**producer,'component':'interpretation','version':TASK_VERSION},parents=[context])

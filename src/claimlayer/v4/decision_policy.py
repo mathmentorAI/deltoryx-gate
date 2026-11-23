@@ -16,11 +16,12 @@ class ActionPolicy:
     accept_model_interpretation: bool
     context_digest: str
     pass_min_grade: str = 'B'
+    require_full_claim_coverage: bool = True
 
     def __post_init__(self):
         if not all(isinstance(v,str) and v.strip() for v in (self.policy_id,self.version,self.operation_id,self.payload_digest,self.context_digest)):
             raise ValueError('An action policy must identify policy, version, operation and payload digest')
-        if type(self.accept_model_interpretation) is not bool or self.pass_min_grade not in GRADES:
+        if type(self.accept_model_interpretation) is not bool or type(self.require_full_claim_coverage) is not bool or self.pass_min_grade not in GRADES:
             raise ValueError('Invalid action policy')
 
 
@@ -28,6 +29,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
            action_policy: ActionPolicy | None = None, operation: Mapping[str,Any] | None = None,
            infrastructure: bool = False) -> DecisionReceipt:
     vp=verification.payload;goals=vp.get('goals',[]);reasons=[]
+    coverage=(task.payload.get('claim_coverage') if task is not None else None) or {}
     disposition='INFORM';authorized=False;scope='report'
     dependencies_current=verification.depends_on(context) and (task is None or verification.depends_on(task))
     if not dependencies_current:
@@ -45,6 +47,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         if not goals or any(g['formal_comparison']!='satisfied' for g in goals):reasons.append('ACTION_REQUIRES_ALL_GOALS_SATISFIED')
         if any(not g.get('reliability') or not grade_at_least(g['reliability']['grade'],action_policy.pass_min_grade) for g in goals):
             reasons.append('EXECUTION_GRADE_BELOW_POLICY')
+        if action_policy.require_full_claim_coverage and not coverage.get('complete',False):
+            reasons.append('CLAIM_COVERAGE_INCOMPLETE')
         authorized=not reasons;disposition='PASS' if authorized else 'ESCALATE'
         if authorized:reasons.append('EXPLICIT_ACTION_POLICY_SATISFIED')
     payload=dict(disposition=disposition,authorized=authorized,scope=scope,reasons=reasons,
@@ -52,7 +56,10 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                  operation_digest=digest(operation) if operation is not None else None,
                  context_digest=context.content_digest,verification_digest=verification.content_digest,
                  interpretation='model_proposed' if task is not None else 'not_available',
-                 presentation='Formal result for the model-structured goals and explicit premises; original-language interpretation is not certified by the core')
+                 claim_coverage=dict(complete=coverage.get('complete'),coverage_ratio=coverage.get('coverage_ratio'),
+                                     uncovered_spans=[sp['text'] for sp in coverage.get('uncovered_spans',[])]) if coverage else None,
+                 presentation=('Formal result for the model-structured goals and explicit premises; original-language interpretation is not certified by the core'
+                               + (f"; parts of the claim not covered by any goal: {[sp['text'] for sp in coverage.get('uncovered_spans',[])]}" if coverage.get('uncovered_spans') else '')))
     return DecisionReceipt.create(payload,producer=dict(component='decision_policy',version='policy-1'),
                                    parents=[context,verification]+([task] if task else []))
 

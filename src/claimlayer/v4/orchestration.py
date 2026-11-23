@@ -66,6 +66,12 @@ class ClaimVerifier:
                 vp=verification.payload
                 issues=[*premises.payload['rejected'],*vp['issues'],*[i for g in vp['goals'] for i in g['issues']]]
                 issues=list({canonical(i):i for i in issues}.values())
+                cov=task.payload.get('claim_coverage') or {}
+                if cov.get('uncovered_spans'):
+                    issues.append(problem('UNCOVERED_CLAIM_SPANS','Parts of the original claim are not quoted by any goal',
+                                          stage='interpretation',detected_by='task_capture',repair_owner='interpretation',
+                                          uncovered_spans=[sp['text'] for sp in cov['uncovered_spans']],
+                                          required_change='Represent these parts as goals (reinterpretation=true) or state why they are out of scope in ambiguities'))
                 event.update(status='rejected' if vp['derivation_status']=='invalid' else 'completed',
                              issues=issues,verification=verification.to_dict(),artifacts=dict(
                                  task=task.to_dict(),premises=premises.to_dict(),plan=plan.to_dict()))

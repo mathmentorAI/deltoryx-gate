@@ -25,9 +25,15 @@ class CountDefinition:
     contains: str | None = None
     line_prefix: str | None = None
     description: str = ""
+    predicate: str | None = None
+
+    @property
+    def output_predicate(self) -> str:
+        """Structured predicate produced by count_lines under this declared definition (grade B)."""
+        return self.predicate or f"count:{self.definition_id}"
 
     def to_dict(self) -> dict[str, Any]:
-        return {"definition_id": self.definition_id, "version": self.version,
+        return {"definition_id": self.definition_id, "version": self.version, "predicate": self.output_predicate,
                 "attribute_terms": sorted(self.attribute_terms), "contains": self.contains,
                 "line_prefix": self.line_prefix, "description": self.description}
 

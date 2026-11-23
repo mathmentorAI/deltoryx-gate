@@ -57,6 +57,26 @@ def _revision_ok(actual,expected):
     return actual==expected or expected in ('source','change') or (expected=='head' and actual in ('added','context')) or (expected=='base' and actual in ('removed','context'))
 
 
+def _count_scope(details,premise,definition,docs):
+    """Qualifiers of a count that make it narrower than 'all lines of the cited subject'."""
+    scope={}
+    if details.get('structural'):
+        diff=premise.metadata.get('diff') or {}
+        if details.get('scope')=='range' and details.get('range_covers_file') is False:
+            scope['document_lines']=list(diff.get('range') or [])
+            scope['file_lines_of_side']=details.get('file_total_observed')
+        side=details.get('line_prefix')
+        if side==' ':scope['side']='context'
+    else:
+        ev=premise.evidence[0] if premise.evidence else None
+        doc=docs.get(ev.document_id) if ev is not None else None
+        whole=doc is not None and ev.start==0 and ev.end>=len(doc.text.rstrip('\n'))
+        if ev is not None and not whole:scope['source_span']=[ev.start,ev.end]
+    if details.get('contains') is not None and definition is None:
+        scope['contains']=details['contains']
+    return scope
+
+
 def _signature(node):
     return (node.subject,node.predicate,canonical(node.scope),canonical(node.conditions))
 
@@ -171,9 +191,12 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             rule=profile.declared_rules.get(str(params.get('rule_id')))
             if rule is None or (params.get('rule_version') and params['rule_version']!=rule.version):
                 raise ValueError('UNDECLARED_RULE_OR_VERSION')
+        definition=None
         if spec.name=='count_lines' and params.get('definition'):
             definition=count_defs.get(str(params['definition']))
             if definition is None:raise ValueError('UNDECLARED_COUNT_DEFINITION')
+            if params.get('contains') is not None and params['contains']!=definition.contains:
+                raise ValueError('COUNT_DEFINITION_FILTER_OVERRIDDEN')
             params.update(contains=definition.contains,definition_version=definition.version)
             if definition.line_prefix:params['line_prefix']=definition.line_prefix
         out=catalog.execute(op,pn,params,profile)
@@ -201,10 +224,20 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                 row['derivation_status']='invalid';return
             output={**output,**expected,'revision':sem[pids[0]]}
         elif spec.name=='count_lines':
-            if output.get('predicate','line_count')!='line_count' or output.get('subject',pn[0].subject)!=pn[0].subject:
-                bad('COUNT_CHANGES_MEASUREMENT','count_lines measures line_count of its cited subject',step_id=sid)
+            # The measured proposition is fixed by the core: subject of the cited source, the
+            # declared definition's predicate (or line_count), and every qualifier of what was
+            # actually counted (partial range, model-chosen filter) recorded in its scope, so a
+            # partial or filtered count can never be compared as if it were the whole subject.
+            measured_predicate=definition.output_predicate if definition is not None else 'line_count'
+            measured_scope=_count_scope(out.details,pn[0],definition,docs)
+            if output.get('predicate',measured_predicate)!=measured_predicate or output.get('subject',pn[0].subject)!=pn[0].subject:
+                bad('COUNT_CHANGES_MEASUREMENT',f'count_lines measures {measured_predicate} of its cited subject',step_id=sid)
                 row['derivation_status']='invalid';return
-            output={**output,'predicate':'line_count','subject':pn[0].subject}
+            if 'scope' in output and canonical(output['scope'])!=canonical(measured_scope):
+                bad('COUNT_SCOPE_NOT_MEASURED','The declared output scope differs from what count_lines actually measured',
+                    step_id=sid,measured_scope=measured_scope,declared_scope=output['scope'])
+                row['derivation_status']='invalid';return
+            output={**output,'predicate':measured_predicate,'subject':pn[0].subject,'scope':measured_scope}
             if out.details.get('truncated') or out.details.get('convention_sensitive'):
                 row['missing_premises'].append(dict(role='count_scope_or_convention',description='Source is truncated or newline convention is ambiguous'))
         if not output.get('subject') or not output.get('predicate'):raise ValueError('MISSING_STEP_OUTPUT_TYPE')
@@ -217,7 +250,8 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                              text=f'{spec.name}({",".join(pids)}) = {out.value}',conditions=tuple(conditions),
                              condition_status='conditional' if conditions else 'unconditional',scope=output.get('scope',{}),
                              assumptions=tuple(out.assumptions)+tuple(st.get('assumptions',[])))
-        sem[cid]=output.get('revision',goal['revision']);grade=step_grade(spec.name,proposed)
+        sem[cid]=output.get('revision',goal['revision'])
+        grade='B' if definition is not None else step_grade(spec.name,proposed)
         grades[cid]=weakest([grade,*[grades[p] for p in pids]])
         ob=VerificationObligation(f'{sid}::{spec.family}',spec.family,description=f'Check {spec.name}',parameters=params)
         graph_steps.append(InferenceStep(sid,tuple(pids),cid,spec.name,rule_id=st.get('rule_id'),

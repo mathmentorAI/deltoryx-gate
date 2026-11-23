@@ -1,0 +1,94 @@
+"""Layer 3 (premises / source binding) engineering checks: diff structure over the full patch,
+checked against an independent reference (`git diff --numstat` and the files themselves), and
+diff_presence controls. Not a product evaluation."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from claimlayer.v4.context import build_context
+from claimlayer.v4.diff_evidence import count_diff_lines, normalize_path, parse_unified_diff, path_matches
+from claimlayer.v4.premise_builder import build_premises
+from claimlayer.v4.task_interpretation import capture_task
+from _layer_fixtures import PROFILE, PRODUCER, presence
+
+BASE = {"a.txt": "".join(f"line {i}\n" for i in range(1, 31)), "b.cfg": "--remove-me\nkeep\nold tail"}
+HEAD = {"a.txt": BASE["a.txt"].replace("line 5\n", "line 5\n++counter\n+++ not a header\n").replace("line 25\n", "line 25 changed\n"),
+        "b.cfg": "keep\nnew tail\n++plus", "c.new": "x\ny\nz"}
+
+
+def _git_patch(tmp: Path):
+    for root, files in (("base", BASE), ("head", HEAD)):
+        (tmp / root).mkdir()
+        for name, txt in files.items():
+            (tmp / root / name).write_text(txt)
+    run = lambda *a: subprocess.run(["git", "diff", "--no-index", "--no-color", *a, "base", "head"], cwd=tmp,
+                                    capture_output=True, text=True).stdout
+    numstat = {}
+    for ln in run("--numstat").splitlines():
+        add, rem, path = ln.split("\t")
+        numstat[path.split("/")[-1].rstrip("}").split("=> ")[-1]] = (int(add), int(rem))
+    return run("-U3"), numstat
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git binary required for the independent reference")
+def test_structure_matches_git_numstat_and_files(tmp_path: Path) -> None:
+    patch, numstat = _git_patch(tmp_path)
+    dm = parse_unified_diff(patch)
+    for f in ("a.txt", "b.cfg", "c.new"):
+        add, rem = count_diff_lines(dm, path="head/" + f, side="+"), count_diff_lines(dm, path="head/" + f, side="-")
+        assert (add["count_git"], rem["count_git"]) == numstat[f]
+    added = [dm.lines[i].content for i in dm.file_indexes("head/a.txt", "added")]
+    assert "++counter" in added and "+++ not a header" in added            # '+++…' content is an addition
+    assert "--remove-me" in [dm.lines[i].content for i in dm.file_indexes("head/b.cfg", "removed")]
+    c = count_diff_lines(dm, path="head/c.new", side="+")
+    assert c["count_git"] == 3 and c["count_wc"] == HEAD["c.new"].count("\n") == 2
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git binary required")
+def test_truncated_hunk_is_detected(tmp_path: Path) -> None:
+    patch, _ = _git_patch(tmp_path)
+    lines = patch.split("\n")
+    cut = max(i for i, l in enumerate(lines) if l == "+y")
+    dm = parse_unified_diff("\n".join(lines[:cut + 1]))
+    c = count_diff_lines(dm, path="head/c.new", side="+")
+    assert c["truncated"] and c["truncation"][0]["declared_head"] == 3 and c["truncation"][0]["observed_head"] == 2
+
+
+DOC_A = "\n".join(["File: src/auth.py (status: modified)", "Unified diff from base to head:", "@@ -1,4 +1,4 @@",
+                   " import hashlib", "-TOKEN_TTL = 60", "+TOKEN_TTL = 3600", " def check(token):", "     return verify(token)"])
+DOC_B = "\n".join(["File: src/legacy.py (status: modified)", "Unified diff from base to head:", "@@ -1,1 +1,2 @@",
+                   " x = 1", "+TOKEN_TTL = 3600"])
+
+
+def _bind(prem: dict):
+    ctx = build_context({"a": DOC_A, "b": DOC_B}, "claim")
+    task = capture_task({"goals": [{"goal_id": "g", "original_quote": "claim", "subject": "s", "predicate": "p", "value": True}]}, ctx, PRODUCER)
+    return build_premises([prem], ctx, task, PROFILE, PRODUCER).payload
+
+
+def test_presence_admits_the_added_line_with_text_present() -> None:
+    p = _bind(presence("src/auth.py", "added", 6, 6, doc="a", text="TOKEN_TTL = 3600"))
+    assert not p["rejected"]
+    rec = p["admitted"][0]
+    assert rec["predicate"] == "text_present" and rec["value"] is True and rec["entity"] == "src/auth.py"
+
+
+@pytest.mark.parametrize("prem,code", [
+    (presence("src/auth.py", "added", 5, 5, doc="a", text="TOKEN_TTL = 60"), "DIFF_PRESENCE_SIDE_MISMATCH"),   # only in base
+    (presence("src/auth.py", "added", 5, 5, doc="b"), "DIFF_PRESENCE_FILE_MISMATCH"),                        # other file
+    (presence("src/auth.py", "added", 4, 4, doc="a", text="import hashlib"), "DIFF_PRESENCE_SIDE_MISMATCH"),  # context line
+    (presence("src/auth.py", "added", 3, 3, doc="a"), "DIFF_PRESENCE_RANGE_NOT_BODY"),                       # hunk header
+    (presence("src/auth.py", "added", 6, 6, doc="a", text="TOKEN_TTL = 7200"), "DIFF_PRESENCE_TEXT_MISMATCH"),
+])
+def test_presence_controls_are_rejected(prem: dict, code: str) -> None:
+    p = _bind(prem)
+    assert not p["admitted"] and code in p["rejected"][0]["code"]
+
+
+def test_dotted_paths_are_preserved() -> None:
+    assert normalize_path("./.claude/x.yml") == ".claude/x.yml"
+    assert not path_matches("claude/x.yml", [".claude/x.yml"])

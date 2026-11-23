@@ -10,6 +10,28 @@ from .premise_grounding import verify_premise_grounding
 from .reconstruction import premise_fidelity
 
 
+class PremiseBindingError(ValueError):
+    """Source-binding rejection that keeps each finding's code, message and detail for repair."""
+    def __init__(self, findings):
+        self.findings=[dict(code=str(f.get('code')),message=str(f.get('message') or ''),detail=f.get('detail')) for f in findings]
+        super().__init__(';'.join(f['code'] for f in self.findings))
+
+
+# Actionable repair guidance per finding code (layer 3 -> layer 4 feedback). Generic text loses the
+# reason and made repairs repeat the same defect in the 23-nov run.
+REPAIR_GUIDANCE={
+    'DIRECTION_SIGN_MISMATCH':'Offsets toward the past (before, earlier, ago, antes, hace) must be NEGATIVE numbers with direction="before"; toward the future POSITIVE with direction="after".',
+    'EVENT_VALUE_MISMATCH':'event must be words that literally appear in the cited clause, in the source language (do not translate, do not use the attribute name); widen the cited span to the whole clause if needed.',
+    'ENTITY_NOT_IN_EVIDENCE':'entity must be words that literally appear in the cited span.',
+    'ENTITY_VALUE_CLAUSE_MISMATCH':'entity and value must belong to the same clause of the cited span.',
+    'VALUE_NOT_IN_EVIDENCE':'A literal premise value must appear in the cited span; use kind=interpreted for your own reading.',
+    'SOURCE_REVISION_MISMATCH':'Copy the source revision string exactly as given, or omit the revision field.',
+    'QUOTE_NOT_FOUND_IN_SOURCE':'quote must be an exact substring of the source; or cite line_start/line_end and omit quote.',
+    'QUOTE_RANGE_MISMATCH':'When using a line range, omit quote or copy the exact source range including diff prefixes.',
+    'INVALID_LINE_RANGE':'line_start/line_end are 1-based DOCUMENT line numbers from numbered_text, with line_start <= line_end.',
+}
+
+
 def _reference(raw,doc):
     if raw.get('revision') and raw['revision']!=doc.revision:
         raise ValueError('SOURCE_REVISION_MISMATCH')
@@ -54,7 +76,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     value=raw.get('value');unit=raw.get('unit');fixed=False
     if kind=='diff_presence':
         defects,presence=verify_diff_presence(raw,doc.text,dmap,find_revision_pair(d.text for d in docs.values()))
-        if defects:raise ValueError(';'.join(d['code'] for d in defects))
+        if defects:raise PremiseBindingError(defects)
         subject=presence['file'];predicate='text_present';value=True;unit=None;fixed=True
         checks.append('diff_presence_verified')
     elif kind=='quote':
@@ -62,7 +84,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
         predicate='text_span';value=ref.quote;unit=None;fixed=True
     elif kind=='literal':
         gr=verify_premise_grounding({**raw,'quote':ref.quote,'revision':doc.revision},docs,unit_registry=registry)
-        if not gr.grounded:raise ValueError(';'.join(d.code for d in gr.defects))
+        if not gr.grounded:raise PremiseBindingError([dict(code=d.code,message=d.message,detail=d.detail) for d in gr.defects])
         value,unit=gr.normalized_value,gr.normalized_unit
         checks.extend(gr.checks_passed)
         fixed=premise_fidelity(value)=='literal'
@@ -95,8 +117,13 @@ def build_premises(raw: Any, context: ContextBundle, task: TaskSpec, profile: An
             seen.add(p.get('claim_id'))
             records.append(bind_premise(p,docs,profile.effective_unit_registry()))
         except (ValueError,TypeError,KeyError) as exc:
-            errors.append(problem(str(exc),'Premise source binding rejected',stage='premises',
-                                  detected_by='source_binding',repair_owner='premises',claim_id=p.get('claim_id') if isinstance(p,dict) else None,
-                                  required_change='When using a line range, omit quote or copy the exact source range including diff prefixes' if str(exc)=='QUOTE_RANGE_MISMATCH' else 'Repair the cited source reference or premise fields'))
+            findings=getattr(exc,'findings',None) or [dict(code=str(exc),message='',detail=None)]
+            codes=[f['code'].split(':')[0] for f in findings]
+            guidance=[REPAIR_GUIDANCE[c] for c in dict.fromkeys(codes) if c in REPAIR_GUIDANCE]
+            errors.append(problem(str(exc),'; '.join(f['message'] for f in findings if f['message']) or 'Premise source binding rejected',
+                                  stage='premises',detected_by='source_binding',repair_owner='premises',
+                                  claim_id=p.get('claim_id') if isinstance(p,dict) else None,
+                                  findings=findings,
+                                  required_change=' '.join(guidance) or 'Repair the cited source reference or premise fields'))
     return PremiseSet.create(dict(proposed=raw,admitted=records,rejected=errors),
                              producer={**producer,'component':'premises','version':'premises-1'},parents=[context,task])

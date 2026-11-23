@@ -92,3 +92,16 @@ def test_presence_controls_are_rejected(prem: dict, code: str) -> None:
 def test_dotted_paths_are_preserved() -> None:
     assert normalize_path("./.claude/x.yml") == ".claude/x.yml"
     assert not path_matches("claude/x.yml", [".claude/x.yml"])
+
+
+def test_rejection_keeps_the_specific_reason_for_repair() -> None:
+    ctx = build_context({"d": "Hoy es lunes y la entrega venció dos días antes."}, "La entrega venció el viernes.")
+    task = capture_task({"goals": [{"goal_id": "g", "original_quote": "La entrega venció el viernes", "subject": "entrega",
+                                    "predicate": "día", "value": "viernes"}]}, ctx, PRODUCER)
+    p = build_premises([{"claim_id": "p2", "kind": "literal", "document_id": "d", "quote": "la entrega venció dos días antes",
+                         "entity": "entrega", "event": "venció", "value": 2, "unit": "calendar_days", "direction": "before",
+                         "anchor_reference": "hoy"}], ctx, task, PROFILE, PRODUCER).payload
+    rej = p["rejected"][0]
+    assert "DIRECTION_SIGN_MISMATCH" in rej["code"]
+    assert "NEGATIVE" in rej["required_change"] and rej["findings"][0]["message"]
+    assert rej["message"] != "Premise source binding rejected"

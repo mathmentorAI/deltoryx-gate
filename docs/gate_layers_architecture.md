@@ -66,9 +66,11 @@ El modelo puede equivocarse al elegir un objetivo, una premisa o una composició
 
 ## Prompt de síntesis vigente
 
-`gate-layers-planner-5` muestra `file` y `side` en las premisas `diff_presence`, y sitúa `proposed_operations` antes de `plans` en el nivel superior. El ejemplo de «extend VM tests» separa la presencia textual comprobable de la petición completa y de cualquier comportamiento sin demostrar. Un objetivo de apoyo satisfecho no completa por sí solo la petición original.
+`gate-layers-planner-6` exige una referencia en cada premisa: ambos límites de línea reales o, para premisas que no sean de presencia en diff, una cita exacta no vacía. El esquema muestra rangos y explica la alternativa por cita; los números de línea de ejemplo deben sustituirse por coordenadas reales, no omitirse. `diff_presence` sigue requiriendo archivo, lado y rango. `proposed_operations` precede a `plans` en el nivel superior.
 
-Este cambio de prompt mantiene el núcleo, las políticas y el presupuesto predeterminado de una reparación. Su efecto sobre la generación y los veredictos requiere medición con llamadas nuevas y repetición; la validez sintáctica del esquema no demuestra una mejora del modelo.
+El ejemplo es una ilustración inventada sobre un manual ficticio y conserva la diferencia entre presencia textual y cumplimiento de la petición completa. La capa 3 da una guía concreta ante `MISSING_SOURCE_REFERENCE`, manteniendo el rechazo. El núcleo, las políticas y el presupuesto predeterminado de una reparación no cambian.
+
+Antes de repetir evaluaciones extensas se comprueba con llamadas nuevas y pocos casos que no persiste el fallo estructural identificado. Una comprobación corta no demuestra recuperación del nivel de la regresión completa ni transferencia.
 
 ## Estados y reparación
 

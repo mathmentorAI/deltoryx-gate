@@ -33,7 +33,8 @@ def test_diff_presence_schema_names_file_and_side_and_limits_their_use():
 
 def test_diff_example_preserves_the_unresolved_original_request():
     text = DERIVATION_PLANNER_PROMPT
-    assert 'for "extend VM tests"' in text
+    assert 'fictional Quenlo observatory handbook' in text
+    assert 'extend VM tests' not in text
     assert 'predicate=text_present' in text
     assert 'Removed or context lines cannot establish a new addition' in text
     assert 'Keep the original request as a recommendation with value=null and a pending conclusion' in text
@@ -47,3 +48,15 @@ def test_default_planner_uses_the_versioned_prompt_and_keeps_one_repair():
     assert fields['prompt_version'].default == DERIVATION_PLANNER_PROMPT_VERSION
     assert inspect.signature(ClaimVerifier.__init__).parameters['max_retries'].default == 1
     assert inspect.signature(verify_claim).parameters['max_retries'].default == 1
+
+
+def test_every_premise_must_have_a_source_reference():
+    text = DERIVATION_PLANNER_PROMPT
+    assert 'Every premise MUST identify document_id and include a source reference' in text
+    assert 'Never omit both reference forms' in text
+    assert 'line_start and line_end are mandatory in addition to file and side' in text
+    assert 'never delete the reference' in text
+    assert 'Do not emit schema placeholders as source values' not in text
+    premise = schema()['premises'][0]
+    assert isinstance(premise['line_start'], int) and isinstance(premise['line_end'], int)
+    assert 'quote' not in premise  # The range example no longer suggests sending both forms.

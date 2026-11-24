@@ -25,6 +25,7 @@ REPAIR_GUIDANCE={
     'ENTITY_NOT_IN_EVIDENCE':'entity must be words that literally appear in the cited span.',
     'ENTITY_VALUE_CLAUSE_MISMATCH':'entity and value must belong to the same clause of the cited span.',
     'VALUE_NOT_IN_EVIDENCE':'A literal premise value must appear in the cited span; use kind=interpreted for your own reading.',
+    'MISSING_SOURCE_REFERENCE':'Every premise must cite its source. Supply BOTH line_start and line_end as actual 1-based DOCUMENT line numbers (1 and 1 for a one-line source), or for non-diff_presence premises supply a nonempty quote copied exactly from the source. With a line range omit quote. diff_presence requires a line range. If the evidence cannot be located, remove the unreferenced premise and declare the missing evidence in missing_premises; do not change the frozen task.',
     'SOURCE_REVISION_MISMATCH':'Copy the source revision string exactly as given, or omit the revision field.',
     'QUOTE_NOT_FOUND_IN_SOURCE':'quote must be an exact substring of the source; or cite line_start/line_end and omit quote.',
     'QUOTE_RANGE_MISMATCH':'When using a line range, omit quote or copy the exact source range including diff prefixes.',

@@ -164,3 +164,30 @@ def test_core_rebinds_inferred_coordinates_and_rejects_forged_provenance():
     checked = verify_derivation(ctx, task, forged, plan, profile=PROFILE)
     assert checked.payload['derivation_status'] == 'invalid'
     assert any(i['code'] == 'PREMISE_ARTIFACT_MISMATCH' for i in checked.payload['issues'])
+
+
+@pytest.mark.parametrize('kind', ['literal', 'interpreted', 'quote'])
+@pytest.mark.parametrize('reference', [{}, {'quote': ''}])
+def test_missing_source_reference_has_actionable_repair_guidance(kind, reference):
+    ctx = build_context({'d': 'Actual source sentence.'}, 'claim')
+    task = capture_task({'goals': [{'goal_id': 'g', 'original_quote': 'claim', 'subject': 'd',
+                                    'predicate': 'p', 'value': True}]}, ctx, PRODUCER)
+    prem = {'claim_id': 'p1', 'kind': kind, 'document_id': 'd', **reference}
+    result = build_premises([prem], ctx, task, PROFILE, PRODUCER).payload
+    assert not result['admitted']
+    issue = result['rejected'][0]
+    assert issue['code'] == 'MISSING_SOURCE_REFERENCE'
+    assert 'BOTH line_start and line_end' in issue['required_change']
+    assert 'nonempty quote copied exactly' in issue['required_change']
+    assert 'missing_premises' in issue['required_change']
+    assert 'do not change the frozen task' in issue['required_change']
+
+
+@pytest.mark.parametrize('reference', [{'line_start': 1, 'line_end': 1}, {'quote': 'Actual source sentence.'}])
+def test_both_valid_reference_forms_remain_admissible(reference):
+    ctx = build_context({'d': 'Actual source sentence.'}, 'claim')
+    task = capture_task({'goals': [{'goal_id': 'g', 'original_quote': 'claim', 'subject': 'd',
+                                    'predicate': 'text_span', 'value': 'Actual source sentence.'}]}, ctx, PRODUCER)
+    prem = {'claim_id': 'p1', 'kind': 'quote', 'document_id': 'd', **reference}
+    result = build_premises([prem], ctx, task, PROFILE, PRODUCER).payload
+    assert not result['rejected'] and result['admitted'][0]['evidence']['quote'] == 'Actual source sentence.'

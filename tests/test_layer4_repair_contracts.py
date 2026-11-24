@@ -5,7 +5,7 @@ import pytest
 
 from claimlayer.v4.contracts import ContractError
 from claimlayer.v4.orchestration import _repair_feedback
-from claimlayer.v4.plan_synthesis import _validate_goal_plans, DERIVATION_PLANNER_PROMPT
+from claimlayer.v4.plan_synthesis import _validate_goal_plans, DERIVATION_PLANNER_PROMPT, DERIVATION_PLANNER_PROMPT_VERSION
 from _layer_fixtures import run, step, goal_row
 
 
@@ -57,10 +57,11 @@ def test_coverage_is_excluded_only_from_outgoing_repair_feedback():
     assert _repair_feedback(None) is None
 
 
-def test_this_phase_leaves_the_baseline_prompt_byte_identical():
-    # Prompt at library commit 4709c33. No Git history required by installed-wheel tests.
+def test_current_prompt_has_a_new_version_and_recorded_content():
+    # The unchanged-v4 phase remains identified in its historical audit, not as a runtime option.
+    assert DERIVATION_PLANNER_PROMPT_VERSION == 'gate-layers-planner-5'
     assert hashlib.sha256(DERIVATION_PLANNER_PROMPT.encode()).hexdigest() == (
-        '356a4d78260beae9d1b00d7e8721d3e98d22908f3ca763f69c9211b11be4be9e'
+        'bc717edaa13f2abddb17a010508cc00131998a542911e07d5349a2624170a1c0'
     )
 
 

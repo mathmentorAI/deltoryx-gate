@@ -1,0 +1,49 @@
+"""Engineering checks of the prompt template; no model is executed or scored."""
+import inspect
+import json
+
+from claimlayer.v4.orchestration import ClaimVerifier, verify_claim
+from claimlayer.v4.plan_synthesis import (
+    ClaimDerivationPlanner,
+    DERIVATION_PLANNER_PROMPT,
+    DERIVATION_PLANNER_PROMPT_VERSION,
+)
+
+
+def schema():
+    text = DERIVATION_PLANNER_PROMPT.split('Required JSON structure:\n', 1)[1]
+    return json.JSONDecoder().raw_decode(text)[0]
+
+
+def test_schema_is_json_with_operations_before_the_goal_plan_array():
+    document = schema()
+    assert list(document) == ['task', 'premises', 'proposed_operations', 'plans', 'assumptions']
+    assert isinstance(document['proposed_operations'], list)
+    assert all(isinstance(plan, dict) for plan in document['plans'])
+    assert all('proposed_operations' not in plan for plan in document['plans'])
+
+
+def test_diff_presence_schema_names_file_and_side_and_limits_their_use():
+    premise = schema()['premises'][0]
+    assert 'diff_presence' in premise['kind']
+    assert 'file' in premise and premise['side'] == 'added|removed|context'
+    assert 'for other premise kinds omit file and side' in DERIVATION_PLANNER_PROMPT
+    assert 'proposed_operations and plans are sibling top-level arrays' in DERIVATION_PLANNER_PROMPT
+
+
+def test_diff_example_preserves_the_unresolved_original_request():
+    text = DERIVATION_PLANNER_PROMPT
+    assert 'for "extend VM tests"' in text
+    assert 'predicate=text_present' in text
+    assert 'Removed or context lines cannot establish a new addition' in text
+    assert 'Keep the original request as a recommendation with value=null and a pending conclusion' in text
+    assert 'never replace the whole claim with the easier presence check' in text
+    assert 'Each original_quote must still be an exact fragment of the actual claim' in text
+
+
+def test_default_planner_uses_the_versioned_prompt_and_keeps_one_repair():
+    fields = ClaimDerivationPlanner.__dataclass_fields__
+    assert fields['prompt'].default == DERIVATION_PLANNER_PROMPT
+    assert fields['prompt_version'].default == DERIVATION_PLANNER_PROMPT_VERSION
+    assert inspect.signature(ClaimVerifier.__init__).parameters['max_retries'].default == 1
+    assert inspect.signature(verify_claim).parameters['max_retries'].default == 1

@@ -64,6 +64,12 @@ Las operaciones propuestas mediante expresiones quedan como composiciones elegid
 
 El modelo puede equivocarse al elegir un objetivo, una premisa o una composición. La arquitectura hace atribuible ese fallo; no promete eliminarlo automáticamente.
 
+## Prompt de síntesis vigente
+
+`gate-layers-planner-5` muestra `file` y `side` en las premisas `diff_presence`, y sitúa `proposed_operations` antes de `plans` en el nivel superior. El ejemplo de «extend VM tests» separa la presencia textual comprobable de la petición completa y de cualquier comportamiento sin demostrar. Un objetivo de apoyo satisfecho no completa por sí solo la petición original.
+
+Este cambio de prompt mantiene el núcleo, las políticas y el presupuesto predeterminado de una reparación. Su efecto sobre la generación y los veredictos requiere medición con llamadas nuevas y repetición; la validez sintáctica del esquema no demuestra una mejora del modelo.
+
 ## Estados y reparación
 
 `VerificationReceipt.payload.goals` contiene el resultado por objetivo:

@@ -29,6 +29,10 @@ REPAIR_GUIDANCE={
     'QUOTE_NOT_FOUND_IN_SOURCE':'quote must be an exact substring of the source; or cite line_start/line_end and omit quote.',
     'QUOTE_RANGE_MISMATCH':'When using a line range, omit quote or copy the exact source range including diff prefixes.',
     'INVALID_LINE_RANGE':'line_start/line_end are 1-based DOCUMENT line numbers from numbered_text, with line_start <= line_end.',
+    'DIFF_PRESENCE_AMBIGUOUS_SIDE':'Cite a range containing only added, only removed or only context lines. For a mixed-side block, use kind=quote; do not guess a side.',
+    'DIFF_PRESENCE_FILE_MISMATCH':'Use the exact file path of the cited range; do not cite another file. Omit file only when the entire range identifies one file and one side.',
+    'DIFF_PRESENCE_SIDE_MISMATCH':'The declared side conflicts with the cited lines. Choose the intended range and its actual side; do not relabel removed or context lines as added.',
+    'DIFF_PRESENCE_INVALID_SIDE':'Use side=added, removed or context, or omit it only for a range that unambiguously identifies one file and one side.',
 }
 
 
@@ -126,4 +130,4 @@ def build_premises(raw: Any, context: ContextBundle, task: TaskSpec, profile: An
                                   findings=findings,
                                   required_change=' '.join(guidance) or 'Repair the cited source reference or premise fields'))
     return PremiseSet.create(dict(proposed=raw,admitted=records,rejected=errors),
-                             producer={**producer,'component':'premises','version':'premises-1'},parents=[context,task])
+                             producer={**producer,'component':'premises','version':'premises-2'},parents=[context,task])

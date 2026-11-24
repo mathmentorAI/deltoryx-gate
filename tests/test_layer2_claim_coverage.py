@@ -1,5 +1,5 @@
 """Layer 2 (interpretation capture) engineering checks: mechanical coverage of the original claim
-by goals' original_quote spans, shown by layer 6 and fed back to layer 4. Not a product evaluation:
+by goals' original_quote spans, shown by layer 6 but excluded from plan repair. Not a product evaluation:
 coverage is not a semantic assessment and semantic_review stays not_assessed."""
 from __future__ import annotations
 

@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _FILE_LINE = re.compile(r"^File: (.+?)(?: \(status: ([^)]*)\))?$")
@@ -335,10 +335,6 @@ def verify_diff_presence(
     if dmap is None:
         bad("DIFF_PRESENCE_NOT_A_DIFF", "El documento citado no es un diff unificado.")
         return defects, info
-    side = str(premise.get("side") or "")
-    if side not in KIND_OF_SIDE.values():
-        bad("DIFF_PRESENCE_INVALID_SIDE", f"Lado inválido {side!r}: debe ser added, removed o context.")
-        return defects, info
     try:
         a, b = int(premise.get("line_start")), int(premise.get("line_end"))
     except (TypeError, ValueError):
@@ -352,11 +348,31 @@ def verify_diff_presence(
     if non_body:
         bad("DIFF_PRESENCE_RANGE_NOT_BODY", "El rango incluye cabeceras, cabeceras de bloque o marcadores, no líneas del cambio.",
             lines=non_body)
+    files = sorted({l.file for l in rows if l.file})
+    sides = sorted({l.kind for l in rows if l.kind in SIDE_OF_KIND})
+    unambiguous = not non_body and len(files)==1 and len(sides)==1 and all(l.file==files[0] for l in rows)
+    inferred = {}
+    file = premise.get("file")
+    side = premise.get("side")
+    if unambiguous:
+        for key,value in (("file",files[0]),("side",sides[0])):
+            if premise.get(key) in (None,""):
+                inferred[key] = {"value":value,"origin":"diff_structure",
+                                 "basis":"unique_file_and_side_in_cited_range"}
+        if "file" in inferred:file=inferred["file"]["value"]
+        if "side" in inferred:side=inferred["side"]["value"]
+    info["inferred_fields"] = inferred
+    if side in (None,""):
+        bad("DIFF_PRESENCE_AMBIGUOUS_SIDE", "No se puede deducir un único lado del rango citado; declara un rango de un solo lado o usa quote para un bloque mixto.",
+            cited_sides=sides)
+        return defects, info
+    if side not in KIND_OF_SIDE.values():
+        bad("DIFF_PRESENCE_INVALID_SIDE", f"Lado inválido {side!r}: debe ser added, removed o context.")
+        return defects, info
     wrong = [{"line": a + k, "kind": l.kind} for k, l in enumerate(rows) if l.kind in SIDE_OF_KIND and l.kind != side]
     if wrong:
         bad("DIFF_PRESENCE_SIDE_MISMATCH", f"Las líneas citadas no están en el lado {side!r} del diff.", lines=wrong)
-    files = sorted({l.file for l in rows if l.file})
-    want = resolve_path(str(premise.get("file") or ""), dmap.files())
+    want = resolve_path(str(file or ""), dmap.files())
     if want is None or files != [want]:
         bad("DIFF_PRESENCE_FILE_MISMATCH", f"La ruta {premise.get('file')!r} no es el archivo de las líneas citadas ({files}).",
             cited_files=files)

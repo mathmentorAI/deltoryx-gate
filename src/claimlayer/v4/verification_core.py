@@ -220,7 +220,12 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             source=pn[0]
             expected=dict(subject=source.subject,predicate=source.predicate,scope=source.scope,conditions=list(source.conditions))
             if any(k in output and canonical(output[k])!=canonical(v) for k,v in expected.items()):
-                bad('IDENTITY_CHANGES_PROPOSITION','identity preserves subject, predicate, scope and conditions',step_id=sid)
+                bad('IDENTITY_CHANGES_PROPOSITION',
+                    'identity preserves the input subject, predicate, scope and conditions; it cannot rename a proposition to establish a different goal.',
+                    step_id=sid,source_proposition=expected,declared_output=output,
+                    required_change='Preserve the input proposition exactly. If no executable derivation establishes the goal, '
+                                    'set conclusion_id=null and declare the missing evidence or rule in missing_premises, '
+                                    'instead of renaming the predicate. Keep the frozen task unchanged.')
                 row['derivation_status']='invalid';return
             output={**output,**expected,'revision':sem[pids[0]]}
         elif spec.name=='count_lines':

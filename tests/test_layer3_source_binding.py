@@ -105,3 +105,62 @@ def test_rejection_keeps_the_specific_reason_for_repair() -> None:
     assert "DIRECTION_SIGN_MISMATCH" in rej["code"]
     assert "NEGATIVE" in rej["required_change"] and rej["findings"][0]["message"]
     assert rej["message"] != "Premise source binding rejected"
+
+
+@pytest.mark.parametrize('omitted', [('file',), ('side',), ('file', 'side')])
+@pytest.mark.parametrize('line,side', [(4, 'context'), (5, 'removed'), (6, 'added')])
+def test_missing_presence_coordinates_are_inferred_only_from_the_cited_range(omitted, line, side):
+    prem = presence('src/auth.py', side, line, line, doc='a')
+    for field in omitted:
+        del prem[field]
+    p = _bind(prem)
+    assert not p['rejected']
+    record = p['admitted'][0]
+    info = record['diff_presence']
+    assert info['file'] == 'src/auth.py' and info['side'] == side
+    assert set(info['inferred_fields']) == set(omitted)
+    assert all(field['origin'] == 'diff_structure' for field in info['inferred_fields'].values())
+    assert all(field not in prem for field in omitted)
+
+
+@pytest.mark.parametrize('change,code', [
+    ({'file': 'src/legacy.py', 'side': None}, 'DIFF_PRESENCE_FILE_MISMATCH'),
+    ({'file': None, 'side': 'removed'}, 'DIFF_PRESENCE_SIDE_MISMATCH'),
+    ({'file': None, 'side': 'head'}, 'DIFF_PRESENCE_INVALID_SIDE'),
+    ({'line_start': 5, 'line_end': 6, 'file': None, 'side': None}, 'DIFF_PRESENCE_AMBIGUOUS_SIDE'),
+    ({'line_start': 3, 'line_end': 6, 'file': None, 'side': None}, 'DIFF_PRESENCE_RANGE_NOT_BODY'),
+])
+def test_inference_never_overrides_conflicts_or_ambiguous_ranges(change, code):
+    p = _bind({**presence('src/auth.py', 'added', 6, 6, doc='a'), **change})
+    assert not p['admitted'] and code in p['rejected'][0]['code']
+
+
+def test_inference_does_not_pick_one_file_from_a_multifile_range():
+    from claimlayer.v4.diff_evidence import verify_diff_presence
+    text = DOC_A + '\n' + DOC_B
+    dm = parse_unified_diff(text)
+    defects, info = verify_diff_presence({'line_start': 6, 'line_end': len(dm.lines)}, text, dm, None)
+    assert defects and info['inferred_fields'] == {}
+
+
+def test_core_rebinds_inferred_coordinates_and_rejects_forged_provenance():
+    from claimlayer.v4.contracts import PremiseSet
+    from claimlayer.v4.plan_synthesis import capture_plan
+    from claimlayer.v4.verification_core import verify_derivation
+    from _layer_fixtures import run, step
+    ctx, task, prem, verification = run(
+        {'a': DOC_A}, 'The added line is present',
+        {'subject': 'src/auth.py', 'predicate': 'text_present', 'value': True, 'revision': 'added'},
+        [{'claim_id': 'p1', 'kind': 'diff_presence', 'document_id': 'a', 'line_start': 6, 'line_end': 6}],
+        [step('identity')],
+    )
+    assert verification.payload['derivation_status'] == 'valid'
+    assert verification.payload['evidence_checks'][0]['diff_presence']['inferred_fields']['side']['value'] == 'added'
+    payload = prem.payload
+    payload['admitted'][0]['diff_presence']['inferred_fields']['side']['value'] = 'removed'
+    forged = PremiseSet.create(payload, producer=PRODUCER, parents=[ctx, task])
+    plan = capture_plan({'plans': [{'goal_id': 'g1', 'conclusion_id': 'c1', 'steps': [step('identity')]}]},
+                        task, forged, PRODUCER)
+    checked = verify_derivation(ctx, task, forged, plan, profile=PROFILE)
+    assert checked.payload['derivation_status'] == 'invalid'
+    assert any(i['code'] == 'PREMISE_ARTIFACT_MISMATCH' for i in checked.payload['issues'])

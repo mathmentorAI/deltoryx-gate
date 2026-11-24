@@ -17,6 +17,13 @@ from .operations import DEFAULT_OPERATION_CATALOG
 from .count_definitions import count_definition_registry
 
 
+def _repair_feedback(issues):
+    """Keep coverage diagnostics in receipts/policy, outside plan repair instructions."""
+    if issues is None:
+        return None
+    return [issue for issue in issues if issue.get('code')!='UNCOVERED_CLAIM_SPANS']
+
+
 class ClaimVerifier:
     def __init__(self, *, model=None, planner=None, catalog=DEFAULT_OPERATION_CATALOG,
                  domain_profile=None, verifier_registry=None, max_retries=1, unit_profile='auto',
@@ -36,7 +43,7 @@ class ClaimVerifier:
         traces=[];task=premises=plan=None;feedback=None;verification=None;infrastructure=False
         for attempt in range(1,self.max_retries+2):
             call=self.planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
-                                   repair_feedback=feedback,frozen_task=task)
+                                   repair_feedback=_repair_feedback(feedback),frozen_task=task)
             producer={**dict(self.planner.identity),'attempt':attempt}
             event=dict(attempt=attempt,producer=producer,usage=dict(call.usage),planning_latency_ms=round(call.latency_ms,3),
                        raw_proposal=call.proposal,provider_response=call.provider_response,
@@ -89,7 +96,7 @@ class ClaimVerifier:
                                                      producer=dict(component='verification',version=CORE_VERSION),
                                                      parents=[bundle]+([task] if task else [])+([premises] if premises else [])+([plan] if plan else []))
         decision=decide(bundle,task,verification,action_policy=self.action_policy,operation=operation,infrastructure=infrastructure)
-        trace=dict(orchestrator_version='orchestration-1',status='blocked' if infrastructure else 'completed',
+        trace=dict(orchestrator_version='orchestration-2',status='blocked' if infrastructure else 'completed',
                    infrastructure_error=feedback[0] if infrastructure and feedback else None,
                    calls=len(traces),retries=max(0,len(traces)-1),attempts=traces,
                    unit_profile=label,unit_registry_fingerprint=unit_fp,

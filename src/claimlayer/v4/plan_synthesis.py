@@ -1,6 +1,7 @@
 """Layer 4: real-provider synthesis of task, premises and a fresh per-goal derivation."""
 from __future__ import annotations
 from dataclasses import dataclass, field
+import json
 import re
 import time
 from typing import Any, Mapping, Protocol
@@ -98,14 +99,26 @@ class ClaimDerivationPlanner:
                                      provider_response=getattr(exc,'diagnostics',None))
 
 
-def capture_plan(raw: Mapping[str,Any], task: TaskSpec, premises: Any, producer: Mapping[str,Any]) -> DerivationPlan:
-    plans=raw.get('plans')
+def _validate_goal_plans(plans: Any, goal_ids: set[str]) -> None:
+    """Validate the plan container without executing or repairing model output."""
     if not isinstance(plans,list) or len(plans)>64:
         raise ContractError('INVALID_PLAN','plans must be a list of at most 64 goal plans','planning')
-    ids={g['goal_id'] for g in task.payload['goals']};seen=set()
-    for plan in plans:
-        if not isinstance(plan,dict) or plan.get('goal_id') not in ids or plan['goal_id'] in seen:
-            raise ContractError('INVALID_GOAL_PLAN','Each plan must reference a distinct declared goal','planning')
+    for index,plan in enumerate(plans):
+        if not isinstance(plan,dict):
+            content=json.dumps(plan,ensure_ascii=False)
+            raise ContractError('INVALID_PLAN_ENTRY',
+                                f'plans[{index}] must be an object; received {content[:512]}. '
+                                'proposed_operations belongs at the top level, alongside plans, not inside the plans list. '
+                                'Return only goal-plan objects in plans; do not insert JSON fragments as strings.',
+                                'planning')
+    seen=set()
+    for index,plan in enumerate(plans):
+        if not isinstance(plan.get('goal_id'),str) or plan['goal_id'] not in goal_ids or plan['goal_id'] in seen:
+            raise ContractError('INVALID_GOAL_PLAN',
+                                f'plans[{index}] must reference a distinct declared goal_id; '
+                                f'received {plan.get("goal_id")!r}, declared goals: {sorted(goal_ids)}. '
+                                'proposed_operations belongs at the top level, alongside plans.',
+                                'planning')
         seen.add(plan['goal_id'])
         if not isinstance(plan.get('steps',[]),list) or len(plan.get('steps',[]))>256:
             raise ContractError('INVALID_STEPS','steps must be a list with at most 256 entries per goal','planning')
@@ -113,9 +126,14 @@ def capture_plan(raw: Mapping[str,Any], task: TaskSpec, premises: Any, producer:
             raise ContractError('INVALID_STEP','Each step must be an object','planning')
         if not isinstance(plan.get('missing_premises',[]),list):
             raise ContractError('INVALID_MISSING_PREMISES','missing_premises must be a list','planning')
+
+
+def capture_plan(raw: Mapping[str,Any], task: TaskSpec, premises: Any, producer: Mapping[str,Any]) -> DerivationPlan:
+    plans=raw.get('plans')
+    _validate_goal_plans(plans,{g['goal_id'] for g in task.payload['goals']})
     return DerivationPlan.create(dict(goals=plans,proposed_operations=raw.get('proposed_operations',[]),
                                       assumptions=raw.get('assumptions',[]),semantic_responsibility='model'),
-                                 producer={**producer,'component':'planning','version':'synthesis-1'},parents=[task,premises])
+                                 producer={**producer,'component':'planning','version':'synthesis-2'},parents=[task,premises])
 
 
 DEFAULT_PLANNER_BASE_URL = "https://integrate.api.nvidia.com/v1"

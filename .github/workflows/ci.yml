@@ -34,4 +34,4 @@ jobs:
           python -m venv "$RUNNER_TEMP/gate-wheel-env"
           "$RUNNER_TEMP/gate-wheel-env/bin/python" -m pip install dist/*.whl pytest
           cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/gate-wheel-env/bin/python" -I -m pytest -c /dev/null -p no:cacheprovider --import-mode=importlib "$GITHUB_WORKSPACE/tests" -q
+          "$RUNNER_TEMP/gate-wheel-env/bin/python" -I -m pytest -c /dev/null -p no:cacheprovider --import-mode=prepend "$GITHUB_WORKSPACE/tests" -q

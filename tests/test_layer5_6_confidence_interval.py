@@ -175,11 +175,30 @@ def test_threshold_and_wilson_validation_and_api_env(monkeypatch):
     assert cfg["max_uncertainty_width"] == 0.25
 
 
-def test_string_conditions_and_universal_instantiation():
+def test_string_conditions_and_realtime_proposed_operation():
+    from claimlayer.v4.operations import DEFAULT_OPERATION_CATALOG
+
+    assert "universal_instantiation" not in {op["name"] for op in DEFAULT_OPERATION_CATALOG.describe_for_planner()}
+
     src = {"doc_1": "Todos los objetos de la habitación de Luis estaban pintados de color verde."}
     cond_claim = "Todos los objetos de la habitación de Luis estaban pintados de color verde, así que, de haber una lámpara en la habitación de Luis, sería de color verde."
     ctx = build_context(src, cond_claim)
     cond_text = "de haber una lámpara en la habitación de Luis"
+    proposed_op = {
+        "name": "apply_universal_color",
+        "description": "Assign universal room color when membership category is objeto.",
+        "inputs": ["rule_color", "category"],
+        "expression": {
+            "op": "if",
+            "args": [
+                {"op": "eq", "args": [{"input": "category"}, {"const": "objeto"}]},
+                {"input": "rule_color"},
+                {"const": None},
+            ],
+        },
+        "output_type": "string",
+        "output_unit": None,
+    }
     task_cond = capture_task(
         {"goals": [{"goal_id": "g1", "original_quote": cond_claim, "kind": "fact", "subject": "lámpara de la habitación de Luis",
                     "predicate": "color", "value": "verde", "unit": None, "polarity": 1, "revision": "source",
@@ -199,13 +218,13 @@ def test_string_conditions_and_universal_instantiation():
     )
     plan_cond = capture_plan(
         {
-            "proposed_operations": [],
+            "proposed_operations": [proposed_op],
             "plans": [{
                 "goal_id": "g1",
                 "conclusion_id": "c1",
                 "steps": [{
                     "step_id": "s1",
-                    "operation": "universal_instantiation",
+                    "operation": "apply_universal_color",
                     "premises": ["p1", "p2"],
                     "conclusion_id": "c1",
                     "parameters": {},
@@ -256,13 +275,13 @@ def test_string_conditions_and_universal_instantiation():
     )
     plan_u = capture_plan(
         {
-            "proposed_operations": [],
+            "proposed_operations": [proposed_op],
             "plans": [{
                 "goal_id": "g1",
                 "conclusion_id": "c1",
                 "steps": [{
                     "step_id": "s1",
-                    "operation": "universal_instantiation",
+                    "operation": "apply_universal_color",
                     "premises": ["p1", "p2"],
                     "conclusion_id": "c1",
                     "parameters": {},
@@ -279,7 +298,7 @@ def test_string_conditions_and_universal_instantiation():
     assert v_mismatch.payload["derivation_status"] == "invalid"
     assert v_mismatch.payload["goals"][0]["issues"][0]["code"] == "FORMAL_TARGET_MISMATCH"
 
-    # Explicit literal universal rule + literal membership gives grade A and [1.0, 1.0].
+    # Explicit literal rule + literal membership with real-time proposed operation gives grade C [0.75, 1.0].
     src_lit = {"doc_1": "Todos los objetos de la habitación de Luis son de color verde. La lámpara es un objeto."}
     ctx_lit = build_context(src_lit, cond_claim)
     task_lit = capture_task(
@@ -303,13 +322,13 @@ def test_string_conditions_and_universal_instantiation():
     )
     plan_lit = capture_plan(
         {
-            "proposed_operations": [],
+            "proposed_operations": [proposed_op],
             "plans": [{
                 "goal_id": "g1",
                 "conclusion_id": "c1",
                 "steps": [{
                     "step_id": "s1",
-                    "operation": "universal_instantiation",
+                    "operation": "apply_universal_color",
                     "premises": ["p1", "p2"],
                     "conclusion_id": "c1",
                     "parameters": {},
@@ -323,9 +342,57 @@ def test_string_conditions_and_universal_instantiation():
     )
     v_lit = verify_derivation(ctx_lit, task_lit, prems_lit, plan_lit, profile=DomainProfile(profile_id="test"))
     assert v_lit.payload["derivation_status"] == "valid"
-    assert v_lit.payload["goals"][0]["reliability"]["grade"] == "A"
-    assert v_lit.payload["confidence_interval"]["lower"] == 1.0
+    assert v_lit.payload["goals"][0]["reliability"]["grade"] == "C"
+    assert v_lit.payload["confidence_interval"]["lower"] == 0.75
     assert v_lit.payload["confidence_interval"]["upper"] == 1.0
+
+    # When membership guard fails (category = "persona" != "objeto"), expression yields null -> incomplete [0.0, 1.0].
+    src_fail = {"doc_1": "Todos los objetos de la habitación de Luis son de color verde. Luis es una persona."}
+    ctx_fail = build_context(src_fail, cond_claim)
+    task_fail = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": cond_claim, "kind": "fact", "subject": "Luis",
+                    "predicate": "color", "value": "verde", "unit": None, "polarity": 1, "revision": "source",
+                    "scope": {}, "conditions": []}]},
+        ctx_fail, PRODUCER,
+    )
+    prems_fail = build_premises(
+        [
+            {"claim_id": "p1", "kind": "literal", "document_id": "doc_1",
+             "quote": "Todos los objetos de la habitación de Luis son de color verde.",
+             "entity": "objetos de la habitación de Luis", "event": "son de color", "predicate": "color",
+             "value": "verde", "unit": None, "direction": None, "anchor_reference": None, "scope": {}, "conditions": []},
+            {"claim_id": "p2", "kind": "literal", "document_id": "doc_1",
+             "quote": "Luis es una persona.",
+             "entity": "Luis", "event": "es", "predicate": "is_a",
+             "value": "persona", "unit": None, "direction": None, "anchor_reference": None, "scope": {}, "conditions": []},
+        ],
+        ctx_fail, task_fail, DomainProfile(profile_id="test"), PRODUCER,
+    )
+    plan_fail = capture_plan(
+        {
+            "proposed_operations": [proposed_op],
+            "plans": [{
+                "goal_id": "g1",
+                "conclusion_id": "c1",
+                "steps": [{
+                    "step_id": "s1",
+                    "operation": "apply_universal_color",
+                    "premises": ["p1", "p2"],
+                    "conclusion_id": "c1",
+                    "parameters": {},
+                    "output": {"subject": "Luis", "predicate": "color", "revision": "source", "scope": {}, "conditions": []},
+                    "assumptions": [],
+                }],
+                "missing_premises": [],
+            }],
+        },
+        task_fail, prems_fail, PRODUCER,
+    )
+    v_fail = verify_derivation(ctx_fail, task_fail, prems_fail, plan_fail, profile=DomainProfile(profile_id="test"))
+    assert v_fail.payload["derivation_status"] == "incomplete"
+    assert v_fail.payload["goals"][0]["formal_comparison"] == "undetermined"
+    assert v_fail.payload["confidence_interval"]["lower"] == 0.0
+    assert v_fail.payload["confidence_interval"]["upper"] == 1.0
 
 
 def test_shadowed_operation_emits_required_change():

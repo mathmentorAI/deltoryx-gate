@@ -175,8 +175,8 @@ def validate_expression(expr: Any, inputs: Sequence[str]) -> int:
             return
         if keys == {"const"}:
             c = node["const"]
-            if not isinstance(c, (bool, int, float, str)) or (isinstance(c, str) and len(c) > MAX_STR_LEN):
-                raise ExpressionError("const must be a scalar")
+            if c is not None and (not isinstance(c, (bool, int, float, str)) or (isinstance(c, str) and len(c) > MAX_STR_LEN)):
+                raise ExpressionError("const must be a scalar or null")
             return
         if keys == {"op", "args"}:
             op = node["op"]
@@ -365,6 +365,12 @@ def _make_executor(op: ProposedOperation):
             value = evaluate_expression(op.expression, env)
         except ExpressionError as exc:
             return OperationOutput(ok=False, error_code=f"PROPOSED_EXPRESSION_ERROR:{exc}", error_kind="formal_error")
+        if value is None:
+            return OperationOutput(
+                ok=False,
+                error_code=f"PROPOSED_EXPRESSION_CONDITION_NOT_MET:{op.name}",
+                error_kind="missing_input",
+            )
         unit = op.output_unit
         if unit == "inherit":
             units = {p.unit for p in premises}

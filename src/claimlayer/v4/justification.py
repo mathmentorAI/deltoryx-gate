@@ -123,7 +123,6 @@ DEFAULT_OPERATION_FAMILIES: dict[str, tuple[str, ...]] = {
     "explicit_logic": ("explicit_logic",),
     "modus_ponens": ("explicit_logic",),
     "identity": ("explicit_logic",),
-    "universal_instantiation": ("explicit_logic",),
     "relation_composition": ("relations",),
     "relations": ("relations",),
     "authority_precedence": ("document_authority",),

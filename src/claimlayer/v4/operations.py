@@ -918,35 +918,6 @@ def _exec_identity(
     )
 
 
-def _exec_universal_instantiation(
-    premises: Sequence[ClaimNode],
-    parameters: Mapping[str, Any],
-    profile: DomainProfile,
-) -> OperationOutput:
-    """Instantiate a universal rule premise onto an instance via a membership premise."""
-    if len(premises) != 2:
-        return OperationOutput(
-            ok=False,
-            error_code="UNIVERSAL_INSTANTIATION_REQUIRES_TWO_PREMISES",
-            error_kind="missing_input",
-        )
-    universal_prem, member_prem = premises[0], premises[1]
-    if universal_prem.value is None or universal_prem.polarity != 1:
-        return OperationOutput(ok=False, error_code="UNIVERSAL_PREMISE_INVALID", error_kind="formal_error")
-    if member_prem.value is None or member_prem.value is False or member_prem.polarity != 1:
-        return OperationOutput(ok=False, error_code="MEMBERSHIP_NOT_ESTABLISHED", error_kind="formal_error")
-    return OperationOutput(
-        ok=True,
-        value=universal_prem.value,
-        unit=universal_prem.unit,
-        details={
-            "operation": "universal_instantiation",
-            "universal_premise": universal_prem.claim_id,
-            "membership_premise": member_prem.claim_id,
-        },
-    )
-
-
 def _exec_rule_application(
     premises: Sequence[ClaimNode],
     parameters: Mapping[str, Any],
@@ -1300,18 +1271,6 @@ def build_default_operation_catalog() -> OperationCatalog:
                 inputs=({"role": "premise", "type": "any", "required": True},),
                 output_type="any",
                 executor=_exec_identity,
-            ),
-            OperationSpec(
-                name="universal_instantiation",
-                version="1.0.0",
-                family="explicit_logic",
-                description="Instantiate a universal source premise (premise[0]) onto a member established by premise[1]; preserve any existential/domain conditions in output.conditions.",
-                inputs=(
-                    {"role": "universal_rule", "type": "any", "required": True},
-                    {"role": "membership", "type": "any", "required": True},
-                ),
-                output_type="any",
-                executor=_exec_universal_instantiation,
             ),
             OperationSpec(
                 name="rule_application",

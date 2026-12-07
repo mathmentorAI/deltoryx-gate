@@ -29,9 +29,13 @@ class ClaimVerifier:
                  domain_profile=None, verifier_registry=None, max_retries=1, unit_profile='auto',
                  count_definitions=None, action_policy=None,
                  repair_model=None, repair_planner=None,
-                 structured_output: bool = True, synthesis_mode: str = 'single'):
+                 structured_output: bool = True, synthesis_mode: str = 'single',
+                 repair_synthesis_mode: str | None = None,
+                 allow_fresh_task_on_escalation: bool = False):
         if model is None and planner is None:raise ValueError('Provide a real model or a live planner adapter')
         if type(max_retries) is not int or not 0<=max_retries<=5:raise ValueError('max_retries must be in [0,5]')
+        if type(allow_fresh_task_on_escalation) is not bool:
+            raise ValueError('allow_fresh_task_on_escalation must be a boolean')
         if model is not None and planner is not None:raise ValueError('Provide model or planner, not both')
         if repair_model is not None and repair_planner is not None:raise ValueError('Provide repair_model or repair_planner, not both')
         self.count_definitions=count_definition_registry(count_definitions)
@@ -41,8 +45,10 @@ class ClaimVerifier:
         self.repair_planner=repair_planner if repair_planner is not None else (
             ClaimDerivationPlanner(
                 model=repair_model,count_definitions=self.count_definitions,
-                structured_output=structured_output,synthesis_mode=synthesis_mode)
+                structured_output=structured_output,
+                synthesis_mode=repair_synthesis_mode or synthesis_mode)
             if repair_model is not None else None)
+        self.allow_fresh_task_on_escalation=allow_fresh_task_on_escalation
         self.catalog,self.domain_profile,self.verifier_registry=catalog,domain_profile,verifier_registry
         self.max_retries,self.unit_profile=max_retries,unit_profile
         self.action_policy=action_policy
@@ -52,9 +58,12 @@ class ClaimVerifier:
         profile,label,unit_fp=_resolve_derivation_profile(self.domain_profile,self.unit_profile,claim,documents(bundle))
         traces=[];task=premises=plan=None;feedback=None;verification=None;infrastructure=False
         for attempt in range(1,self.max_retries+2):
-            active_planner=self.repair_planner if (attempt>1 and self.repair_planner is not None) else self.planner
+            escalated=attempt>1 and self.repair_planner is not None
+            fresh_escalation=bool(escalated and self.allow_fresh_task_on_escalation)
+            active_planner=self.repair_planner if escalated else self.planner
             call=active_planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
-                                     repair_feedback=_repair_feedback(feedback),frozen_task=task)
+                                     repair_feedback=_repair_feedback(feedback),
+                                     frozen_task=None if fresh_escalation else task)
             producer={**dict(active_planner.identity),'attempt':attempt}
             event=dict(attempt=attempt,producer=producer,usage=dict(call.usage),planning_latency_ms=round(call.latency_ms,3),
                        raw_proposal=call.proposal,provider_response=call.provider_response,
@@ -72,9 +81,11 @@ class ClaimVerifier:
             try:
                 candidate=capture_task(raw.get('task'),bundle,producer)
                 if task is not None and canonical(candidate.payload)!=canonical(task.payload):
-                    if raw.get('reinterpretation') is not True:
+                    if raw.get('reinterpretation') is not True and not fresh_escalation:
                         raise ContractError('TASK_CHANGED_IN_REPAIR','Task is frozen; explicitly request reinterpretation to invalidate dependent artifacts','interpretation')
                     event['invalidated_artifacts']=[a.artifact_id for a in (task,premises,plan,verification) if a is not None]
+                    if fresh_escalation and raw.get('reinterpretation') is not True:
+                        event['escalation_reinterpretation']=True
                     task=candidate;premises=plan=verification=None
                 elif task is None:task=candidate
                 premises=build_premises(raw.get('premises'),bundle,task,profile,producer)
@@ -90,11 +101,13 @@ class ClaimVerifier:
                                           stage='interpretation',detected_by='task_capture',repair_owner='interpretation',
                                           uncovered_spans=[sp['text'] for sp in cov['uncovered_spans']],
                                           required_change='Represent these parts as goals (reinterpretation=true) or state why they are out of scope in ambiguities'))
-                event.update(status='rejected' if vp['derivation_status']=='invalid' else 'completed',
+                repairable_incomplete=vp['derivation_status']=='incomplete' and bool(premises.payload.get('rejected') or vp.get('source_issues'))
+                needs_repair=vp['derivation_status']=='invalid' or repairable_incomplete
+                event.update(status='rejected' if needs_repair else 'completed',
                              issues=issues,verification=verification.to_dict(),artifacts=dict(
                                  task=task.to_dict(),premises=premises.to_dict(),plan=plan.to_dict()))
                 traces.append(event);feedback=issues
-                if vp['derivation_status']!='invalid':break
+                if not needs_repair:break
             except (ContractError,ValueError,TypeError,KeyError,IndexError) as exc:
                 issue=exc.to_dict() if isinstance(exc,ContractError) else problem('MALFORMED_PROPOSAL',str(exc),stage='planning',detected_by='layer_contracts',repair_owner='planning')
                 event.update(status='rejected',issues=[issue]);traces.append(event);feedback=[issue]
@@ -121,13 +134,17 @@ class ClaimVerifier:
 def verify_claim(sources,claim,*,model=None,planner=None,catalog=DEFAULT_OPERATION_CATALOG,
                  domain_profile=None,verifier_registry=None,as_of=None,max_retries=1,unit_profile='auto',
                  count_definitions=None,context=None,operation=None,action_policy=None,
-                 repair_model=None,repair_planner=None,structured_output:bool=True,synthesis_mode:str='single'):
+                 repair_model=None,repair_planner=None,structured_output:bool=True,synthesis_mode:str='single',
+                 repair_synthesis_mode:str|None=None,allow_fresh_task_on_escalation:bool=False):
     return ClaimVerifier(model=model,planner=planner,catalog=catalog,domain_profile=domain_profile,
                          verifier_registry=verifier_registry,max_retries=max_retries,unit_profile=unit_profile,
                          count_definitions=count_definitions,action_policy=action_policy,
                          repair_model=repair_model,repair_planner=repair_planner,
                          structured_output=structured_output,
-                         synthesis_mode=synthesis_mode).verify(sources,claim,as_of=as_of,context=context,operation=operation)
+                         synthesis_mode=synthesis_mode,
+                         repair_synthesis_mode=repair_synthesis_mode,
+                         allow_fresh_task_on_escalation=allow_fresh_task_on_escalation).verify(
+                             sources,claim,as_of=as_of,context=context,operation=operation)
 
 
 def infrastructure_result(sources, claim, issue, *, context=None, as_of=None):

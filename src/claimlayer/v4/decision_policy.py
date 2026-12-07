@@ -30,12 +30,19 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
            infrastructure: bool = False) -> DecisionReceipt:
     vp=verification.payload;goals=vp.get('goals',[]);reasons=[]
     coverage=(task.payload.get('claim_coverage') if task is not None else None) or {}
-    disposition='INFORM';authorized=False;scope='report'
+    disposition='INFORM';authorized=False;scope='report';escalation_category=None
     dependencies_current=verification.depends_on(context) and (task is None or verification.depends_on(task))
     if not dependencies_current:
-        disposition='ESCALATE';reasons.append('VERIFICATION_SNAPSHOT_NOT_CURRENT')
-    elif infrastructure or vp['derivation_status']!='valid':
-        disposition='ESCALATE';reasons.append('PROVIDER_ERROR' if infrastructure else 'INCOMPLETE_OR_INVALID_DERIVATION')
+        disposition='ESCALATE';escalation_category='stale_snapshot';reasons.append('VERIFICATION_SNAPSHOT_NOT_CURRENT')
+    elif infrastructure:
+        disposition='ESCALATE';escalation_category='infrastructure_error';reasons.append('PROVIDER_ERROR')
+    elif vp['derivation_status']=='incomplete':
+        if vp.get('source_issues'):
+            disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
+        else:
+            disposition='ESCALATE';escalation_category='insufficient_evidence';reasons.append('INSUFFICIENT_EVIDENCE_IN_CORPUS')
+    elif vp['derivation_status']!='valid':
+        disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
     elif action_policy is None:
         reasons.append('INFORMATION_ONLY_NO_ACTION_POLICY')
     else:
@@ -51,7 +58,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
             reasons.append('CLAIM_COVERAGE_INCOMPLETE')
         authorized=not reasons;disposition='PASS' if authorized else 'ESCALATE'
         if authorized:reasons.append('EXPLICIT_ACTION_POLICY_SATISFIED')
-    payload=dict(disposition=disposition,authorized=authorized,scope=scope,reasons=reasons,
+        else:escalation_category='policy_requirement'
+    payload=dict(disposition=disposition,escalation_category=escalation_category,authorized=authorized,scope=scope,reasons=reasons,
                  policy=action_policy.__dict__ if action_policy else None,
                  operation_digest=digest(operation) if operation is not None else None,
                  context_digest=context.content_digest,verification_digest=verification.content_digest,
@@ -60,7 +68,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                                      uncovered_spans=[sp['text'] for sp in coverage.get('uncovered_spans',[])]) if coverage else None,
                  presentation=('Formal result for the model-structured goals and explicit premises; original-language interpretation is not certified by the core'
                                + (f"; parts of the claim not covered by any goal: {[sp['text'] for sp in coverage.get('uncovered_spans',[])]}" if coverage.get('uncovered_spans') else '')))
-    return DecisionReceipt.create(payload,producer=dict(component='decision_policy',version='policy-1'),
+    return DecisionReceipt.create(payload,producer=dict(component='decision_policy',version='policy-2'),
                                    parents=[context,verification]+([task] if task else []))
 
 

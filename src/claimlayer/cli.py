@@ -76,17 +76,29 @@ def _cmd_verify_claim(args: argparse.Namespace) -> int:
         return 3
     model = build_derivation_planner_model(api_key, base_url=args.base_url, model=args.model,
                                            timeout=float(args.timeout), max_tokens=int(args.max_tokens),
-                                           enable_thinking=bool(args.enable_thinking))
+                                           enable_thinking=bool(args.enable_thinking),
+                                           reasoning_effort=getattr(args, "reasoning_effort", None))
     repair_model = None
     if getattr(args, "repair_model", None):
+        repair_key_env = getattr(args, "repair_api_key_env", None) or args.api_key_env
+        repair_api_key = os.environ.get(repair_key_env, "").strip()
+        if not repair_api_key:
+            print(json.dumps({"contract_version": "gate-layers-1", "stage": "infrastructure",
+                              "code": "MISSING_REPAIR_PROVIDER_API_KEY", "message": f"Set {repair_key_env}"}), file=sys.stderr)
+            return 3
         repair_model = build_derivation_planner_model(
-            api_key, base_url=args.base_url, model=args.repair_model,
+            repair_api_key,
+            base_url=getattr(args, "repair_base_url", None) or args.base_url,
+            model=args.repair_model,
             timeout=float(args.timeout), max_tokens=int(args.max_tokens),
-            enable_thinking=bool(args.enable_thinking))
+            enable_thinking=bool(getattr(args, "repair_enable_thinking", False)),
+            reasoning_effort=getattr(args, "repair_reasoning_effort", None))
     result = verify_claim(docs, args.claim, model=model, repair_model=repair_model, as_of=args.as_of,
                           unit_profile=args.unit_profile, max_retries=int(args.max_retries),
                           structured_output=not bool(getattr(args, "no_structured_output", False)),
-                          synthesis_mode=getattr(args, "synthesis_mode", "single"))
+                          synthesis_mode=getattr(args, "synthesis_mode", "single"),
+                          repair_synthesis_mode=getattr(args, "repair_synthesis_mode", None),
+                          allow_fresh_task_on_escalation=bool(getattr(args, "allow_fresh_task_on_escalation", False)))
     rendered = json.dumps(result.to_dict(), indent=2, ensure_ascii=False)
     if getattr(args, "out", None):
         Path(args.out).write_text(rendered + "\n", encoding="utf-8")
@@ -117,14 +129,25 @@ def main(argv: list[str] | None = None) -> int:
     p_vc.add_argument("--timeout", type=float, default=90.0, help="Provider request timeout in seconds")
     p_vc.add_argument("--max-retries", type=int, default=1, help="Bounded planner repair retries")
     p_vc.add_argument("--enable-thinking", action="store_true", help="Enable model thinking if supported")
+    p_vc.add_argument("--reasoning-effort", choices=("low", "medium", "high"), default=None,
+                      help="Optional reasoning effort budget for reasoning models")
     p_vc.add_argument("--as-of", default=None, help="Optional explicit reference date")
     p_vc.add_argument("--unit-profile", choices=("auto", "standard", "es"), default="auto",
                       help="Unit-label profile: 'auto' picks 'es' for Spanish text, else 'standard'")
 
     p_vc.add_argument("--max-tokens", type=int, default=8192, help="Planner output token budget")
     p_vc.add_argument("--repair-model", default=None, help="Optional escalated model ID for repair retries")
+    p_vc.add_argument("--repair-base-url", default=None, help="Optional base URL for the escalated repair provider")
+    p_vc.add_argument("--repair-api-key-env", default=None, help="Optional API key env var for the escalated repair provider")
+    p_vc.add_argument("--repair-enable-thinking", action="store_true", help="Enable thinking on the escalated repair model")
+    p_vc.add_argument("--repair-reasoning-effort", choices=("low", "medium", "high"), default=None,
+                      help="Optional reasoning effort on the escalated repair model")
     p_vc.add_argument("--synthesis-mode", choices=("single", "decomposed"), default="single",
                       help="Layer 4 synthesis mode: 'single' (one-shot) or 'decomposed' (2-stage)")
+    p_vc.add_argument("--repair-synthesis-mode", choices=("single", "decomposed"), default=None,
+                      help="Optional Layer 4 synthesis mode override on escalated repair retries")
+    p_vc.add_argument("--allow-fresh-task-on-escalation", action="store_true",
+                      help="Allow escalated repair model to reinterpret task instead of freezing attempt-1 task")
     p_vc.add_argument("--no-structured-output", action="store_true",
                       help="Disable strict json_schema constrained output and use json_object mode")
     p_vc.add_argument("--out", type=Path, default=None, help="Optional path to write JSON verification artifact")

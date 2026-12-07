@@ -71,12 +71,13 @@ def test_derivation_plan_schema_enforces_enums_references_and_modality():
 def test_prompt_pruning_omits_diff_and_example_for_plain_single_line():
     plain_prompt = build_planner_prompt(has_diff=False, has_multiline=False, has_count_definitions=False, structured_output=True)
     diff_prompt = build_planner_prompt(has_diff=True, has_multiline=True, has_count_definitions=False, structured_output=True)
-    assert plain_prompt == DERIVATION_PLANNER_CORE_PROMPT
+    assert plain_prompt.startswith(DERIVATION_PLANNER_CORE_PROMPT)
+    assert "Exact JSON keys:" in plain_prompt
     assert FAST_PLANNER_MODEL == "nvidia/nemotron-3.5-super-vl-120b-a12b"
     assert "proposed_operations: []" in DERIVATION_PLANNER_CORE_PROMPT
     assert "Quenlo" not in plain_prompt
     assert "Required JSON structure:" not in plain_prompt
-    assert len(plain_prompt) < len(DERIVATION_PLANNER_PROMPT) * 0.55
+    assert len(plain_prompt) < len(DERIVATION_PLANNER_PROMPT) * 0.65
     assert DERIVATION_PLANNER_DIFF_PROMPT in diff_prompt
     assert "Quenlo" in diff_prompt
 
@@ -276,3 +277,217 @@ def test_tiered_repair_escalates_to_repair_planner_only_on_retry():
     assert result.trace["attempts"][0]["producer"]["model"] == "fast-30b"
     assert result.trace["attempts"][1]["producer"]["model"] == "repair-120b"
     assert result.verification.payload["derivation_status"] == "incomplete"
+
+
+def test_build_derivation_planner_model_reasoning_effort():
+    import pytest
+    from claimlayer.v4.plan_synthesis import build_derivation_planner_model
+
+    m = build_derivation_planner_model("test-key", enable_thinking=True, reasoning_effort="low")
+    assert m.extra_body["reasoning_effort"] == "low"
+    assert m.extra_body["chat_template_kwargs"]["enable_thinking"] is True
+    with pytest.raises(ValueError, match="reasoning_effort"):
+        build_derivation_planner_model("test-key", reasoning_effort="extreme")
+
+
+def test_escalation_fresh_task_reinterpretation_and_mode_override():
+    import pytest
+
+    seen_payloads = []
+
+    class BadTaskFastModel:
+        identity = {"provider": "test", "model": "fast-model"}
+
+        def complete(self, system, payload, *, response_format=None):
+            seen_payloads.append(("fast", payload, response_format))
+            return {
+                "output": {
+                    "task": {"goals": [{
+                        "goal_id": "g1", "original_quote": "Hoy es viernes", "kind": "fact",
+                        "subject": "bad_subject", "predicate": "text_span", "value": "wrong", "unit": None,
+                        "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
+                    }], "ambiguities": []},
+                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                  "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                                  "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
+                                  "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "proposed_operations": [],
+                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
+                        "step_id": "s1", "operation": "identity", "premises": ["missing"],
+                        "conclusion_id": "c1", "parameters": {},
+                        "output": {"subject": "bad_subject", "predicate": "text_span", "revision": "source", "scope": {}, "conditions": []},
+                        "assumptions": [],
+                    }], "missing_premises": []}],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            }
+
+    class RepairDecomposedModel:
+        identity = {"provider": "test", "model": "superior-model"}
+
+        def __init__(self):
+            self.stage = 0
+
+        def complete(self, system, payload, *, response_format=None):
+            self.stage += 1
+            seen_payloads.append((f"repair_s{self.stage}", payload, response_format))
+            if self.stage == 1:
+                assert "frozen_task" not in payload
+                assert "repair_feedback" in payload
+                return {
+                    "output": {
+                        "task": {"goals": [{
+                            "goal_id": "g1", "original_quote": "Hoy es viernes", "kind": "fact",
+                            "subject": "Hoy", "predicate": "weekday", "value": "viernes", "unit": None,
+                            "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
+                        }], "ambiguities": []},
+                        "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                      "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                                      "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
+                                      "anchor_reference": None, "scope": {}, "conditions": []}],
+                    },
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+                }
+            return {
+                "output": {
+                    "proposed_operations": [],
+                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
+                        "step_id": "s1", "operation": "identity", "premises": ["p1"],
+                        "conclusion_id": "c1", "parameters": {},
+                        "output": {"subject": "Hoy", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
+                        "assumptions": [],
+                    }], "missing_premises": []}],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 25, "completion_tokens": 10, "total_tokens": 35},
+            }
+
+    res = ClaimVerifier(
+        model=BadTaskFastModel(),
+        repair_model=RepairDecomposedModel(),
+        repair_synthesis_mode="decomposed",
+        allow_fresh_task_on_escalation=True,
+        max_retries=1,
+        unit_profile="es",
+    ).verify({"doc_1": "Hoy es viernes."}, "Hoy es viernes")
+    assert res.verification.payload["derivation_status"] == "valid"
+    assert res.verification.payload["goals"][0]["formal_comparison"] == "satisfied"
+    assert res.trace["attempts"][0]["producer"]["synthesis_mode"] == "single"
+    assert res.trace["attempts"][1]["producer"]["synthesis_mode"] == "decomposed"
+    assert res.trace["attempts"][1].get("escalation_reinterpretation") is True
+    assert res.trace["attempts"][1]["invalidated_artifacts"]
+    assert res.decision.payload["escalation_category"] is None
+    with pytest.raises(ValueError, match="allow_fresh_task_on_escalation"):
+        ClaimVerifier(model=BadTaskFastModel(), allow_fresh_task_on_escalation="yes")  # type: ignore[arg-type]
+
+
+def test_incomplete_with_rejected_premises_escalates_while_clean_incomplete_stops():
+    calls = []
+
+    class RejectedPremiseIncompleteModel:
+        identity = {"provider": "test", "model": "fast-model"}
+
+        def complete(self, system, payload, *, response_format=None):
+            calls.append("fast")
+            return {
+                "output": {
+                    "task": {"goals": [{
+                        "goal_id": "g1", "original_quote": "La cita fue el miércoles", "kind": "fact",
+                        "subject": "la cita", "predicate": "weekday", "value": "miércoles", "unit": None,
+                        "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
+                    }], "ambiguities": []},
+                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                  "line_start": 1, "line_end": 1, "entity": "cita", "event": "quedé",
+                                  "predicate": "weekday", "value": "miércoles", "unit": None, "direction": None,
+                                  "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "proposed_operations": [],
+                    "plans": [{"goal_id": "g1", "conclusion_id": None, "steps": [], "missing_premises": ["p1"]}],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            }
+
+    class RescueRepairModel:
+        identity = {"provider": "test", "model": "repair-model"}
+
+        def complete(self, system, payload, *, response_format=None):
+            calls.append("repair")
+            assert any(i.get("code") == "VALUE_NOT_IN_EVIDENCE" for i in payload.get("repair_feedback", []))
+            return {
+                "output": {
+                    "task": {"goals": [{
+                        "goal_id": "g1", "original_quote": "La cita fue el miércoles", "kind": "fact",
+                        "subject": "la cita", "predicate": "weekday", "value": "miércoles", "unit": None,
+                        "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
+                    }], "ambiguities": []},
+                    "premises": [
+                        {"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                         "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es viernes",
+                         "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
+                         "anchor_reference": None, "scope": {}, "conditions": []},
+                        {"claim_id": "p2", "kind": "literal", "document_id": "doc_1", "revision": None,
+                         "line_start": 1, "line_end": 1, "entity": "cita", "event": "quedé con ella dos días antes",
+                         "predicate": "offset_days", "value": -2, "unit": "calendar_days", "direction": "before",
+                         "anchor_reference": "hoy", "scope": {}, "conditions": []},
+                    ],
+                    "proposed_operations": [],
+                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
+                        "step_id": "s1", "operation": "weekday_shift", "premises": ["p1", "p2"],
+                        "conclusion_id": "c1", "parameters": {},
+                        "output": {"subject": "la cita", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
+                        "assumptions": [],
+                    }], "missing_premises": []}],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 12, "completion_tokens": 12, "total_tokens": 24},
+            }
+
+    res_rescued = ClaimVerifier(
+        model=RejectedPremiseIncompleteModel(),
+        repair_model=RescueRepairModel(),
+        allow_fresh_task_on_escalation=True,
+        max_retries=1,
+        unit_profile="es",
+    ).verify({"doc_1": "Hoy es viernes y quedé con ella dos días antes."}, "La cita fue el miércoles.")
+    assert calls == ["fast", "repair"]
+    assert res_rescued.trace["attempts"][0]["status"] == "rejected"
+    assert res_rescued.verification.payload["derivation_status"] == "valid"
+    assert res_rescued.verification.payload["goals"][0]["conclusion"]["value"] == "miércoles"
+
+    calls.clear()
+
+    class CleanIncompleteModel:
+        identity = {"provider": "test", "model": "fast-model"}
+
+        def complete(self, system, payload, *, response_format=None):
+            calls.append("clean")
+            return {
+                "output": {
+                    "task": {"goals": [{
+                        "goal_id": "g1", "original_quote": "La lámpara es verde", "kind": "fact",
+                        "subject": "lámpara", "predicate": "color", "value": "verde", "unit": None,
+                        "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
+                    }], "ambiguities": []},
+                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                  "line_start": 1, "line_end": 1, "entity": "objetos", "event": "pintados",
+                                  "predicate": "color", "value": "verde", "unit": None, "direction": None,
+                                  "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "proposed_operations": [],
+                    "plans": [{"goal_id": "g1", "conclusion_id": None, "steps": [],
+                               "missing_premises": ["No se menciona ninguna lámpara"]}],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            }
+
+    res_clean = ClaimVerifier(
+        model=CleanIncompleteModel(),
+        repair_model=RescueRepairModel(),
+        allow_fresh_task_on_escalation=True,
+        max_retries=1,
+        unit_profile="es",
+    ).verify({"doc_1": "Todos los objetos estaban pintados de verde."}, "La lámpara es verde")
+    assert calls == ["clean"]
+    assert res_clean.trace["calls"] == 1
+    assert res_clean.decision.payload["escalation_category"] == "insufficient_evidence"

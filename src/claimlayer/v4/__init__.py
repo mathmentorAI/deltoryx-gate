@@ -6,7 +6,8 @@ from .contracts import (
 from .planner import (
     ClaimVerifier, ClaimDerivationPlanner, DerivationPlanner, PlannerCallResult, verify_claim,
     build_derivation_planner_model, DEFAULT_PLANNER_BASE_URL, DEFAULT_PLANNER_MODEL,
-    FAST_PLANNER_MODEL, DERIVATION_PLANNER_PROMPT_VERSION,
+    FAST_PLANNER_MODEL, DEFAULT_PLANNER_TIMEOUT, DEFAULT_PLANNER_ENABLE_THINKING,
+    DEFAULT_PLANNER_MAX_TOKENS, DEFAULT_PLANNER_MAX_RETRIES, DERIVATION_PLANNER_PROMPT_VERSION,
     build_derivation_plan_schema, build_planner_response_format,
     build_planner_prompt, compact_catalog_for_planner,
 )
@@ -23,7 +24,8 @@ __all__ = [
     "VerificationReceipt", "DecisionReceipt", "GateResult", "ContractError", "ClaimVerifier",
     "ClaimDerivationPlanner", "DerivationPlanner", "PlannerCallResult", "verify_claim",
     "build_derivation_planner_model", "DEFAULT_PLANNER_BASE_URL", "DEFAULT_PLANNER_MODEL",
-    "FAST_PLANNER_MODEL", "DERIVATION_PLANNER_PROMPT_VERSION",
+    "FAST_PLANNER_MODEL", "DEFAULT_PLANNER_TIMEOUT", "DEFAULT_PLANNER_ENABLE_THINKING",
+    "DEFAULT_PLANNER_MAX_TOKENS", "DEFAULT_PLANNER_MAX_RETRIES", "DERIVATION_PLANNER_PROMPT_VERSION",
     "build_derivation_plan_schema", "build_planner_response_format",
     "build_planner_prompt", "compact_catalog_for_planner",
     "ActionPolicy", "decision_is_current",

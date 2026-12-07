@@ -42,14 +42,20 @@ def test_diff_example_preserves_the_unresolved_original_request():
     assert 'Each original_quote must still be an exact fragment of the actual claim' in text
 
 
-def test_default_planner_uses_the_versioned_prompt_and_keeps_one_repair():
+def test_default_planner_uses_the_versioned_prompt_and_validated_defaults():
+    from claimlayer.v4 import build_derivation_planner_model
     fields = ClaimDerivationPlanner.__dataclass_fields__
     assert fields['prompt'].default is None
     assert fields['prompt_version'].default == DERIVATION_PLANNER_PROMPT_VERSION
     assert fields['structured_output'].default is True
     assert fields['synthesis_mode'].default == 'single'
-    assert inspect.signature(ClaimVerifier.__init__).parameters['max_retries'].default == 1
-    assert inspect.signature(verify_claim).parameters['max_retries'].default == 1
+    assert inspect.signature(ClaimVerifier.__init__).parameters['max_retries'].default == 2
+    assert inspect.signature(verify_claim).parameters['max_retries'].default == 2
+    default_model = build_derivation_planner_model('test-key')
+    assert default_model.model == 'nvidia/nemotron-3.5-super-vl-120b-a12b'
+    assert default_model.max_tokens == 32768
+    assert default_model.timeout == 300.0
+    assert default_model.extra_body['chat_template_kwargs']['enable_thinking'] is True
 
 
 def test_every_premise_must_have_a_source_reference():

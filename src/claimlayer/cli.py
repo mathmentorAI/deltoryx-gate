@@ -91,7 +91,7 @@ def _cmd_verify_claim(args: argparse.Namespace) -> int:
             base_url=getattr(args, "repair_base_url", None) or args.base_url,
             model=args.repair_model,
             timeout=float(args.timeout), max_tokens=int(args.max_tokens),
-            enable_thinking=bool(getattr(args, "repair_enable_thinking", False)),
+            enable_thinking=bool(getattr(args, "repair_enable_thinking", DEFAULT_PLANNER_ENABLE_THINKING)),
             reasoning_effort=getattr(args, "repair_reasoning_effort", None))
     result = verify_claim(docs, args.claim, model=model, repair_model=repair_model, as_of=args.as_of,
                           unit_profile=args.unit_profile, max_retries=int(args.max_retries),
@@ -114,6 +114,14 @@ def _cmd_verify_claim(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .v4.plan_synthesis import (
+        DEFAULT_PLANNER_BASE_URL,
+        DEFAULT_PLANNER_ENABLE_THINKING,
+        DEFAULT_PLANNER_MAX_RETRIES,
+        DEFAULT_PLANNER_MAX_TOKENS,
+        DEFAULT_PLANNER_MODEL,
+        DEFAULT_PLANNER_TIMEOUT,
+    )
     parser = argparse.ArgumentParser(
         prog="deltoryx-gate",
         description="Deltoryx Gate — live six-layer verification",
@@ -125,23 +133,25 @@ def main(argv: list[str] | None = None) -> int:
     p_vc.add_argument("--source", "-s", action="append", default=[], help="Source text as 'doc_id=text' or plain text")
     p_vc.add_argument("--source-file", "-f", action="append", default=[], help="Source file as 'doc_id=path' or path")
     p_vc.add_argument("--sources-json", type=Path, default=None, help="Path to JSON mapping/list of sources")
-    p_vc.add_argument("--base-url", default="https://integrate.api.nvidia.com/v1", help="OpenAI-compatible endpoint base URL")
-    p_vc.add_argument("--model", default="nvidia/nemotron-3-ultra-550b-a55b", help="Planner model ID")
+    p_vc.add_argument("--base-url", default=DEFAULT_PLANNER_BASE_URL, help="OpenAI-compatible endpoint base URL")
+    p_vc.add_argument("--model", default=DEFAULT_PLANNER_MODEL, help="Planner model ID")
     p_vc.add_argument("--api-key-env", default="NVIDIA_API_KEY", help="Environment variable holding provider API key")
-    p_vc.add_argument("--timeout", type=float, default=90.0, help="Provider request timeout in seconds")
-    p_vc.add_argument("--max-retries", type=int, default=1, help="Bounded planner repair retries")
-    p_vc.add_argument("--enable-thinking", action="store_true", help="Enable model thinking if supported")
+    p_vc.add_argument("--timeout", type=float, default=DEFAULT_PLANNER_TIMEOUT, help="Provider request timeout in seconds")
+    p_vc.add_argument("--max-retries", type=int, default=DEFAULT_PLANNER_MAX_RETRIES, help="Bounded planner repair retries")
+    p_vc.add_argument("--enable-thinking", action=argparse.BooleanOptionalAction, default=DEFAULT_PLANNER_ENABLE_THINKING,
+                      help="Enable model thinking if supported (default: enabled)")
     p_vc.add_argument("--reasoning-effort", choices=("low", "medium", "high"), default=None,
                       help="Optional reasoning effort budget for reasoning models")
     p_vc.add_argument("--as-of", default=None, help="Optional explicit reference date")
     p_vc.add_argument("--unit-profile", choices=("auto", "standard", "es"), default="auto",
                       help="Unit-label profile: 'auto' picks 'es' for Spanish text, else 'standard'")
 
-    p_vc.add_argument("--max-tokens", type=int, default=8192, help="Planner output token budget")
+    p_vc.add_argument("--max-tokens", type=int, default=DEFAULT_PLANNER_MAX_TOKENS, help="Planner output token budget")
     p_vc.add_argument("--repair-model", default=None, help="Optional escalated model ID for repair retries")
     p_vc.add_argument("--repair-base-url", default=None, help="Optional base URL for the escalated repair provider")
     p_vc.add_argument("--repair-api-key-env", default=None, help="Optional API key env var for the escalated repair provider")
-    p_vc.add_argument("--repair-enable-thinking", action="store_true", help="Enable thinking on the escalated repair model")
+    p_vc.add_argument("--repair-enable-thinking", action=argparse.BooleanOptionalAction, default=DEFAULT_PLANNER_ENABLE_THINKING,
+                      help="Enable thinking on the escalated repair model (default: enabled)")
     p_vc.add_argument("--repair-reasoning-effort", choices=("low", "medium", "high"), default=None,
                       help="Optional reasoning effort on the escalated repair model")
     p_vc.add_argument("--synthesis-mode", choices=("single", "decomposed"), default="single",

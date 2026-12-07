@@ -792,8 +792,12 @@ def capture_plan(raw: Mapping[str, Any], task: TaskSpec, premises: Any, producer
 
 
 DEFAULT_PLANNER_BASE_URL = 'https://integrate.api.nvidia.com/v1'
-DEFAULT_PLANNER_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b'
+DEFAULT_PLANNER_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b'
 FAST_PLANNER_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b'
+DEFAULT_PLANNER_TIMEOUT = 300.0
+DEFAULT_PLANNER_ENABLE_THINKING = True
+DEFAULT_PLANNER_MAX_TOKENS = 32768
+DEFAULT_PLANNER_MAX_RETRIES = 2
 
 
 def build_derivation_planner_model(
@@ -801,15 +805,13 @@ def build_derivation_planner_model(
     *,
     base_url: str = DEFAULT_PLANNER_BASE_URL,
     model: str = DEFAULT_PLANNER_MODEL,
-    timeout: float = 120.0,
-    enable_thinking: bool = False,
+    timeout: float = DEFAULT_PLANNER_TIMEOUT,
+    enable_thinking: bool = DEFAULT_PLANNER_ENABLE_THINKING,
     reasoning_effort: str | None = None,
-    max_tokens: int = 8192,
+    max_tokens: int = DEFAULT_PLANNER_MAX_TOKENS,
 ) -> OpenAICompatibleModel:
-    """Provider configuration used by the live derivation benchmark
-    (the live evaluation runner): temperature 0, max_tokens 8192,
-    2 transport retries, thinking disabled. Applications (API, CLI) should build the
-    planner model here so that their results stay comparable with the benchmark."""
+    """Validated provider configuration (temperature 0, thinking enabled, 32768 max_tokens,
+    300s timeout, 2 transport retries) shared across the library, CLI, API, and evaluator."""
     if not isinstance(api_key, str) or not api_key.strip():
         raise ValueError('api_key is required to build the derivation planner model.')
     extra_body: dict[str, Any] = {'chat_template_kwargs': {'enable_thinking': bool(enable_thinking)}}

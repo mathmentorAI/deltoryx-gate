@@ -1,6 +1,6 @@
 # Deltoryx Gate: arquitectura de seis capas
 
-Estado: implementada en el recorrido público v4, 23 de noviembre de 2026. Contrato `gate-layers-1`. Es la única implementación de producto disponible. La evidencia de evaluación y sus limitaciones se publica por ejecución, separada de las comprobaciones de ingeniería.
+Estado: implementada en el recorrido público v4; última actualización 7 de diciembre de 2026. Contrato `gate-layers-1`. Es la única implementación de producto disponible. La evidencia de evaluación y sus limitaciones se publica por ejecución, separada de las comprobaciones de ingeniería.
 
 La LLM responde de interpretar la afirmación, leer semánticamente las fuentes y construir la derivación adecuada. El núcleo responde de las referencias, los contratos formales y la ejecución de esa derivación. La aplicación responde de qué acciones permite con esas garantías.
 
@@ -20,7 +20,7 @@ flowchart TD
     G --> H[Resultado informativo o decisión de política explícita]
 ```
 
-Las capas son módulos de la misma biblioteca; no son microservicios ni agentes adicionales. Una llamada al proveedor produce tarea, premisas y planes. El orquestador permite una reparación por defecto y conserva ambas propuestas, incluidas las defectuosas.
+Las capas son módulos de la misma biblioteca; no son microservicios ni agentes adicionales. Una llamada al proveedor produce tarea, premisas y planes (o dos llamadas en modo `synthesis_mode='decomposed'`). El orquestador permite por defecto dos reparaciones (`max_retries=2`, configurables en `[0, 5]`, con soporte opcional de proveedor/modelo escalado) y conserva todas las propuestas, incluidas las defectuosas.
 
 | Capa | Implementación | Artefacto | Garantía y responsabilidad |
 | --- | --- | --- | --- |
@@ -28,8 +28,8 @@ Las capas son módulos de la misma biblioteca; no son microservicios ni agentes 
 | 2. Interpretación | `task_interpretation.py` | `TaskSpec` | Captura objetivos con sujeto, predicado, valor, polaridad, revisión, condiciones y alcance, y calcula `claim_coverage`: qué palabras de contenido de la afirmación no cita ningún `original_quote`. La equivalencia con la afirmación original pertenece a la LLM; la cobertura es mecánica, no una revisión semántica. |
 | 3. Premisas | `premise_builder.py` | `PremiseSet` | Distingue cita, extracción normalizada, presencia en diff e interpretación del modelo. Guarda lo admitido y rechazado. Una cita auténtica no certifica cualquier lectura del modelo. |
 | 4. Síntesis | `plan_synthesis.py` | `DerivationPlan` | La LLM conecta premisas y operaciones para cada objetivo; declara carencias y operaciones propuestas. La pertinencia de la composición pertenece al modelo. |
-| 5. Núcleo | `verification_core.py` | `VerificationReceipt` | Recomprueba referencias, dependencias, tipos, unidades, reglas, condiciones y ejecución. Compara con objetivos estructurados; no interpreta la afirmación original. |
-| 6. Decisión | `decision_policy.py` | `DecisionReceipt` | Informa por defecto. Autorizar exige una política de aplicación explícita y vinculada a operación, payload y contexto. |
+| 5. Núcleo | `verification_core.py` y `confidence.py` | `VerificationReceipt` | Recomprueba referencias, dependencias, tipos, unidades, reglas, condiciones y ejecución, y calcula cotas formales `[0, 1]` y calibración opcional Wilson 95 %. Compara con objetivos estructurados; no interpreta la afirmación original. |
+| 6. Decisión | `decision_policy.py` | `DecisionReceipt` | Informa por defecto (`policy-3`). Aplica umbrales de confianza/incertidumbre y categorías explícitas de escalado (`escalation_category`). Autorizar exige una política de aplicación explícita y vinculada a operación, payload y contexto. |
 
 Los módulos se encuentran bajo `src/claimlayer/v4/`. `orchestration.py` coordina el recorrido y `planner.py` conserva la entrada pública. `deltoryx_gate.v4` reexporta la misma implementación, sin bifurcar el núcleo para Deltoryx Code.
 
@@ -58,19 +58,21 @@ El núcleo vuelve a comprobar las referencias. Una premisa inválida afecta a lo
 
 `identity` preserva sujeto, predicado, condiciones y alcance. No transforma `text_present` en una afirmación sobre aserciones de tests. `count_lines` produce `line_count` del sujeto citado y registra el rango, filtro, lado del diff y convenio utilizados. El núcleo fija el alcance medido: un rango que no cubre todo el archivo y un filtro elegido por el modelo entran en `scope` de la proposición calculada, de modo que un recuento parcial o filtrado nunca se compara como si fuera el total del sujeto (la firma no coincide y el plan es inválido y reparable, no una refutación). Una `CountDefinition` declarada por la aplicación fija su propio predicado (por ejemplo `test_function_count`) con grado B; el modelo no puede sustituir su filtro. Sin definición, la pertinencia semántica del bloque elegido sigue atribuida al modelo. Truncado o convenio de salto ambiguo dejan el objetivo `incomplete`. Una dimensión incompatible o una unidad desconocida es un defecto formal, no una refutación del comentario.
 
-Se reutilizan los catálogos, el lenguaje cerrado de expresiones y las obligaciones formales de v4. Las llamadas de semántica abierta se desactivan dentro del núcleo. No se ejecuta código libre propuesto por la LLM.
+Se reutilizan el catálogo mínimo del núcleo (19 operaciones deterministas en `operations.py`: 4 temporales, 5 aritméticas exactas `Decimal`, `count_lines`, 6 comparaciones alineadas por unidades, `unit_conversion`, `identity` y `rule_application`), el lenguaje cerrado de expresiones (`reconstruction.py`) y las obligaciones formales de v4. Las llamadas de semántica abierta se desactivan dentro del núcleo y no se ejecuta código libre propuesto por la LLM.
 
-Las operaciones propuestas mediante expresiones quedan como composiciones elegidas por el modelo y ejecutadas por Deltoryx. Una operación sin expresión ejecutable queda pendiente como afirmación del modelo; no figura como un paso formal ejecutado. Su incorporación a un catálogo confiable requiere un proceso distinto.
+Para lógicas nuevas o condicionales fuera del catálogo fijo (por ejemplo instanciación de reglas universales o filtros de dominio), la LLM define expresiones en tiempo real en `proposed_operations` con nodos de datos (`{"input": "x"} | {"const": scalar|null} | {"op": primitive, "args": [...]}`). Si una expresión evalúa a `null`, `_make_executor` la convierte en `missing_input` (`PROPOSED_EXPRESSION_CONDITION_NOT_MET`) dejando el objetivo `incomplete`. Estas composiciones ejecutadas por Deltoryx reciben grado `C` (o menor si dependen de una premisa interpretada); una operación sin expresión ejecutable queda en grado `D` como afirmación del modelo sin ejecutar. `ClaimNode` y `verification_core.py` normalizan condiciones tanto en diccionario como en texto manteniendo el rechazo (`FORMAL_TARGET_MISMATCH`) si una meta incondicional intenta apoyarse en una derivación condicional.
 
 El modelo puede equivocarse al elegir un objetivo, una premisa o una composición. La arquitectura hace atribuible ese fallo; no promete eliminarlo automáticamente.
 
-## Prompt de síntesis vigente
+## Prompt de síntesis y configuración predeterminada vigente
 
-`gate-layers-planner-6` exige una referencia en cada premisa: ambos límites de línea reales o, para premisas que no sean de presencia en diff, una cita exacta no vacía. El esquema muestra rangos y explica la alternativa por cita; los números de línea de ejemplo deben sustituirse por coordenadas reales, no omitirse. `diff_presence` sigue requiriendo archivo, lado y rango. `proposed_operations` precede a `plans` en el nivel superior.
+El prompt activo es **`gate-layers-planner-10`** (`plan_synthesis.py`):
 
-El ejemplo es una ilustración inventada sobre un manual ficticio y conserva la diferencia entre presencia textual y cumplimiento de la petición completa. La capa 3 da una guía concreta ante `MISSING_SOURCE_REFERENCE`, manteniendo el rechazo. El núcleo, las políticas y el presupuesto predeterminado de una reparación no cambian.
-
-Antes de repetir evaluaciones extensas se comprueba con llamadas nuevas y pocos casos que no persiste el fallo estructural identificado. Una comprobación corta no demuestra recuperación del nivel de la regresión completa ni transferencia.
+- **Salidas estructuradas (`structured_output=True`) y poda por modalidad**: genera esquema `json_schema` estricto adaptado a las fuentes del caso, omitiendo reglas de diffs o líneas cuando todas las fuentes son de una sola línea.
+- **Claves compactas y sintaxis AST en línea**: expone la estructura exacta de `task`, `premises` (líneas `1..N` o `quote` literal), `proposed_operations` (AST cerrado con soporte de `null`) y `plans`.
+- **Descomposición atómica e invariantes de reparación**: prohíbe copiar conclusiones derivadas dentro de premisas literales o abandonar premisas ya admitidas dentro de `missing_premises`, conserva condiciones explícitas y añade `required_change` accionable ante errores como `PROPOSED_OPERATION_SHADOWS_EXISTING` o `VALUE_NOT_IN_EVIDENCE`.
+- **Modos de síntesis y escalado**: admite modo `single` o `decomposed` (extracción en etapa 1 + planificación en etapa 2) y proveedor/modelo escalado en reintentos (`repair_model`, `repair_synthesis_mode`, `allow_fresh_task_on_escalation`).
+- **Configuración predeterminada validada**: `nvidia/nemotron-3.5-super-vl-120b-a12b` en NVIDIA NIM (`https://integrate.api.nvidia.com/v1`), `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `temperature=0` y `max_retries=2`. Con esta configuración se evitan los truncamientos observados en pensamiento largo (`>16k` tokens) en casos temporales multi-cláusula.
 
 ## Estados y reparación
 
@@ -89,9 +91,11 @@ La tarea queda fijada durante la reparación del plan. Una reinterpretación deb
 
 Cada error separa etapa, detector y responsable de reparación. La causa se marca como desconocida cuando no se ha determinado. Los errores del proveedor pertenecen a infraestructura; no significan ausencia de evidencia. Agotar intentos nunca convierte un plan en válido.
 
-## Política predeterminada y autorización
+## Política predeterminada, intervalos `[0, 1]` y autorización (`policy-3`)
 
-Sin `ActionPolicy`, un resultado formal completo devuelve `INFORM`, `scope=report` y `authorized=false`, tanto si satisface como si contradice el objetivo. Los recorridos incompletos, inválidos o bloqueados terminan en `ESCALATE`, sin autorización. La reparación ocurre dentro del presupuesto del orquestador.
+La capa 5 (`confidence.py`) calcula cotas formales de evidencia en `[0, 1]` (`kind="formal_evidence_bounds"`, condicionadas a `model_task_interpretation`) a partir de los grados `A`–`E` (`GRADE_LOWER_WEIGHTS`: `A=1.0`, `B=0.9`, `C=0.75`, `D=0.4`, `E=0.35`), escalando además el límite inferior si `claim_coverage_ratio < 1.0`. En confirmaciones grado `A` el intervalo es `[1.0, 1.0]`; en refutaciones grado `A` es `[0.0, 0.0]` (certeza direccional de refutación `1 - upper = 1.0`); y en derivaciones `incomplete` o defectuosas colapsa a `[0.0, 1.0]`. Si el `DomainProfile` aporta `EmpiricalCalibration(wilson_bins=...)` sobre muestra histórica medida, se adjunta adicionalmente el intervalo Wilson 95 % (`empirical_confidence_interval`); sin datos reales queda en `calibration_status="uncalibrated"` (`calibrated_correctness_probability=null`).
+
+Sin `ActionPolicy`, un resultado formal completo devuelve `INFORM`, `scope=report` y `authorized=false` (salvo que supere los umbrales opcionales `min_confidence_lower` o `max_uncertainty_width`, en cuyo caso devuelve `ESCALATE` con `escalation_category="confidence_threshold"`). Los recorridos incompletos, inválidos o bloqueados terminan en `ESCALATE` con categorías explícitas: `insufficient_evidence`, `planner_defect`, `confidence_threshold`, `policy_requirement` o `infrastructure_error`.
 
 Una autorización `PASS` requiere una política explícita de aplicación con ID, versión, aceptación explícita de la interpretación del modelo, umbral de ejecución y digests de contexto y payload. Todos los objetivos deben estar satisfechos y cumplir ese umbral. Un error formal no puede ser compensado por pesos.
 

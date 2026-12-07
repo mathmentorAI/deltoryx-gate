@@ -9,7 +9,7 @@ from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
 from .task_interpretation import capture_task
 from .premise_builder import build_premises
-from .plan_synthesis import ClaimDerivationPlanner, capture_plan
+from .plan_synthesis import ClaimDerivationPlanner, DEFAULT_PLANNER_MAX_RETRIES, capture_plan
 from .verification_core import verify_derivation, CORE_VERSION
 from .confidence import vacuous_confidence_interval
 from .decision_policy import decide, _validate_threshold
@@ -27,7 +27,7 @@ def _repair_feedback(issues):
 
 class ClaimVerifier:
     def __init__(self, *, model=None, planner=None, catalog=DEFAULT_OPERATION_CATALOG,
-                 domain_profile=None, verifier_registry=None, max_retries=1, unit_profile='auto',
+                 domain_profile=None, verifier_registry=None, max_retries=DEFAULT_PLANNER_MAX_RETRIES, unit_profile='auto',
                  count_definitions=None, action_policy=None,
                  repair_model=None, repair_planner=None,
                  structured_output: bool = True, synthesis_mode: str = 'single',
@@ -142,7 +142,7 @@ class ClaimVerifier:
 
 
 def verify_claim(sources,claim,*,model=None,planner=None,catalog=DEFAULT_OPERATION_CATALOG,
-                 domain_profile=None,verifier_registry=None,as_of=None,max_retries=1,unit_profile='auto',
+                 domain_profile=None,verifier_registry=None,as_of=None,max_retries=DEFAULT_PLANNER_MAX_RETRIES,unit_profile='auto',
                  count_definitions=None,context=None,operation=None,action_policy=None,
                  repair_model=None,repair_planner=None,structured_output:bool=True,synthesis_mode:str='single',
                  repair_synthesis_mode:str|None=None,allow_fresh_task_on_escalation:bool=False,

@@ -2101,6 +2101,8 @@ class ExplicitLogicVerifier:
             return self._verify_waterfall_priority(obligation, context, params)
         if context.step.operation.lower() == "identity" and not (context.step.rule_id or params.get("rule_id")):
             return self._verify_identity(obligation, context)
+        if context.step.operation.lower() == "universal_instantiation" and not (context.step.rule_id or params.get("rule_id")):
+            return self._verify_universal_instantiation(obligation, context)
         rule_id = context.step.rule_id or params.get("rule_id")
         rule_version = context.step.rule_version or params.get("rule_version")
         if not rule_id:
@@ -2231,6 +2233,25 @@ class ExplicitLogicVerifier:
             verifier_version=self.version,
         )
 
+    @staticmethod
+    def _values_equivalent(prem: ClaimNode, conc: ClaimNode, profile: DomainProfile) -> bool:
+        """Compare explicit-logic premise and conclusion values modulo weekdays and convertible units."""
+        w_p = normalize_weekday(prem.value)
+        w_c = normalize_weekday(conc.value)
+        if w_p is not None and w_c is not None:
+            return w_p[0] == w_c[0]
+        np, up = _extract_quantity_pair(prem)
+        nc, uc = _extract_quantity_pair(conc)
+        if np is not None and nc is not None:
+            reg = profile.effective_unit_registry()
+            try:
+                bp, dp, _ = _convert_to_base_decimal(np, up, reg)
+                bc, dc, _ = _convert_to_base_decimal(nc, uc, reg)
+                return (dp == dc) and (bp == bc)
+            except UnmappedProposal:
+                return canonical(prem.value) == canonical(conc.value) and prem.unit == conc.unit
+        return canonical(prem.value) == canonical(conc.value) and prem.unit == conc.unit
+
     def _verify_identity(
         self,
         obligation: VerificationObligation,
@@ -2260,24 +2281,7 @@ class ExplicitLogicVerifier:
                 verifier_id=self.verifier_id,
                 verifier_version=self.version,
             )
-        w_p = normalize_weekday(prem.value)
-        w_c = normalize_weekday(conc.value)
-        if w_p is not None and w_c is not None:
-            matched = w_p[0] == w_c[0]
-        else:
-            np, up = _extract_quantity_pair(prem)
-            nc, uc = _extract_quantity_pair(conc)
-            if np is not None and nc is not None:
-                reg = context.domain_profile.effective_unit_registry()
-                try:
-                    bp, dp, _ = _convert_to_base_decimal(np, up, reg)
-                    bc, dc, _ = _convert_to_base_decimal(nc, uc, reg)
-                    matched = (dp == dc) and (bp == bc)
-                except UnmappedProposal:
-                    matched = canonical(prem.value) == canonical(conc.value) and prem.unit == conc.unit
-            else:
-                matched = canonical(prem.value) == canonical(conc.value) and prem.unit == conc.unit
-        if matched:
+        if self._values_equivalent(prem, conc, context.domain_profile):
             return VerifierResult(
                 obligation_id=obligation.obligation_id,
                 step_id=context.step.step_id,
@@ -2296,6 +2300,64 @@ class ExplicitLogicVerifier:
             guarantee_kind=self.guarantee_kind,
             evidence={"premise_value": prem.value, "conclusion_value": conc.value},
             reasons=("IDENTITY_MISMATCH",),
+            verifier_id=self.verifier_id,
+            verifier_version=self.version,
+        )
+
+    def _verify_universal_instantiation(
+        self,
+        obligation: VerificationObligation,
+        context: VerifierContext,
+    ) -> VerifierResult:
+        if len(context.premises) != 2:
+            return VerifierResult(
+                obligation_id=obligation.obligation_id,
+                step_id=context.step.step_id,
+                family=self.family,
+                status="unknown",
+                guarantee_kind=self.guarantee_kind,
+                reasons=("UNIVERSAL_INSTANTIATION_REQUIRES_TWO_PREMISES",),
+                verifier_id=self.verifier_id,
+                verifier_version=self.version,
+            )
+        universal_prem, member_prem = context.premises[0], context.premises[1]
+        conc = context.conclusion
+        if (
+            universal_prem.value is None
+            or universal_prem.polarity != 1
+            or member_prem.value is None
+            or member_prem.value is False
+            or member_prem.polarity != 1
+        ):
+            return VerifierResult(
+                obligation_id=obligation.obligation_id,
+                step_id=context.step.step_id,
+                family=self.family,
+                status="refuted",
+                guarantee_kind=self.guarantee_kind,
+                reasons=("UNIVERSAL_INSTANTIATION_INVALID_PREMISES",),
+                verifier_id=self.verifier_id,
+                verifier_version=self.version,
+            )
+        if conc.polarity == 1 and self._values_equivalent(universal_prem, conc, context.domain_profile):
+            return VerifierResult(
+                obligation_id=obligation.obligation_id,
+                step_id=context.step.step_id,
+                family=self.family,
+                status="verified",
+                guarantee_kind=self.guarantee_kind,
+                reasons=("UNIVERSAL_INSTANTIATION_VERIFIED",),
+                verifier_id=self.verifier_id,
+                verifier_version=self.version,
+            )
+        return VerifierResult(
+            obligation_id=obligation.obligation_id,
+            step_id=context.step.step_id,
+            family=self.family,
+            status="refuted",
+            guarantee_kind=self.guarantee_kind,
+            evidence={"universal_value": universal_prem.value, "conclusion_value": conc.value},
+            reasons=("UNIVERSAL_INSTANTIATION_MISMATCH",),
             verifier_id=self.verifier_id,
             verifier_version=self.version,
         )

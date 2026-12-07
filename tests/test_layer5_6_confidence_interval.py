@@ -173,3 +173,181 @@ def test_threshold_and_wilson_validation_and_api_env(monkeypatch):
     cfg = api_main._default_claim_planner_factory()
     assert cfg["min_confidence_lower"] == 0.80
     assert cfg["max_uncertainty_width"] == 0.25
+
+
+def test_string_conditions_and_universal_instantiation():
+    src = {"doc_1": "Todos los objetos de la habitación de Luis estaban pintados de color verde."}
+    cond_claim = "Todos los objetos de la habitación de Luis estaban pintados de color verde, así que, de haber una lámpara en la habitación de Luis, sería de color verde."
+    ctx = build_context(src, cond_claim)
+    cond_text = "de haber una lámpara en la habitación de Luis"
+    task_cond = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": cond_claim, "kind": "fact", "subject": "lámpara de la habitación de Luis",
+                    "predicate": "color", "value": "verde", "unit": None, "polarity": 1, "revision": "source",
+                    "scope": {}, "conditions": [cond_text]}]},
+        ctx, PRODUCER,
+    )
+    prems_interp = build_premises(
+        [
+            {"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "line_start": 1, "line_end": 1,
+             "entity": "objetos de la habitación de Luis", "event": "estaban pintados de color", "predicate": "color",
+             "value": "verde", "unit": None, "direction": None, "anchor_reference": None, "scope": {}, "conditions": []},
+            {"claim_id": "p2", "kind": "interpreted", "document_id": "doc_1", "line_start": 1, "line_end": 1,
+             "entity": "lámpara", "event": "es", "predicate": "is_a",
+             "value": "objeto", "unit": None, "direction": None, "anchor_reference": None, "scope": {}, "conditions": [cond_text]},
+        ],
+        ctx, task_cond, DomainProfile(profile_id="test"), PRODUCER,
+    )
+    plan_cond = capture_plan(
+        {
+            "proposed_operations": [],
+            "plans": [{
+                "goal_id": "g1",
+                "conclusion_id": "c1",
+                "steps": [{
+                    "step_id": "s1",
+                    "operation": "universal_instantiation",
+                    "premises": ["p1", "p2"],
+                    "conclusion_id": "c1",
+                    "parameters": {},
+                    "output": {"subject": "lámpara de la habitación de Luis", "predicate": "color", "revision": "source",
+                               "scope": {}, "conditions": [cond_text]},
+                    "assumptions": [],
+                }],
+                "missing_premises": [],
+            }],
+        },
+        task_cond, prems_interp, PRODUCER,
+    )
+    v_interp = verify_derivation(ctx, task_cond, prems_interp, plan_cond, profile=DomainProfile(profile_id="test"))
+    assert v_interp.payload["derivation_status"] == "valid"
+    assert v_interp.payload["goals"][0]["formal_comparison"] == "satisfied"
+    assert v_interp.payload["goals"][0]["reliability"]["grade"] == "E"
+    assert v_interp.payload["confidence_interval"]["lower"] == 0.35
+    assert v_interp.payload["confidence_interval"]["upper"] == 1.0
+
+    # With min_confidence_lower=0.80, grade E conditional proof escalates cleanly.
+    dec_escalate = decide(ctx, task_cond, v_interp, min_confidence_lower=0.80).payload
+    assert dec_escalate["disposition"] == "ESCALATE"
+    assert dec_escalate["escalation_category"] == "confidence_threshold"
+
+    # Without a threshold, INFORM reports the conditional valid result.
+    dec_inform = decide(ctx, task_cond, v_interp).payload
+    assert dec_inform["disposition"] == "INFORM"
+
+    # Unconditional claim must NOT silently match a conditional output.
+    uncond_claim = "La lámpara de la habitación de Luis es de color verde."
+    ctx_u = build_context(src, uncond_claim)
+    task_uncond = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": uncond_claim, "kind": "fact", "subject": "lámpara de la habitación de Luis",
+                    "predicate": "color", "value": "verde", "unit": None, "polarity": 1, "revision": "source",
+                    "scope": {}, "conditions": []}]},
+        ctx_u, PRODUCER,
+    )
+    prems_u = build_premises(
+        [
+            {"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "line_start": 1, "line_end": 1,
+             "entity": "objetos de la habitación de Luis", "event": "estaban pintados de color", "predicate": "color",
+             "value": "verde", "unit": None, "direction": None, "anchor_reference": None, "scope": {}, "conditions": []},
+            {"claim_id": "p2", "kind": "interpreted", "document_id": "doc_1", "line_start": 1, "line_end": 1,
+             "entity": "lámpara", "event": "es", "predicate": "is_a",
+             "value": "objeto", "unit": None, "direction": None, "anchor_reference": None, "scope": {}, "conditions": [cond_text]},
+        ],
+        ctx_u, task_uncond, DomainProfile(profile_id="test"), PRODUCER,
+    )
+    plan_u = capture_plan(
+        {
+            "proposed_operations": [],
+            "plans": [{
+                "goal_id": "g1",
+                "conclusion_id": "c1",
+                "steps": [{
+                    "step_id": "s1",
+                    "operation": "universal_instantiation",
+                    "premises": ["p1", "p2"],
+                    "conclusion_id": "c1",
+                    "parameters": {},
+                    "output": {"subject": "lámpara de la habitación de Luis", "predicate": "color", "revision": "source",
+                               "scope": {}, "conditions": [cond_text]},
+                    "assumptions": [],
+                }],
+                "missing_premises": [],
+            }],
+        },
+        task_uncond, prems_u, PRODUCER,
+    )
+    v_mismatch = verify_derivation(ctx_u, task_uncond, prems_u, plan_u, profile=DomainProfile(profile_id="test"))
+    assert v_mismatch.payload["derivation_status"] == "invalid"
+    assert v_mismatch.payload["goals"][0]["issues"][0]["code"] == "FORMAL_TARGET_MISMATCH"
+
+    # Explicit literal universal rule + literal membership gives grade A and [1.0, 1.0].
+    src_lit = {"doc_1": "Todos los objetos de la habitación de Luis son de color verde. La lámpara es un objeto."}
+    ctx_lit = build_context(src_lit, cond_claim)
+    task_lit = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": cond_claim, "kind": "fact", "subject": "lámpara",
+                    "predicate": "color", "value": "verde", "unit": None, "polarity": 1, "revision": "source",
+                    "scope": {}, "conditions": []}]},
+        ctx_lit, PRODUCER,
+    )
+    prems_lit = build_premises(
+        [
+            {"claim_id": "p1", "kind": "literal", "document_id": "doc_1",
+             "quote": "Todos los objetos de la habitación de Luis son de color verde.",
+             "entity": "objetos de la habitación de Luis", "event": "son de color", "predicate": "color",
+             "value": "verde", "unit": None, "direction": None, "anchor_reference": None, "scope": {}, "conditions": []},
+            {"claim_id": "p2", "kind": "literal", "document_id": "doc_1",
+             "quote": "La lámpara es un objeto.",
+             "entity": "lámpara", "event": "es", "predicate": "is_a",
+             "value": "objeto", "unit": None, "direction": None, "anchor_reference": None, "scope": {}, "conditions": []},
+        ],
+        ctx_lit, task_lit, DomainProfile(profile_id="test"), PRODUCER,
+    )
+    plan_lit = capture_plan(
+        {
+            "proposed_operations": [],
+            "plans": [{
+                "goal_id": "g1",
+                "conclusion_id": "c1",
+                "steps": [{
+                    "step_id": "s1",
+                    "operation": "universal_instantiation",
+                    "premises": ["p1", "p2"],
+                    "conclusion_id": "c1",
+                    "parameters": {},
+                    "output": {"subject": "lámpara", "predicate": "color", "revision": "source", "scope": {}, "conditions": []},
+                    "assumptions": [],
+                }],
+                "missing_premises": [],
+            }],
+        },
+        task_lit, prems_lit, PRODUCER,
+    )
+    v_lit = verify_derivation(ctx_lit, task_lit, prems_lit, plan_lit, profile=DomainProfile(profile_id="test"))
+    assert v_lit.payload["derivation_status"] == "valid"
+    assert v_lit.payload["goals"][0]["reliability"]["grade"] == "A"
+    assert v_lit.payload["confidence_interval"]["lower"] == 1.0
+    assert v_lit.payload["confidence_interval"]["upper"] == 1.0
+
+
+def test_shadowed_operation_emits_required_change():
+    claim = "a/x.yml has 2 added lines"
+    ctx = build_context({"d": DOC}, claim)
+    task = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": claim, "subject": "a/x.yml", "predicate": "line_count", "value": 2, "unit": "count"}]},
+        ctx, PRODUCER,
+    )
+    prems = build_premises(
+        [{"claim_id": "p1", "kind": "quote", "document_id": "d", "line_start": 4, "line_end": 5, "entity": "a/x.yml", "predicate": "text_span"}],
+        ctx, task, DomainProfile(profile_id="test"), PRODUCER,
+    )
+    plan = capture_plan(
+        {
+            "proposed_operations": [{"name": "sub", "description": "dup", "inputs": ["a", "b"], "expression": {"sub": ["a", "b"]}, "output_type": "number", "output_unit": None}],
+            "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{"step_id": "s1", "operation": "count_lines", "premises": ["p1"], "conclusion_id": "c1", "parameters": {}, "output": {"subject": "a/x.yml", "predicate": "line_count", "revision": "source", "scope": {}, "conditions": []}, "assumptions": []}], "missing_premises": []}],
+        },
+        task, prems, PRODUCER,
+    )
+    v = verify_derivation(ctx, task, prems, plan, profile=DomainProfile(profile_id="test"))
+    assert v.payload["derivation_status"] == "invalid"
+    shadow_issues = [i for i in v.payload["issues"] if i["code"] == "PROPOSED_OPERATION_SHADOWS_EXISTING"]
+    assert len(shadow_issues) == 1
+    assert "proposed_operations to []" in shadow_issues[0]["required_change"]

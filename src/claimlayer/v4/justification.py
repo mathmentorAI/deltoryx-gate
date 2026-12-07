@@ -123,6 +123,7 @@ DEFAULT_OPERATION_FAMILIES: dict[str, tuple[str, ...]] = {
     "explicit_logic": ("explicit_logic",),
     "modus_ponens": ("explicit_logic",),
     "identity": ("explicit_logic",),
+    "universal_instantiation": ("explicit_logic",),
     "relation_composition": ("relations",),
     "relations": ("relations",),
     "authority_precedence": ("document_authority",),
@@ -173,6 +174,15 @@ def effective_epistemic_kind(
         min_premise_rank = min(EPISTEMIC_KIND_RANK[p] for p in premise_kinds)
         rank = min(rank, EPISTEMIC_KIND_RANK["derivation"], min_premise_rank)
     return _RANK_TO_CLAIM_KIND[rank]
+
+
+def _normalize_condition(cond: Any) -> dict[str, Any]:
+    """Coerce string or mapping conditions into canonical dict form for ClaimNode."""
+    if isinstance(cond, Mapping):
+        return dict(cond)
+    if isinstance(cond, str) and cond.strip():
+        return {"condition": cond.strip()}
+    raise ValueError(f"Unsupported condition entry: {cond!r}")
 
 
 def _coerce_evidence_ref(item: EvidenceRef | Mapping[str, Any]) -> EvidenceRef:
@@ -311,7 +321,7 @@ class ClaimNode:
         f_refs = tuple(_coerce_field_evidence(fe) for fe in (self.field_evidence or ()))
         u_ids = tuple(str(u) for u in (self.evidence_unit_ids or ()))
         clean_scope = dict(self.scope or {})
-        clean_conds = tuple(dict(c) for c in (self.conditions or ()))
+        clean_conds = tuple(_normalize_condition(c) for c in (self.conditions or ()))
         clean_assumptions = tuple(str(a) for a in (self.assumptions or ()))
         # Strip any self-certification / privilege fields if proposed by an external caller.
         raw_meta = dict(self.metadata or {})

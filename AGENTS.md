@@ -13,3 +13,17 @@ Los resultados históricos deben interpretarse según la versión y el recorrido
 El desarrollo continúa exclusivamente sobre Deltoryx Gate 4.0.0 y la arquitectura de seis capas con contrato `gate-layers-1`. Las entradas son `claimlayer.v4.planner.verify_claim`, `POST /api/v1/v4/claims/verify` y `deltoryx-gate verify-claim`. `deltoryx_gate` y `claimlayer` importan la misma implementación.
 
 No se deben restaurar motores, rutas, interfaces, ejemplos ni ejecutables de versiones anteriores, ni introducir un selector para utilizarlos. Los auxiliares internos de extracción y cálculo forman parte del núcleo actual. Las comprobaciones de ingeniería de contratos y empaquetado se informan separadas de las evaluaciones de producto con LLM real.
+
+## Registro y reporte estricto de ejemplos y salidas actuales
+
+Para no mezclar peras con manzanas, todo reporte, tabla o comparativa de ejemplos de Deltoryx debe cumplir estas reglas sin excepción:
+
+1. **Solo la versión actual (`HEAD`) cuenta como resultado actual.** Al informar resultados de ejemplos, declara siempre el commit exacto (`git rev-parse --short HEAD` del repo raíz y de `claim-layer`), la versión de prompt (`DERIVATION_PLANNER_PROMPT_VERSION`), el modelo y proveedor reales, los parámetros activos (`thinking`, `max_tokens`, `structured_output`, reintentos y umbrales `min_confidence_lower` / `max_uncertainty_width`) y la ruta del recibo JSON de esa corrida.
+2. **Prohibido mezclar resultados ejecutados con no ejecutados o con tests unitarios.** Nunca incluyas en una misma tabla de resultados del producto:
+   - casos de `evaluation/inputs.json` que no se ejecutaron en esa misma corrida con LLM real;
+   - salidas esperadas o teóricas mezcladas con salidas reales observadas;
+   - comprobaciones unitarias o deterministas de `pytest` (sin LLM real);
+   - corridas de commits o versiones de prompt anteriores (por ejemplo `gate-layers-planner-7` frente a `gate-layers-planner-8`, o antes/después de un cambio de Capas 4–6).
+3. **Separación obligatoria en dos bloques.** Si mencionas casos pendientes junto a casos ejecutados, sepáralos explícitamente en: (a) **Ejecutados en el `HEAD` actual con LLM real**, reportando literalmente desde el recibo `derivation_status`, `formal_comparison`, `grade`, `confidence_interval`, `disposition`, `escalation_category` y `reasons`; y (b) **No ejecutados en el `HEAD` actual**, sin atribuirles ningún output de producto.
+4. **Distinción entre naturaleza del caso y salida real del sistema.** Diferencia siempre si un caso es resoluble o indeterminado según sus fuentes frente a lo que realmente devolvió Deltoryx en la ejecución (incluyendo si escaló por `insufficient_evidence` o por `planner_defect`).
+5. **Invalidación automática tras cambios.** Cualquier cambio en prompts, esquemas, bucle de reparación, verificación o política de decisión convierte las corridas anteriores en **históricas**. No pueden citarse como salidas de la versión actual hasta volver a ejecutar el conjunto completo sobre el nuevo `HEAD`.

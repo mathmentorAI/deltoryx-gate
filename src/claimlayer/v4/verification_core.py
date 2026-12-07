@@ -78,6 +78,10 @@ def _count_scope(details,premise,definition,docs):
     return scope
 
 
+def _norm_conditions(items: Any) -> list[dict[str, Any]]:
+    return [dict(c) if isinstance(c, Mapping) else {'condition': str(c).strip()} for c in (items or ()) if isinstance(c, Mapping) or (isinstance(c, str) and c.strip())]
+
+
 def _signature(node):
     return (node.subject,node.predicate,canonical(node.scope),canonical(node.conditions))
 
@@ -104,7 +108,11 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
     if canonical(list(records.values()))!=canonical(premises.payload.get('admitted',[])):
         issues.append(bad('PREMISE_ARTIFACT_MISMATCH','Stored premise values do not match independent source checks','premises'))
     proposed,op_defects=parse_proposed_operations(plan.payload.get('proposed_operations'),core_catalog=catalog,registry=registry)
-    issues.extend(bad(d['code'],d['message']) for d in op_defects)
+    for d in op_defects:
+        extra={}
+        if d['code']=='PROPOSED_OPERATION_SHADOWS_EXISTING':
+            extra['required_change']='Set proposed_operations to [] (never redefine catalog operations); keep your admitted premises and call the existing catalog operation directly in plans[].steps[].'
+        issues.append(bad(d['code'],d['message'],**extra))
     opmap={o.name:o for o in proposed}
     active=catalog.extend(proposed_operation_specs([o for o in proposed if o.grade=='C']))
     results=[]
@@ -257,7 +265,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                 row['missing_premises'].append(dict(role='count_scope_or_convention',description='Source is truncated or newline convention is ambiguous'))
         if not output.get('subject') or not output.get('predicate'):raise ValueError('MISSING_STEP_OUTPUT_TYPE')
         inherited={canonical(c) for p in pn for c in p.conditions}
-        conditions=output.get('conditions',[])
+        conditions=_norm_conditions(output.get('conditions',[]))
         if not inherited <= {canonical(c) for c in conditions}:raise ValueError('DROPPED_REQUIRED_CONDITION')
         cid=st['conclusion_id']
         nodes[cid]=ClaimNode(cid,kind='derivation',subject=output['subject'],predicate=output['predicate'],
@@ -284,7 +292,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
     conc=nodes[cid]
     row['conclusion']=dict(claim_id=cid,subject=conc.subject,predicate=conc.predicate,value=conc.value,unit=conc.unit,
                            scope=conc.scope,conditions=list(conc.conditions),polarity=conc.polarity,revision=sem[cid])
-    if _signature(conc)!=(goal['subject'],goal['predicate'],canonical(goal['scope']),canonical(goal['conditions'])) or not _revision_ok(sem[cid],goal['revision']):
+    if _signature(conc)!=(goal['subject'],goal['predicate'],canonical(goal['scope']),canonical(_norm_conditions(goal['conditions']))) or not _revision_ok(sem[cid],goal['revision']):
         bad('FORMAL_TARGET_MISMATCH','The computed proposition has a different structured subject, predicate, revision, scope or conditions')
         row['derivation_status']='invalid';return
     # Revision compatibility is checked from actual source diff sides, not model labels.

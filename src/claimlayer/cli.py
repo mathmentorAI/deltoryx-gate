@@ -98,7 +98,9 @@ def _cmd_verify_claim(args: argparse.Namespace) -> int:
                           structured_output=not bool(getattr(args, "no_structured_output", False)),
                           synthesis_mode=getattr(args, "synthesis_mode", "single"),
                           repair_synthesis_mode=getattr(args, "repair_synthesis_mode", None),
-                          allow_fresh_task_on_escalation=bool(getattr(args, "allow_fresh_task_on_escalation", False)))
+                          allow_fresh_task_on_escalation=bool(getattr(args, "allow_fresh_task_on_escalation", False)),
+                          min_confidence_lower=getattr(args, "min_confidence_lower", None),
+                          max_uncertainty_width=getattr(args, "max_uncertainty_width", None))
     rendered = json.dumps(result.to_dict(), indent=2, ensure_ascii=False)
     if getattr(args, "out", None):
         Path(args.out).write_text(rendered + "\n", encoding="utf-8")
@@ -150,6 +152,10 @@ def main(argv: list[str] | None = None) -> int:
                       help="Allow escalated repair model to reinterpret task instead of freezing attempt-1 task")
     p_vc.add_argument("--no-structured-output", action="store_true",
                       help="Disable strict json_schema constrained output and use json_object mode")
+    p_vc.add_argument("--min-confidence-lower", type=float, default=None,
+                      help="Optional [0,1] minimum confidence lower bound below which results escalate")
+    p_vc.add_argument("--max-uncertainty-width", type=float, default=None,
+                      help="Optional [0,1] maximum interval width (upper-lower) above which results escalate")
     p_vc.add_argument("--out", type=Path, default=None, help="Optional path to write JSON verification artifact")
 
     args = parser.parse_args(argv)

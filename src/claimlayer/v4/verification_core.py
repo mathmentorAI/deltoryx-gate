@@ -13,6 +13,7 @@ from .justification import ClaimNode, InferenceStep, JustificationGraph, Verific
 from .evaluation import evaluate_response, VerificationBudget
 from .verifiers import DEFAULT_VERIFIER_REGISTRY, VerifierRegistry, VerifierResult
 from .reconstruction import parse_proposed_operations, proposed_operation_specs, step_grade, weakest
+from .confidence import compute_verification_confidence, goal_confidence_interval
 
 CORE_VERSION='verification-core-2'
 
@@ -139,13 +140,22 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
             row['issues'].append(bad('INVALID_STRUCTURED_PLAN',str(exc)))
             row.update(derivation_status='invalid',formal_comparison='not_evaluated')
         results.append(row)
+    for row in results:
+        row['confidence_interval'] = goal_confidence_interval(row)
+    ci, empirical_ci, calibrated_prob, cal_status = compute_verification_confidence(
+        results,
+        claim_coverage=task.payload.get('claim_coverage'),
+        calibration=getattr(profile, 'calibration', None),
+    )
     statuses={r['derivation_status'] for r in results}
     aggregate='invalid' if 'invalid' in statuses else 'incomplete' if statuses!={'valid'} else 'valid'
     payload=dict(derivation_status=aggregate,goals=results,issues=issues,
                  evidence_checks=list(records.values()),source_issues=list(source_issues.values()),proposed_operations=[o.describe() for o in proposed],
                  declared_goal_count=len(results),goals_with_conclusion=sum(r['conclusion'] is not None for r in results),
                  semantic_coverage='not_assessed',semantic_correctness_probability=None,
-                 calibrated_correctness_probability=None,calibration_status='uncalibrated',
+                 confidence_interval=ci,
+                 empirical_confidence_interval=empirical_ci,
+                 calibrated_correctness_probability=calibrated_prob,calibration_status=cal_status,
                  catalog_id=catalog.catalog_id,catalog_version=catalog.version,catalog_fingerprint=catalog.fingerprint(),
                  verifier_latency_ms=round((time.monotonic()-start)*1000,3),
                  guarantee='Execution and source checks for structured goals, not semantic equivalence to the original request')

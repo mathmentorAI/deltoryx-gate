@@ -11,6 +11,9 @@ from .planner import (
     build_planner_prompt, compact_catalog_for_planner,
 )
 from .decision_policy import ActionPolicy, decision_is_current
+from .confidence import (
+    GRADE_LOWER_WEIGHTS, wilson_interval, goal_confidence_interval, compute_verification_confidence,
+)
 from ..semantic.models import SourceDocument
 from .domain_profile import DomainProfile
 from .operations import OperationCatalog, DEFAULT_OPERATION_CATALOG
@@ -24,5 +27,6 @@ __all__ = [
     "build_derivation_plan_schema", "build_planner_response_format",
     "build_planner_prompt", "compact_catalog_for_planner",
     "ActionPolicy", "decision_is_current",
+    "GRADE_LOWER_WEIGHTS", "wilson_interval", "goal_confidence_interval", "compute_verification_confidence",
     "SourceDocument", "DomainProfile", "OperationCatalog", "DEFAULT_OPERATION_CATALOG",
 ]

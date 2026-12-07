@@ -11,7 +11,8 @@ from .task_interpretation import capture_task
 from .premise_builder import build_premises
 from .plan_synthesis import ClaimDerivationPlanner, capture_plan
 from .verification_core import verify_derivation, CORE_VERSION
-from .decision_policy import decide
+from .confidence import vacuous_confidence_interval
+from .decision_policy import decide, _validate_threshold
 from ._formal_utils import _resolve_derivation_profile
 from .operations import DEFAULT_OPERATION_CATALOG
 from .count_definitions import count_definition_registry
@@ -31,13 +32,17 @@ class ClaimVerifier:
                  repair_model=None, repair_planner=None,
                  structured_output: bool = True, synthesis_mode: str = 'single',
                  repair_synthesis_mode: str | None = None,
-                 allow_fresh_task_on_escalation: bool = False):
+                 allow_fresh_task_on_escalation: bool = False,
+                 min_confidence_lower: float | None = None,
+                 max_uncertainty_width: float | None = None):
         if model is None and planner is None:raise ValueError('Provide a real model or a live planner adapter')
         if type(max_retries) is not int or not 0<=max_retries<=5:raise ValueError('max_retries must be in [0,5]')
         if type(allow_fresh_task_on_escalation) is not bool:
             raise ValueError('allow_fresh_task_on_escalation must be a boolean')
         if model is not None and planner is not None:raise ValueError('Provide model or planner, not both')
         if repair_model is not None and repair_planner is not None:raise ValueError('Provide repair_model or repair_planner, not both')
+        self.min_confidence_lower=_validate_threshold('min_confidence_lower',min_confidence_lower)
+        self.max_uncertainty_width=_validate_threshold('max_uncertainty_width',max_uncertainty_width)
         self.count_definitions=count_definition_registry(count_definitions)
         self.planner=planner if planner is not None else ClaimDerivationPlanner(
             model=model,count_definitions=self.count_definitions,
@@ -116,10 +121,15 @@ class ClaimVerifier:
         if verification is None or infrastructure or traces[-1]['status']=='rejected' and 'verification' not in traces[-1]:
             verification=VerificationReceipt.create(dict(derivation_status='not_run',goals=[],issues=feedback or [],
                                                          evidence_checks=[],semantic_coverage='not_assessed',verifier_latency_ms=0,
+                                                         confidence_interval=vacuous_confidence_interval('provider_error' if infrastructure else 'not_run'),
+                                                         empirical_confidence_interval=None,
+                                                         calibrated_correctness_probability=None,calibration_status='uncalibrated',
                                                          guarantee='No completed formal verification for the current attempt'),
                                                      producer=dict(component='verification',version=CORE_VERSION),
                                                      parents=[bundle]+([task] if task else [])+([premises] if premises else [])+([plan] if plan else []))
-        decision=decide(bundle,task,verification,action_policy=self.action_policy,operation=operation,infrastructure=infrastructure)
+        decision=decide(bundle,task,verification,action_policy=self.action_policy,operation=operation,
+                        infrastructure=infrastructure,min_confidence_lower=self.min_confidence_lower,
+                        max_uncertainty_width=self.max_uncertainty_width)
         trace=dict(orchestrator_version='orchestration-2',status='blocked' if infrastructure else 'completed',
                    infrastructure_error=feedback[0] if infrastructure and feedback else None,
                    calls=len(traces),retries=max(0,len(traces)-1),attempts=traces,
@@ -135,7 +145,8 @@ def verify_claim(sources,claim,*,model=None,planner=None,catalog=DEFAULT_OPERATI
                  domain_profile=None,verifier_registry=None,as_of=None,max_retries=1,unit_profile='auto',
                  count_definitions=None,context=None,operation=None,action_policy=None,
                  repair_model=None,repair_planner=None,structured_output:bool=True,synthesis_mode:str='single',
-                 repair_synthesis_mode:str|None=None,allow_fresh_task_on_escalation:bool=False):
+                 repair_synthesis_mode:str|None=None,allow_fresh_task_on_escalation:bool=False,
+                 min_confidence_lower:float|None=None,max_uncertainty_width:float|None=None):
     return ClaimVerifier(model=model,planner=planner,catalog=catalog,domain_profile=domain_profile,
                          verifier_registry=verifier_registry,max_retries=max_retries,unit_profile=unit_profile,
                          count_definitions=count_definitions,action_policy=action_policy,
@@ -143,7 +154,9 @@ def verify_claim(sources,claim,*,model=None,planner=None,catalog=DEFAULT_OPERATI
                          structured_output=structured_output,
                          synthesis_mode=synthesis_mode,
                          repair_synthesis_mode=repair_synthesis_mode,
-                         allow_fresh_task_on_escalation=allow_fresh_task_on_escalation).verify(
+                         allow_fresh_task_on_escalation=allow_fresh_task_on_escalation,
+                         min_confidence_lower=min_confidence_lower,
+                         max_uncertainty_width=max_uncertainty_width).verify(
                              sources,claim,as_of=as_of,context=context,operation=operation)
 
 
@@ -152,6 +165,9 @@ def infrastructure_result(sources, claim, issue, *, context=None, as_of=None):
     bundle=build_context(sources,claim,context=context,as_of=as_of)
     verification=VerificationReceipt.create(
         dict(derivation_status='not_run',goals=[],issues=[issue],evidence_checks=[],verifier_latency_ms=0,
+             confidence_interval=vacuous_confidence_interval('infrastructure_unavailable'),
+             empirical_confidence_interval=None,
+             calibrated_correctness_probability=None,calibration_status='uncalibrated',
              guarantee='Provider/configuration unavailable; no semantic or formal result'),
         producer=dict(component='verification',version=CORE_VERSION),parents=[bundle])
     decision=decide(bundle,None,verification,infrastructure=True)

@@ -221,6 +221,7 @@ class EmpiricalCalibration:
     verifier_reliabilities: dict[str, float] = field(default_factory=dict)
     default_extractor_reliability: float | None = None
     calibration_bins: tuple[tuple[float, float, float], ...] | None = None
+    wilson_bins: tuple[tuple[float, float, int, int], ...] | None = None
     calibration_dataset_id: str | None = None
 
     def __post_init__(self) -> None:
@@ -245,9 +246,21 @@ class EmpiricalCalibration:
                     raise ValueError("Calibration bin bounds and probabilities must lie in [0, 1].")
                 cleaned.append((flo, fhi, fprob))
             bins_norm = tuple(cleaned)
+        wilson_norm: tuple[tuple[float, float, int, int], ...] | None = None
+        if self.wilson_bins is not None:
+            w_cleaned: list[tuple[float, float, int, int]] = []
+            for lo, hi, succ, total_n in self.wilson_bins:
+                flo, fhi = float(lo), float(hi)
+                if not (math.isfinite(flo) and math.isfinite(fhi)) or not (0.0 <= flo <= fhi <= 1.0):
+                    raise ValueError("Wilson calibration bin bounds must be finite in [0, 1].")
+                if type(succ) is not int or type(total_n) is not int or total_n < 1 or not (0 <= succ <= total_n):
+                    raise ValueError("Wilson calibration counts must satisfy 0 <= successes <= total_n and total_n >= 1.")
+                w_cleaned.append((flo, fhi, succ, total_n))
+            wilson_norm = tuple(w_cleaned)
         object.__setattr__(self, "extractor_reliabilities", ext)
         object.__setattr__(self, "verifier_reliabilities", ver)
         object.__setattr__(self, "calibration_bins", bins_norm)
+        object.__setattr__(self, "wilson_bins", wilson_norm)
 
     def calibrate_correctness(self, support_index: float) -> float | None:
         """Return calibrated correctness probability ONLY if an empirical calibrator exists."""
@@ -258,12 +271,33 @@ class EmpiricalCalibration:
                 return round(float(prob), 6)
         return None
 
+    def calibrate_interval(self, score: float) -> dict[str, Any] | None:
+        """Return 95% Wilson score interval ONLY when held-out count bins (`wilson_bins`) exist."""
+        if not self.wilson_bins:
+            return None
+        from .confidence import wilson_interval
+
+        for lo, hi, succ, total_n in self.wilson_bins:
+            if lo <= score <= hi:
+                w_lo, w_hi = wilson_interval(succ, total_n)
+                return {
+                    "lower": w_lo,
+                    "upper": w_hi,
+                    "width": round(max(0.0, w_hi - w_lo), 6),
+                    "method": "wilson_95",
+                    "successes": succ,
+                    "sample_size": total_n,
+                    "dataset_id": self.calibration_dataset_id,
+                }
+        return None
+
     def describe(self) -> dict[str, Any]:
         return {
             "extractor_reliabilities": dict(sorted(self.extractor_reliabilities.items())),
             "verifier_reliabilities": dict(sorted(self.verifier_reliabilities.items())),
             "default_extractor_reliability": self.default_extractor_reliability,
             "calibration_bins": [list(b) for b in self.calibration_bins] if self.calibration_bins else None,
+            "wilson_bins": [list(b) for b in self.wilson_bins] if self.wilson_bins else None,
             "calibration_dataset_id": self.calibration_dataset_id,
         }
 

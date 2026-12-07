@@ -27,12 +27,22 @@ def _repair_feedback(issues):
 class ClaimVerifier:
     def __init__(self, *, model=None, planner=None, catalog=DEFAULT_OPERATION_CATALOG,
                  domain_profile=None, verifier_registry=None, max_retries=1, unit_profile='auto',
-                 count_definitions=None, action_policy=None):
+                 count_definitions=None, action_policy=None,
+                 repair_model=None, repair_planner=None,
+                 structured_output: bool = True, synthesis_mode: str = 'single'):
         if model is None and planner is None:raise ValueError('Provide a real model or a live planner adapter')
         if type(max_retries) is not int or not 0<=max_retries<=5:raise ValueError('max_retries must be in [0,5]')
         if model is not None and planner is not None:raise ValueError('Provide model or planner, not both')
+        if repair_model is not None and repair_planner is not None:raise ValueError('Provide repair_model or repair_planner, not both')
         self.count_definitions=count_definition_registry(count_definitions)
-        self.planner=planner if planner is not None else ClaimDerivationPlanner(model=model,count_definitions=self.count_definitions)
+        self.planner=planner if planner is not None else ClaimDerivationPlanner(
+            model=model,count_definitions=self.count_definitions,
+            structured_output=structured_output,synthesis_mode=synthesis_mode)
+        self.repair_planner=repair_planner if repair_planner is not None else (
+            ClaimDerivationPlanner(
+                model=repair_model,count_definitions=self.count_definitions,
+                structured_output=structured_output,synthesis_mode=synthesis_mode)
+            if repair_model is not None else None)
         self.catalog,self.domain_profile,self.verifier_registry=catalog,domain_profile,verifier_registry
         self.max_retries,self.unit_profile=max_retries,unit_profile
         self.action_policy=action_policy
@@ -42,9 +52,10 @@ class ClaimVerifier:
         profile,label,unit_fp=_resolve_derivation_profile(self.domain_profile,self.unit_profile,claim,documents(bundle))
         traces=[];task=premises=plan=None;feedback=None;verification=None;infrastructure=False
         for attempt in range(1,self.max_retries+2):
-            call=self.planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
-                                   repair_feedback=_repair_feedback(feedback),frozen_task=task)
-            producer={**dict(self.planner.identity),'attempt':attempt}
+            active_planner=self.repair_planner if (attempt>1 and self.repair_planner is not None) else self.planner
+            call=active_planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
+                                     repair_feedback=_repair_feedback(feedback),frozen_task=task)
+            producer={**dict(active_planner.identity),'attempt':attempt}
             event=dict(attempt=attempt,producer=producer,usage=dict(call.usage),planning_latency_ms=round(call.latency_ms,3),
                        raw_proposal=call.proposal,provider_response=call.provider_response,
                        input_context_digest=bundle.content_digest,issues=[],status='received')
@@ -109,11 +120,14 @@ class ClaimVerifier:
 
 def verify_claim(sources,claim,*,model=None,planner=None,catalog=DEFAULT_OPERATION_CATALOG,
                  domain_profile=None,verifier_registry=None,as_of=None,max_retries=1,unit_profile='auto',
-                 count_definitions=None,context=None,operation=None,action_policy=None):
+                 count_definitions=None,context=None,operation=None,action_policy=None,
+                 repair_model=None,repair_planner=None,structured_output:bool=True,synthesis_mode:str='single'):
     return ClaimVerifier(model=model,planner=planner,catalog=catalog,domain_profile=domain_profile,
                          verifier_registry=verifier_registry,max_retries=max_retries,unit_profile=unit_profile,
-                         count_definitions=count_definitions,
-                         action_policy=action_policy).verify(sources,claim,as_of=as_of,context=context,operation=operation)
+                         count_definitions=count_definitions,action_policy=action_policy,
+                         repair_model=repair_model,repair_planner=repair_planner,
+                         structured_output=structured_output,
+                         synthesis_mode=synthesis_mode).verify(sources,claim,as_of=as_of,context=context,operation=operation)
 
 
 def infrastructure_result(sources, claim, issue, *, context=None, as_of=None):

@@ -80,7 +80,8 @@ class OpenAICompatibleModel:
                 'parameters': {'temperature': 0, 'max_tokens': self.max_tokens,
                                'extra_body': dict(self.extra_body)}}
 
-    def complete(self, system: str, payload: Mapping[str, Any]):
+    def complete(self, system: str, payload: Mapping[str, Any], *, response_format: Mapping[str, Any] | None = None):
+        active_rf = response_format if response_format is not None else self.response_format
         body: dict[str, Any] = {
             'model': self.model,
             'temperature': 0,
@@ -89,8 +90,8 @@ class OpenAICompatibleModel:
                          {'role': 'user', 'content': canonical(payload)}],
             **dict(self.extra_body),
         }
-        if self.response_format is not None:
-            body['response_format'] = dict(self.response_format)
+        if active_rf is not None:
+            body['response_format'] = dict(active_rf)
         request = Request(self.base_url.rstrip('/') + '/chat/completions',
                           data=canonical(body).encode(), method='POST',
                           headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.api_key})
@@ -106,7 +107,7 @@ class OpenAICompatibleModel:
                 choices = raw.get('choices', [])
                 if len(choices) != 1 or choices[0].get('finish_reason') != 'stop':
                     raise ValueError('Missing or truncated model response')
-                parsed = _json_object(choices[0]['message']['content'], allow_code_fence=self.response_format is None)
+                parsed = _json_object(choices[0]['message']['content'], allow_code_fence=active_rf is None)
                 return {'output': parsed, 'usage': raw.get('usage', {}),
                         'response_model': raw.get('model'), 'provider_response': raw,
                         'transport_attempts': attempts + [{'attempt': attempt + 1, 'status': 'success'}]}

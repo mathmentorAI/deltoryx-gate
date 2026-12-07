@@ -44,8 +44,10 @@ def test_diff_example_preserves_the_unresolved_original_request():
 
 def test_default_planner_uses_the_versioned_prompt_and_keeps_one_repair():
     fields = ClaimDerivationPlanner.__dataclass_fields__
-    assert fields['prompt'].default == DERIVATION_PLANNER_PROMPT
+    assert fields['prompt'].default is None
     assert fields['prompt_version'].default == DERIVATION_PLANNER_PROMPT_VERSION
+    assert fields['structured_output'].default is True
+    assert fields['synthesis_mode'].default == 'single'
     assert inspect.signature(ClaimVerifier.__init__).parameters['max_retries'].default == 1
     assert inspect.signature(verify_claim).parameters['max_retries'].default == 1
 
@@ -54,7 +56,7 @@ def test_every_premise_must_have_a_source_reference():
     text = DERIVATION_PLANNER_PROMPT
     assert 'Every premise MUST identify document_id and include a source reference' in text
     assert 'Never omit both reference forms' in text
-    assert 'line_start and line_end are mandatory in addition to file and side' in text
+    assert 'line_start and line_end (both mandatory)' in text
     assert 'never delete the reference' in text
     assert 'Do not emit schema placeholders as source values' not in text
     premise = schema()['premises'][0]

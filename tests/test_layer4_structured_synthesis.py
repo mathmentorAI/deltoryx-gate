@@ -1,0 +1,278 @@
+"""Engineering checks for strict JSON Schema synthesis, prompt pruning, decomposed mode and tiered repair."""
+from __future__ import annotations
+import json
+
+from claimlayer.v4.context import build_context
+from claimlayer.v4.domain_profile import DomainProfile
+from claimlayer.v4.operations import DEFAULT_OPERATION_CATALOG
+from claimlayer.v4.orchestration import ClaimVerifier
+from claimlayer.v4.plan_synthesis import (
+    ClaimDerivationPlanner,
+    DERIVATION_PLANNER_CORE_PROMPT,
+    DERIVATION_PLANNER_DIFF_PROMPT,
+    DERIVATION_PLANNER_PROMPT,
+    FAST_PLANNER_MODEL,
+    build_derivation_plan_schema,
+    build_planner_prompt,
+    build_planner_response_format,
+    compact_catalog_for_planner,
+)
+
+
+def _prop_kinds(variants: list[dict]) -> set[str]:
+    kinds: set[str] = set()
+    for v in variants:
+        k_enum = v["properties"]["kind"].get("enum", [])
+        kinds.update(k_enum)
+    return kinds
+
+
+def test_derivation_plan_schema_enforces_enums_references_and_modality():
+    text_schema = build_derivation_plan_schema(
+        document_ids=["doc_1", "doc_2"],
+        units=["day", "EUR"],
+        has_diff=False,
+        allow_reinterpretation=False,
+    )
+    assert text_schema["required"] == ["task", "premises", "proposed_operations", "plans", "assumptions"]
+    assert "reinterpretation" not in text_schema["properties"]
+
+    goal_props = text_schema["properties"]["task"]["properties"]["goals"]["items"]["properties"]
+    assert goal_props["unit"]["enum"] == [None, "day", "EUR"]
+    assert goal_props["polarity"]["enum"] == [1, -1]
+
+    variants = text_schema["properties"]["premises"]["items"]["anyOf"]
+    assert len(variants) == 2
+    assert _prop_kinds(variants) == {"literal", "interpreted", "quote"}
+    for v in variants:
+        assert v["properties"]["document_id"]["enum"] == ["doc_1", "doc_2"]
+        assert ("line_start" in v["required"] and "line_end" in v["required"] and "quote" not in v["properties"]) or (
+            "quote" in v["required"] and "line_start" not in v["properties"]
+        )
+
+    diff_schema = build_derivation_plan_schema(
+        document_ids=["file_01"],
+        units=["count"],
+        has_diff=True,
+        allow_reinterpretation=True,
+    )
+    assert "reinterpretation" in diff_schema["required"]
+    diff_variants = diff_schema["properties"]["premises"]["items"]["anyOf"]
+    assert len(diff_variants) == 3
+    assert "diff_presence" in _prop_kinds(diff_variants)
+    diff_v = [v for v in diff_variants if "diff_presence" in v["properties"]["kind"]["enum"]][0]
+    assert set(["file", "side", "line_start", "line_end"]) <= set(diff_v["required"])
+
+    rf = build_planner_response_format(document_ids=["doc_1"], units=["day"], has_diff=False)
+    assert rf["type"] == "json_schema"
+    assert rf["json_schema"]["strict"] is True
+
+
+def test_prompt_pruning_omits_diff_and_example_for_plain_single_line():
+    plain_prompt = build_planner_prompt(has_diff=False, has_multiline=False, has_count_definitions=False, structured_output=True)
+    diff_prompt = build_planner_prompt(has_diff=True, has_multiline=True, has_count_definitions=False, structured_output=True)
+    assert plain_prompt == DERIVATION_PLANNER_CORE_PROMPT
+    assert FAST_PLANNER_MODEL == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    assert "proposed_operations: []" in DERIVATION_PLANNER_CORE_PROMPT
+    assert "Quenlo" not in plain_prompt
+    assert "Required JSON structure:" not in plain_prompt
+    assert len(plain_prompt) < len(DERIVATION_PLANNER_PROMPT) * 0.55
+    assert DERIVATION_PLANNER_DIFF_PROMPT in diff_prompt
+    assert "Quenlo" in diff_prompt
+
+
+def test_compact_catalog_reduces_size_and_filters_irrelevant_ops():
+    full_len = len(json.dumps(DEFAULT_OPERATION_CATALOG.describe_for_planner()))
+    compact_plain = compact_catalog_for_planner(
+        DEFAULT_OPERATION_CATALOG, include_count_lines=False, include_rule_application=False
+    )
+    compact_full = compact_catalog_for_planner(
+        DEFAULT_OPERATION_CATALOG, include_count_lines=True, include_rule_application=True
+    )
+    plain_names = {entry["name"] for entry in compact_plain}
+    full_names = {entry["name"] for entry in compact_full}
+    assert "count_lines" not in plain_names and "rule_application" not in plain_names
+    assert "count_lines" in full_names and "rule_application" in full_names
+    assert "sub" in plain_names and "weekday_shift" in plain_names
+    assert len(json.dumps(compact_plain)) < full_len * 0.55
+
+
+def test_planner_passes_json_schema_in_single_mode_and_stays_compatible_with_two_arg_models():
+    seen_calls = []
+
+    class SchemaAwareModel:
+        identity = {"provider": "test", "model": FAST_PLANNER_MODEL}
+
+        def complete(self, system, payload, *, response_format=None):
+            seen_calls.append({"system": system, "payload": payload, "response_format": response_format})
+            return {
+                "output": {
+                    "task": {"goals": [{"goal_id": "g1", "original_quote": "Hoy es viernes", "kind": "fact",
+                                        "subject": "s", "predicate": "p", "value": "viernes", "unit": None,
+                                        "polarity": 1, "revision": "source", "scope": {}, "conditions": []}],
+                             "ambiguities": []},
+                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                  "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                                  "predicate": "day", "value": "viernes", "unit": None, "direction": None,
+                                  "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "proposed_operations": [],
+                    "plans": [{"goal_id": "g1", "conclusion_id": None, "steps": [], "missing_premises": []}],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
+            }
+
+    class LegacyTwoArgModel:
+        identity = {"provider": "legacy", "model": "legacy-model"}
+
+        def complete(self, system, payload):
+            return SchemaAwareModel().complete(system, payload, response_format="IGNORED")
+
+    ctx = build_context({"doc_1": "Hoy es viernes."}, "Hoy es viernes")
+    profile = DomainProfile(profile_id="es")
+
+    res = ClaimDerivationPlanner(model=SchemaAwareModel()).plan(
+        context=ctx, catalog=DEFAULT_OPERATION_CATALOG, domain_profile=profile
+    )
+    assert res.ok
+    assert seen_calls[0]["response_format"]["type"] == "json_schema"
+    assert "Quenlo" not in seen_calls[0]["system"]
+    op_names = {op["name"] for op in seen_calls[0]["payload"]["operations_catalog"]}
+    assert "count_lines" not in op_names
+
+    res_legacy = ClaimDerivationPlanner(model=LegacyTwoArgModel()).plan(
+        context=ctx, catalog=DEFAULT_OPERATION_CATALOG, domain_profile=profile
+    )
+    assert res_legacy.ok
+
+
+def test_decomposed_mode_runs_two_stages_with_layer3_grounding_and_merges_usage():
+    stage_payloads = []
+
+    class TwoStageModel:
+        identity = {"provider": "test", "model": FAST_PLANNER_MODEL}
+
+        def __init__(self):
+            self.turn = 0
+
+        def complete(self, system, payload, *, response_format=None):
+            self.turn += 1
+            stage_payloads.append((self.turn, system, payload, response_format))
+            if self.turn == 1:
+                return {
+                    "output": {
+                        "task": {"goals": [{
+                            "goal_id": "g1", "original_quote": "La diferencia es 350 EUR",
+                            "kind": "fact", "subject": "diferencia", "predicate": "net_margin",
+                            "value": 350, "unit": "EUR", "polarity": 1, "revision": "source",
+                            "scope": {}, "conditions": [],
+                        }], "ambiguities": []},
+                        "premises": [
+                            {"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                             "line_start": 1, "line_end": 1, "entity": "ingresos", "event": "fueron",
+                             "predicate": "amount", "value": 1000, "unit": "EUR", "direction": None,
+                             "anchor_reference": None, "scope": {}, "conditions": []},
+                            {"claim_id": "p2", "kind": "literal", "document_id": "doc_2", "revision": None,
+                             "line_start": 1, "line_end": 1, "entity": "costes", "event": "fueron",
+                             "predicate": "amount", "value": 650, "unit": "EUR", "direction": None,
+                             "anchor_reference": None, "scope": {}, "conditions": []},
+                        ],
+                    },
+                    "usage": {"prompt_tokens": 200, "completion_tokens": 80, "total_tokens": 280},
+                }
+            return {
+                "output": {
+                    "proposed_operations": [],
+                    "plans": [{
+                        "goal_id": "g1",
+                        "conclusion_id": "c1",
+                        "steps": [{
+                            "step_id": "s1", "operation": "sub", "premises": ["p1", "p2"],
+                            "conclusion_id": "c1", "parameters": {},
+                            "output": {"subject": "diferencia", "predicate": "net_margin",
+                                       "revision": "source", "scope": {}, "conditions": []},
+                            "assumptions": [],
+                        }],
+                        "missing_premises": [],
+                    }],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 250, "completion_tokens": 70, "total_tokens": 320},
+            }
+
+    planner = ClaimDerivationPlanner(model=TwoStageModel(), synthesis_mode="decomposed")
+    result = ClaimVerifier(planner=planner, unit_profile="es").verify(
+        {"doc_1": "Los ingresos fueron 1000 EUR.", "doc_2": "Los costes fueron 650 EUR."},
+        "La diferencia es 350 EUR",
+    )
+    assert len(stage_payloads) == 2
+    assert stage_payloads[0][3]["json_schema"]["name"] == "gate_layers_extraction_stage"
+    assert "operations_catalog" not in stage_payloads[0][2]
+    assert stage_payloads[1][3]["json_schema"]["name"] == "gate_layers_plan_stage"
+    assert [p["claim_id"] for p in stage_payloads[1][2]["admitted_premises"]] == ["p1", "p2"]
+    assert stage_payloads[1][2]["rejected_premises"] == []
+    assert result.verification.payload["derivation_status"] == "valid"
+    assert result.verification.payload["goals"][0]["formal_comparison"] == "satisfied"
+    assert result.trace["usage"] == {"prompt_tokens": 450, "completion_tokens": 150, "total_tokens": 600}
+
+
+def test_tiered_repair_escalates_to_repair_planner_only_on_retry():
+    calls = []
+
+    class FastModel:
+        identity = {"provider": "test", "model": "fast-30b"}
+
+        def complete(self, system, payload, *, response_format=None):
+            calls.append("fast")
+            # Invalid step: references non-existent premise triggers verification invalid -> retry
+            return {
+                "output": {
+                    "task": {"goals": [{
+                        "goal_id": "g1", "original_quote": "Hoy es viernes", "kind": "fact",
+                        "subject": "hoy", "predicate": "weekday", "value": "viernes", "unit": None,
+                        "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
+                    }], "ambiguities": []},
+                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                  "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                                  "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
+                                  "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "proposed_operations": [],
+                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
+                        "step_id": "s1", "operation": "identity", "premises": ["missing_p"],
+                        "conclusion_id": "c1", "parameters": {},
+                        "output": {"subject": "Hoy", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
+                        "assumptions": [],
+                    }], "missing_premises": []}],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            }
+
+    class RepairModel:
+        identity = {"provider": "test", "model": "repair-120b"}
+
+        def complete(self, system, payload, *, response_format=None):
+            calls.append("repair")
+            return {
+                "output": {
+                    "task": payload["frozen_task"],
+                    "reinterpretation": False,
+                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                  "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                                  "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
+                                  "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "proposed_operations": [],
+                    "plans": [{"goal_id": "g1", "conclusion_id": None, "steps": [],
+                               "missing_premises": ["Escalated completion"]}],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 15, "completion_tokens": 15, "total_tokens": 30},
+            }
+
+    result = ClaimVerifier(model=FastModel(), repair_model=RepairModel(), max_retries=1, unit_profile="es").verify(
+        {"doc_1": "Hoy es viernes."}, "Hoy es viernes"
+    )
+    assert calls == ["fast", "repair"]
+    assert result.trace["attempts"][0]["producer"]["model"] == "fast-30b"
+    assert result.trace["attempts"][1]["producer"]["model"] == "repair-120b"
+    assert result.verification.payload["derivation_status"] == "incomplete"

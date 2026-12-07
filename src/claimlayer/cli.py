@@ -77,8 +77,16 @@ def _cmd_verify_claim(args: argparse.Namespace) -> int:
     model = build_derivation_planner_model(api_key, base_url=args.base_url, model=args.model,
                                            timeout=float(args.timeout), max_tokens=int(args.max_tokens),
                                            enable_thinking=bool(args.enable_thinking))
-    result = verify_claim(docs, args.claim, model=model, as_of=args.as_of,
-                          unit_profile=args.unit_profile, max_retries=int(args.max_retries))
+    repair_model = None
+    if getattr(args, "repair_model", None):
+        repair_model = build_derivation_planner_model(
+            api_key, base_url=args.base_url, model=args.repair_model,
+            timeout=float(args.timeout), max_tokens=int(args.max_tokens),
+            enable_thinking=bool(args.enable_thinking))
+    result = verify_claim(docs, args.claim, model=model, repair_model=repair_model, as_of=args.as_of,
+                          unit_profile=args.unit_profile, max_retries=int(args.max_retries),
+                          structured_output=not bool(getattr(args, "no_structured_output", False)),
+                          synthesis_mode=getattr(args, "synthesis_mode", "single"))
     rendered = json.dumps(result.to_dict(), indent=2, ensure_ascii=False)
     if getattr(args, "out", None):
         Path(args.out).write_text(rendered + "\n", encoding="utf-8")
@@ -114,6 +122,11 @@ def main(argv: list[str] | None = None) -> int:
                       help="Unit-label profile: 'auto' picks 'es' for Spanish text, else 'standard'")
 
     p_vc.add_argument("--max-tokens", type=int, default=8192, help="Planner output token budget")
+    p_vc.add_argument("--repair-model", default=None, help="Optional escalated model ID for repair retries")
+    p_vc.add_argument("--synthesis-mode", choices=("single", "decomposed"), default="single",
+                      help="Layer 4 synthesis mode: 'single' (one-shot) or 'decomposed' (2-stage)")
+    p_vc.add_argument("--no-structured-output", action="store_true",
+                      help="Disable strict json_schema constrained output and use json_object mode")
     p_vc.add_argument("--out", type=Path, default=None, help="Optional path to write JSON verification artifact")
 
     args = parser.parse_args(argv)

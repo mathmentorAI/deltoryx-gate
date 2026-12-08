@@ -171,8 +171,8 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
 
 
 def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifier_registry,count_defs):
-    def bad(code,message,**details):
-        row['issues'].append(problem(code,message,stage='verification',detected_by='verification_core',repair_owner='planning',**details))
+    def bad(code,message,repair_owner='planning',**details):
+        row['issues'].append(problem(code,message,stage='verification',detected_by='verification_core',repair_owner=repair_owner,**details))
     registry=profile.effective_unit_registry()
     if goal.get('unit') is not None:
         try:registry.lookup(goal['unit'])
@@ -219,7 +219,15 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             if definition.line_prefix:params['line_prefix']=definition.line_prefix
         out=catalog.execute(op,pn,params,profile)
         if not out.ok:
-            bad(str(out.error_code),f'Cannot execute {op}',step_id=sid,details=out.details)
+            extra=dict(step_id=sid,details=out.details)
+            if str(out.error_code)=='ARITHMETIC_INCOMPATIBLE_UNIT_DIMENSIONS':
+                extra['required_change']=(
+                    'Operands have incompatible unit dimensions. If the sources genuinely use incommensurable units '
+                    '(e.g., calendar_days vs business_days) without a declared conversion policy, keep your admitted '
+                    'premises unchanged, set conclusion_id=null and steps=[], and declare the missing conversion rule '
+                    'in missing_premises.'
+                )
+            bad(str(out.error_code),f'Cannot execute {op}',**extra)
             row['derivation_status']='incomplete' if out.error_kind=='missing_input' else 'invalid'
             row['formal_comparison']='undetermined' if out.error_kind=='missing_input' else 'not_evaluated';return
         declared_type=spec.output_type
@@ -347,11 +355,18 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             else:
                 bad('INCOMPATIBLE_TARGET_DIMENSIONS',
                     f"Computed unit '{conc_u.name}' (dimension '{conc_u.dimension}') is incompatible with goal unit '{goal_u.name}' (dimension '{goal_u.dimension}'); a dimension mismatch is not a refutation",
+                    repair_owner='interpretation',
                     computed_unit=conc_u.name,
                     computed_dimension=conc_u.dimension,
                     goal_unit=goal_u.name,
                     goal_dimension=goal_u.dimension,
-                    required_change='Align premise/operation units with goal.unit, or set reinterpretation=true with a full task if goal.unit has the wrong dimension')
+                    required_change=(
+                        'If goal.unit has the wrong dimension (e.g., percent instead of percentage_point for a '
+                        'difference between percentages), set reinterpretation=true and emit a full corrected task; '
+                        'if the claim wording is genuinely ambiguous between absolute percentage points and relative '
+                        'percent change, keep your admitted premises, set conclusion_id=null and steps=[], and explain '
+                        'the ambiguity in missing_premises.'
+                    ))
                 row['derivation_status']='invalid';return
     # Run existing v4 mandatory formal obligations with semantic calls disabled.
     if graph_steps:

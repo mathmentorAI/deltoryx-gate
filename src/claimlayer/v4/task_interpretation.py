@@ -1,5 +1,6 @@
 """Layer 2: capture the model's interpretation; never certify its semantic fidelity."""
 from __future__ import annotations
+from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 import re
 from .contracts import ContextBundle, TaskSpec, ContractError
@@ -59,6 +60,22 @@ def capture_task(raw: Any, context: ContextBundle, producer: Mapping[str,Any]) -
             raise ContractError('INVALID_GOAL','value and polarity are required','interpretation')
         if g.get('unit') is not None and not isinstance(g['unit'],str):
             raise ContractError('INVALID_GOAL','unit must be text or null','interpretation')
+        if g.get('unit') is not None and g.get('value') is not None:
+            raw_val=g['value']
+            numeric_ok=False
+            if not isinstance(raw_val,bool):
+                try:
+                    numeric_ok=Decimal(str(raw_val).strip()).is_finite()
+                except (InvalidOperation,ValueError):
+                    numeric_ok=False
+            if not numeric_ok:
+                raise ContractError(
+                    'GOAL_VALUE_UNIT_MISMATCH',
+                    f"Goal '{g['goal_id']}' declares unit {g['unit']!r} with non-numeric value {raw_val!r}; "
+                    f"provide a numeric scalar value matching the unit (e.g. 5 with unit='percentage_point'), "
+                    f"or set unit=null for non-numeric goals.",
+                    'interpretation',
+                )
         if not isinstance(g.get('scope',{}),dict) or not isinstance(g.get('conditions',[]),list):
             raise ContractError('INVALID_GOAL','scope must be an object and conditions a list','interpretation')
         if g.get('revision','source') not in ('source','head','base','change','added','removed'):

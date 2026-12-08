@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from _layer_fixtures import PROFILE, PRODUCER, codes, goal_row, run, step
+import pytest
 from claimlayer.v4.context import build_context
+from claimlayer.v4.contracts import ContractError
 from claimlayer.v4.premise_builder import build_premises
 from claimlayer.v4.task_interpretation import capture_task
 
@@ -293,6 +295,7 @@ def test_strict_dimension_incompatibility_preserved_with_structured_diagnostics(
     )
     assert "INCOMPATIBLE_TARGET_DIMENSIONS" in codes(ver_ratio)
     issue_ratio = next(i for i in goal_row(ver_ratio)["issues"] if i["code"] == "INCOMPATIBLE_TARGET_DIMENSIONS")
+    assert issue_ratio["repair_owner"] == "interpretation"
     assert issue_ratio["computed_dimension"] == "ratio"
     assert issue_ratio["goal_dimension"] == "ratio_difference"
     assert "reinterpretation=true" in issue_ratio["required_change"]
@@ -325,5 +328,107 @@ def test_strict_dimension_incompatibility_preserved_with_structured_diagnostics(
     )
     assert "INCOMPATIBLE_TARGET_DIMENSIONS" in codes(ver_days)
     issue_days = next(i for i in goal_row(ver_days)["issues"] if i["code"] == "INCOMPATIBLE_TARGET_DIMENSIONS")
+    assert issue_days["repair_owner"] == "interpretation"
     assert issue_days["computed_dimension"] == "duration_business_days"
     assert issue_days["goal_dimension"] == "duration_calendar_days"
+
+
+def test_capture_task_rejects_unit_with_non_numeric_prose_value():
+    claim = "The threshold is 5% higher than the Executed Indenture threshold."
+    ctx = build_context({"doc": "Servicer may redeem at 10%."}, claim)
+    with pytest.raises(ContractError) as exc_info:
+        capture_task(
+            {
+                "goals": [
+                    {
+                        "goal_id": "g1",
+                        "original_quote": claim,
+                        "kind": "fact",
+                        "subject": "threshold",
+                        "predicate": "diff",
+                        "value": "5 percent higher than the Executed Indenture threshold",
+                        "unit": "percent",
+                    }
+                ]
+            },
+            ctx,
+            PRODUCER,
+        )
+    assert exc_info.value.code == "GOAL_VALUE_UNIT_MISMATCH"
+    assert exc_info.value.stage == "interpretation"
+
+    # Numeric scalar strings/ints with unit, None with unit, and prose/bool with unit=None remain accepted.
+    ok_task = capture_task(
+        {
+            "goals": [
+                {
+                    "goal_id": "g1",
+                    "original_quote": "5%",
+                    "kind": "fact",
+                    "subject": "threshold",
+                    "predicate": "diff",
+                    "value": "5",
+                    "unit": "percentage_point",
+                },
+                {
+                    "goal_id": "g2",
+                    "original_quote": "Executed Indenture threshold",
+                    "kind": "fact",
+                    "subject": "threshold",
+                    "predicate": "description",
+                    "value": "lower than draft",
+                    "unit": None,
+                },
+            ]
+        },
+        ctx,
+        PRODUCER,
+    )
+    assert len(ok_task.payload["goals"]) == 2
+
+
+def test_arithmetic_incompatible_unit_dimensions_guides_clean_abstention():
+    _, _, _, ver = run(
+        {
+            "draft": "Cure period is 30 days.",
+            "exec": "Cure period is 5 business days.",
+        },
+        "Cure period is 25 days longer",
+        {"subject": "Cure period", "predicate": "cure_diff", "value": 25, "unit": "calendar_days"},
+        [
+            {
+                "claim_id": "p1",
+                "kind": "literal",
+                "document_id": "draft",
+                "quote": "Cure period is 30 days.",
+                "entity": "Cure period",
+                "event": "is",
+                "predicate": "cure",
+                "value": 30,
+                "unit": "calendar_days",
+            },
+            {
+                "claim_id": "p2",
+                "kind": "literal",
+                "document_id": "exec",
+                "quote": "Cure period is 5 business days.",
+                "entity": "Cure period",
+                "event": "is",
+                "predicate": "cure",
+                "value": 5,
+                "unit": "business_days",
+            },
+        ],
+        [
+            step(
+                "sub",
+                premises=["p1", "p2"],
+                output={"subject": "Cure period", "predicate": "cure_diff", "revision": "source", "scope": {}, "conditions": []},
+            )
+        ],
+    )
+    assert "ARITHMETIC_INCOMPATIBLE_UNIT_DIMENSIONS" in codes(ver)
+    issue = next(i for i in goal_row(ver)["issues"] if i["code"] == "ARITHMETIC_INCOMPATIBLE_UNIT_DIMENSIONS")
+    assert set(issue["details"]["premise_dimensions"]) == {"duration_calendar_days", "duration_business_days"}
+    assert "conclusion_id=null" in issue["required_change"]
+    assert "missing_premises" in issue["required_change"]

@@ -84,15 +84,31 @@ class ClaimVerifier:
                 continue
             raw=call.proposal
             try:
-                candidate=capture_task(raw.get('task'),bundle,producer)
-                if task is not None and canonical(candidate.payload)!=canonical(task.payload):
-                    if raw.get('reinterpretation') is not True and not fresh_escalation:
-                        raise ContractError('TASK_CHANGED_IN_REPAIR','Task is frozen; explicitly request reinterpretation to invalidate dependent artifacts','interpretation')
-                    event['invalidated_artifacts']=[a.artifact_id for a in (task,premises,plan,verification) if a is not None]
-                    if fresh_escalation and raw.get('reinterpretation') is not True:
-                        event['escalation_reinterpretation']=True
-                    task=candidate;premises=plan=verification=None
-                elif task is None:task=candidate
+                raw_task = raw.get('task')
+                if task is not None and raw.get('reinterpretation') is not True and not fresh_escalation:
+                    if raw_task is not None:
+                        candidate = capture_task(raw_task, bundle, producer)
+                        if canonical(candidate.payload.get('goals')) != canonical(task.payload.get('goals')):
+                            raise ContractError(
+                                'TASK_CHANGED_IN_REPAIR',
+                                'Task goals are frozen; set reinterpretation=false and task=null to reuse frozen_task, or explicitly set reinterpretation=true to modify goals',
+                                'interpretation',
+                            )
+                else:
+                    if raw_task is None:
+                        raise ContractError(
+                            'MISSING_TASK',
+                            'task object is required on initial attempt or when reinterpretation is true',
+                            'interpretation',
+                        )
+                    candidate = capture_task(raw_task, bundle, producer)
+                    if task is not None and canonical(candidate.payload) != canonical(task.payload):
+                        event['invalidated_artifacts'] = [a.artifact_id for a in (task, premises, plan, verification) if a is not None]
+                        if fresh_escalation and raw.get('reinterpretation') is not True:
+                            event['escalation_reinterpretation'] = True
+                        task = candidate; premises = plan = verification = None
+                    elif task is None:
+                        task = candidate
                 premises=build_premises(raw.get('premises'),bundle,task,profile,producer)
                 plan=capture_plan(raw,task,premises,producer)
                 verification=verify_derivation(bundle,task,premises,plan,profile=profile,catalog=self.catalog,

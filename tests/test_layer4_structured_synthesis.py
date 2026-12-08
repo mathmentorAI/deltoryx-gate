@@ -491,3 +491,129 @@ def test_incomplete_with_rejected_premises_escalates_while_clean_incomplete_stop
     assert calls == ["clean"]
     assert res_clean.trace["calls"] == 1
     assert res_clean.decision.payload["escalation_category"] == "insufficient_evidence"
+
+
+def test_adapter_preserves_causal_json_schema_key_order_on_wire(monkeypatch):
+    from claimlayer.semantic import adapters as adapters_mod
+
+    sent_bodies: list[str] = []
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, _limit=None):
+            return json.dumps({
+                "choices": [{"finish_reason": "stop", "message": {"content": '{"ok": true}'}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                "model": "test-model",
+            }).encode()
+
+    def fake_urlopen(req, timeout=None):
+        sent_bodies.append(req.data.decode("utf-8"))
+        return FakeResponse()
+
+    monkeypatch.setattr(adapters_mod, "urlopen", fake_urlopen)
+    model = adapters_mod.OpenAICompatibleModel(
+        base_url="https://example.test/v1", model="test-model", api_key="secret"
+    )
+    rf = build_planner_response_format(document_ids=["doc_1"], units=["USD"], has_diff=False)
+    model.complete("sys", {"b": 1, "a": 2}, response_format=rf)
+    assert len(sent_bodies) == 1
+    raw = sent_bodies[0]
+    top_props = '"properties":{"task":'
+    assert top_props in raw
+    idx_task = raw.index('"task":{"type":"object"')
+    idx_prem = raw.index('"premises":{"type":"array"')
+    idx_prop_ops = raw.index('"proposed_operations":{"type":"array"')
+    idx_plans = raw.index('"plans":{"type":"array"')
+    idx_assump = raw.index('"assumptions":{"type":"array"')
+    assert idx_task < idx_prem < idx_prop_ops < idx_plans < idx_assump
+
+
+def test_frozen_task_allows_null_or_ambiguity_edits_but_rejects_goal_changes():
+    repair_schema = build_derivation_plan_schema(
+        document_ids=["doc_1"], units=["day"], has_diff=False, allow_reinterpretation=True
+    )
+    assert repair_schema["required"][0] == "reinterpretation"
+    assert repair_schema["required"][1] == "task"
+    assert {"type": "null"} in repair_schema["properties"]["task"]["anyOf"]
+
+    class NullTaskRepairScenario:
+        def __init__(self, *, mode: str):
+            self.identity = {"provider": "test", "model": f"repair-{mode}"}
+            self.mode = mode
+            self.turn = 0
+
+        def complete(self, system, payload, *, response_format=None):
+            self.turn += 1
+            if self.turn == 1:
+                return {
+                    "output": {
+                        "task": {
+                            "goals": [{
+                                "goal_id": "g1", "original_quote": "Hoy es viernes", "kind": "fact",
+                                "subject": "Hoy", "predicate": "weekday", "value": "viernes", "unit": None,
+                                "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
+                            }],
+                            "ambiguities": ["Initial ambiguity note"],
+                        },
+                        "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                      "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                                      "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
+                                      "anchor_reference": None, "scope": {}, "conditions": []}],
+                        "proposed_operations": [],
+                        "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
+                            "step_id": "s1", "operation": "identity", "premises": ["missing_p"],
+                            "conclusion_id": "c1", "parameters": {},
+                            "output": {"subject": "Hoy", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
+                            "assumptions": [],
+                        }], "missing_premises": []}],
+                        "assumptions": [],
+                    },
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+                }
+
+            task_out = None
+            if self.mode == "ambiguity_drift":
+                task_out = {**payload["frozen_task"], "ambiguities": []}
+            elif self.mode == "goal_drift":
+                altered = json.loads(json.dumps(payload["frozen_task"]))
+                altered["goals"][0]["subject"] = "modified_subject"
+                task_out = altered
+
+            return {
+                "output": {
+                    "reinterpretation": False,
+                    "task": task_out,
+                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                  "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                                  "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
+                                  "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "proposed_operations": [],
+                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
+                        "step_id": "s1", "operation": "identity", "premises": ["p1"],
+                        "conclusion_id": "c1", "parameters": {},
+                        "output": {"subject": "Hoy", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
+                        "assumptions": [],
+                    }], "missing_premises": []}],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            }
+
+    for mode in ("null_task", "ambiguity_drift"):
+        res = ClaimVerifier(model=NullTaskRepairScenario(mode=mode), max_retries=1, unit_profile="es").verify(
+            {"doc_1": "Hoy es viernes."}, "Hoy es viernes"
+        )
+        assert res.verification.payload["derivation_status"] == "valid"
+        assert res.task.payload["ambiguities"] == ["Initial ambiguity note"]
+
+    res_blocked = ClaimVerifier(model=NullTaskRepairScenario(mode="goal_drift"), max_retries=1, unit_profile="es").verify(
+        {"doc_1": "Hoy es viernes."}, "Hoy es viernes"
+    )
+    assert res_blocked.verification.payload["derivation_status"] == "not_run"
+    assert res_blocked.verification.payload["issues"][0]["code"] == "TASK_CHANGED_IN_REPAIR"

@@ -7,7 +7,7 @@ from ..semantic.models import EvidenceRef, canonical
 from .contracts import ContextBundle, TaskSpec, PremiseSet, DerivationPlan, VerificationReceipt, problem
 from .context import documents
 from .premise_builder import bind_premise
-from ._formal_utils import _topological_steps, _values_match, _comparable, _value_kind
+from ._formal_utils import _topological_steps, _values_match, _comparable, _value_kind, _rate_spread_dimensions_compatible
 from .operations import DEFAULT_OPERATION_CATALOG, OperationCatalog
 from .justification import ClaimNode, InferenceStep, JustificationGraph, VerificationObligation
 from .evaluation import evaluate_response, VerificationBudget
@@ -293,7 +293,22 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
     row['conclusion']=dict(claim_id=cid,subject=conc.subject,predicate=conc.predicate,value=conc.value,unit=conc.unit,
                            scope=conc.scope,conditions=list(conc.conditions),polarity=conc.polarity,revision=sem[cid])
     if _signature(conc)!=(goal['subject'],goal['predicate'],canonical(goal['scope']),canonical(_norm_conditions(goal['conditions']))) or not _revision_ok(sem[cid],goal['revision']):
-        bad('FORMAL_TARGET_MISMATCH','The computed proposition has a different structured subject, predicate, revision, scope or conditions')
+        mismatched_fields={}
+        if conc.subject!=goal['subject']:
+            mismatched_fields['subject']=dict(expected_goal=goal['subject'],computed_output=conc.subject)
+        if conc.predicate!=goal['predicate']:
+            mismatched_fields['predicate']=dict(expected_goal=goal['predicate'],computed_output=conc.predicate)
+        if not _revision_ok(sem[cid],goal['revision']):
+            mismatched_fields['revision']=dict(expected_goal=goal['revision'],computed_output=sem[cid])
+        if canonical(conc.scope)!=canonical(goal['scope']):
+            mismatched_fields['scope']=dict(expected_goal=goal['scope'],computed_output=conc.scope)
+        norm_goal_conds=_norm_conditions(goal['conditions'])
+        if canonical(list(conc.conditions))!=canonical(norm_goal_conds):
+            mismatched_fields['conditions']=dict(expected_goal=norm_goal_conds,computed_output=list(conc.conditions))
+        bad('FORMAL_TARGET_MISMATCH',
+            f"The computed proposition differs from goal on: {', '.join(mismatched_fields)}",
+            mismatched_fields=mismatched_fields,
+            required_change='Align the final step output fields with the goal signature, or set reinterpretation=true to revise the goal')
         row['derivation_status']='invalid';return
     # Revision compatibility is checked from actual source diff sides, not model labels.
     by_conclusion={str(s['conclusion_id']):s for s in ordered}
@@ -316,12 +331,28 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         if row['issues']:
             row['derivation_status']='invalid';return
     if _value_kind(conc.value)=='number' and ((conc.unit is None)!=(goal['unit'] is None)):
-        bad('MISSING_COMPARISON_UNIT','Both numeric quantities must declare compatible units, or both must be dimensionless')
+        bad('MISSING_COMPARISON_UNIT',
+            'Both numeric quantities must declare compatible units, or both must be dimensionless',
+            computed_unit=conc.unit,
+            goal_unit=goal['unit'],
+            required_change='Declare compatible units on both the derived conclusion and goal (use reinterpretation=true with a full task if fixing goal.unit)')
         row['derivation_status']='invalid';return
     if conc.unit is not None and goal['unit'] is not None:
-        if registry.lookup(conc.unit).dimension!=registry.lookup(goal['unit']).dimension:
-            bad('INCOMPATIBLE_TARGET_DIMENSIONS','A dimension mismatch is not a refutation')
-            row['derivation_status']='invalid';return
+        conc_u=registry.lookup(conc.unit)
+        goal_u=registry.lookup(goal['unit'])
+        if conc_u.dimension!=goal_u.dimension:
+            if _rate_spread_dimensions_compatible(conc_u.dimension,goal_u.dimension):
+                if 'annual_rate_spread_unit_assumed' not in row['assumptions']:
+                    row['assumptions'].append('annual_rate_spread_unit_assumed')
+            else:
+                bad('INCOMPATIBLE_TARGET_DIMENSIONS',
+                    f"Computed unit '{conc_u.name}' (dimension '{conc_u.dimension}') is incompatible with goal unit '{goal_u.name}' (dimension '{goal_u.dimension}'); a dimension mismatch is not a refutation",
+                    computed_unit=conc_u.name,
+                    computed_dimension=conc_u.dimension,
+                    goal_unit=goal_u.name,
+                    goal_dimension=goal_u.dimension,
+                    required_change='Align premise/operation units with goal.unit, or set reinterpretation=true with a full task if goal.unit has the wrong dimension')
+                row['derivation_status']='invalid';return
     # Run existing v4 mandatory formal obligations with semantic calls disabled.
     if graph_steps:
         graph=JustificationGraph(nodes,tuple(graph_steps),cid)
@@ -342,7 +373,11 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         failures=[c for c in assessment.completed_checks if c.status=='refuted']
         unknown=[c for c in assessment.completed_checks if c.status=='unknown']
         if failures:
-            for c in failures:bad('FORMAL_OBLIGATION_REFUTED',';'.join(c.reasons),step_id=c.step_id)
+            for c in failures:
+                extra=dict(step_id=c.step_id,obligation_id=c.obligation_id)
+                if isinstance(c.evidence,Mapping) and c.evidence:
+                    extra['evidence']=dict(c.evidence)
+                bad('FORMAL_OBLIGATION_REFUTED',';'.join(c.reasons),**extra)
             row['derivation_status']='invalid';return
         if unknown:
             row['missing_premises'].extend(dict(role='formal_obligation',description=';'.join(c.reasons)) for c in unknown)

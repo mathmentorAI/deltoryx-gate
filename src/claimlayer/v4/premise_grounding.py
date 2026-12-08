@@ -555,6 +555,7 @@ def verify_premise_grounding(
     *,
     unit_registry: UnitRegistry = STANDARD_UNITS,
     claim_text: str | None = None,
+    diff_files: Sequence[str] | None = None,
 ) -> PremiseGroundingResult:
     """Verify literal span grounding and elementary-clause semantic correspondence for one premise."""
     cid = str(raw_premise.get("claim_id") or "premise")
@@ -753,16 +754,56 @@ def verify_premise_grounding(
     sent_header = sent_text.split(":", 1)[0] if ":" in sent_text else ""
     sent_header_tokens = set(_all_word_tokens(sent_header))
 
-    # Entity correspondence (anti-co-occurrence across elementary clauses)
+    # Entity correspondence (anti-co-occurrence across elementary clauses, distinguishing own-span provenance)
+    own_doc_id_tokens = set(_content_tokens(doc.document_id))
+    clean_diff_files = [str(f).strip() for f in (diff_files or ()) if isinstance(f, str) and str(f).strip()]
+    own_diff_file_tokens = set(_content_tokens(clean_diff_files[0])) if len(clean_diff_files) == 1 else set()
+
+    span_heading_tokens: set[str] = set()
+    val_clause_set = set(val_clauses)
+    for cl in quote_clauses:
+        if cl in val_clause_set:
+            break
+        cl_typed, _ = _extract_typed_v4_quantity_spans(cl, unit_registry)
+        is_structural_heading = bool(":" in cl or re.match(r"^\s*(?:#{1,6}\s|section\s+\d)", cl, re.IGNORECASE))
+        if is_structural_heading and not cl_typed and not _extract_clause_weekdays(cl):
+            span_heading_tokens.update(_all_word_tokens(cl))
+    if sent_header and not _extract_typed_v4_quantity_spans(sent_header, unit_registry)[0] and not _extract_clause_weekdays(sent_header):
+        span_heading_tokens.update(sent_header_tokens)
+
+    own_scope_tokens = own_doc_id_tokens | own_diff_file_tokens | span_heading_tokens
+    foreign_doc_tokens: set[str] = set()
+    for other_id in documents:
+        if other_id != doc.document_id:
+            foreign_doc_tokens.update(_content_tokens(other_id))
+    foreign_doc_tokens -= (own_doc_id_tokens | val_clause_tokens | span_heading_tokens | own_diff_file_tokens)
+
     entity = str(raw_premise.get("entity") or raw_premise.get("subject") or "").strip()
     if entity and _is_material_named_entity(entity, all_doc_tokens):
         ent_tokens = set(_content_tokens(entity))
         in_val_clause = bool(ent_tokens) and ent_tokens <= val_clause_tokens
         in_sent_header = bool(ent_tokens) and bool(sent_header_tokens) and ent_tokens <= sent_header_tokens
         in_doc_header = bool(ent_tokens) and bool(doc_clauses_all) and ent_tokens <= set(_all_word_tokens(doc_clauses_all[0]))
+        core_ent_tokens = ent_tokens - own_scope_tokens
 
-        if in_val_clause:
+        if ent_tokens & foreign_doc_tokens:
+            defects.append(
+                FidelityFinding(
+                    code="ENTITY_VALUE_CLAUSE_MISMATCH",
+                    message=(
+                        f"Entity '{entity}' references another document in the corpus rather than '{doc.document_id}' "
+                        f"stating value {norm_val!r} ({val_clauses!r})."
+                    ),
+                    field="entity",
+                    detail={"entity": entity, "value": norm_val, "matched_clauses": val_clauses},
+                )
+            )
+        elif in_val_clause:
             checks_passed.append("entity_same_clause_correspondence")
+        elif core_ent_tokens and core_ent_tokens <= val_clause_tokens:
+            checks_passed.append("entity_same_clause_correspondence")
+        elif not core_ent_tokens and bool(ent_tokens & own_scope_tokens):
+            checks_passed.append("entity_scoped_header_correspondence")
         elif (in_sent_header or in_doc_header) and not _has_competing_capitalized_entity(" ".join(val_clauses), ent_tokens):
             checks_passed.append("entity_header_correspondence")
         else:

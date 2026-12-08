@@ -23,7 +23,7 @@ REPAIR_GUIDANCE={
     'DIRECTION_SIGN_MISMATCH':'Offsets toward the past (before, earlier, ago, antes, hace) must be NEGATIVE numbers with direction="before"; toward the future POSITIVE with direction="after".',
     'EVENT_VALUE_MISMATCH':'event must be words that literally appear in the cited clause, in the source language (do not translate, do not use the attribute name); widen the cited span to the whole clause if needed.',
     'ENTITY_NOT_IN_EVIDENCE':'entity must be words that literally appear in the cited span.',
-    'ENTITY_VALUE_CLAUSE_MISMATCH':'entity and value must belong to the same clause of the cited span.',
+    'ENTITY_VALUE_CLAUSE_MISMATCH':'entity must name the subject of the cited value clause (or its own section heading / cited document_id), never an entity or document name from another clause.',
     'VALUE_NOT_IN_EVIDENCE':'A literal premise value must appear verbatim in the cited span. Never copy a derived or claimed target value into a literal premise; instead extract the atomic values actually written in the source (e.g. anchor weekday/date + signed offset, or source numbers) and compute the target with a catalog operation (weekday_shift, date_offset, add, sub). Use kind=interpreted only for an uncomputable model reading.',
     'MISSING_SOURCE_REFERENCE':'Every premise must cite its source. Supply BOTH line_start and line_end as actual 1-based DOCUMENT line numbers (1 and 1 for a one-line source), or for non-diff_presence premises supply a nonempty quote copied exactly from the source. With a line range omit quote. diff_presence requires a line range. If the evidence cannot be located, remove the unreferenced premise and declare the missing evidence in missing_premises; do not change the frozen task.',
     'SOURCE_REVISION_MISMATCH':'Copy the source revision string exactly as given, or omit the revision field.',
@@ -88,7 +88,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
         subject=next(iter(dmap.files()),doc.document_id) if dmap is not None else doc.document_id
         predicate='text_span';value=ref.quote;unit=None;fixed=True
     elif kind=='literal':
-        gr=verify_premise_grounding({**raw,'quote':ref.quote,'revision':doc.revision},docs,unit_registry=registry)
+        gr=verify_premise_grounding({**raw,'quote':ref.quote,'revision':doc.revision},docs,unit_registry=registry,diff_files=(binding.get('files') if isinstance(binding,Mapping) else None))
         if not gr.grounded:raise PremiseBindingError([dict(code=d.code,message=d.message,detail=d.detail) for d in gr.defects])
         value,unit=gr.normalized_value,gr.normalized_unit
         checks.extend(gr.checks_passed)

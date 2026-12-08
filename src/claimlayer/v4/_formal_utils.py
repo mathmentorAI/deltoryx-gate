@@ -73,6 +73,11 @@ def _to_decimal_safe(val: Any) -> Decimal | None:
     except (InvalidOperation, ValueError):
         return None
 
+def _rate_spread_dimensions_compatible(dim_a: str | None, dim_b: str | None) -> bool:
+    """Allow explicit spread comparisons between ratio_difference (pp/bps) and annual_rate_difference (pp/bps p.a.)."""
+    return {dim_a, dim_b} == {"ratio_difference", "annual_rate_difference"}
+
+
 def _values_match(
     val_a: Any,
     unit_a: str | None,
@@ -116,7 +121,7 @@ def _values_match(
             try:
                 ua_obj = registry.lookup(unit_a)
                 ub_obj = registry.lookup(eff_ub)
-                if ua_obj.dimension != ub_obj.dimension:
+                if ua_obj.dimension != ub_obj.dimension and not _rate_spread_dimensions_compatible(ua_obj.dimension, ub_obj.dimension):
                     return False
                 ba = da * Decimal(ua_obj.factor)
                 bb = db * Decimal(ub_obj.factor)

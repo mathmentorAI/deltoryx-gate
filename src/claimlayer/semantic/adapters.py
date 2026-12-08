@@ -92,8 +92,10 @@ class OpenAICompatibleModel:
         }
         if active_rf is not None:
             body['response_format'] = dict(active_rf)
+        # Preserve declaration order so JSON Schema properties reach providers in causal synthesis order.
+        body_bytes = json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         request = Request(self.base_url.rstrip('/') + '/chat/completions',
-                          data=canonical(body).encode(), method='POST',
+                          data=body_bytes, method='POST',
                           headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.api_key})
         attempts = []
         for attempt in range(self.retries + 1):

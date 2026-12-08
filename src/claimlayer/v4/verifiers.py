@@ -855,28 +855,14 @@ class QuantityVerifier:
                 "30/360",
             )
         )
-        if not (has_principal_assump and has_annual_or_simple_assump):
-            return VerifierResult(
-                obligation_id=obligation.obligation_id,
-                step_id=context.step.step_id,
-                family=self.family,
-                status="refuted",
-                guarantee_kind=self.guarantee_kind,
-                evidence={
-                    "declared_assumptions": declared,
-                    "missing_assumptions": [
-                        m
-                        for m, ok in (
-                            ("constant_principal", has_principal_assump),
-                            ("simple_annual_calculation_and_no_amortization_or_day_count_adjustments", has_annual_or_simple_assump),
-                        )
-                        if not ok
-                    ],
-                },
-                reasons=("OMITTED_DERIVATION_ASSUMPTIONS",),
-                verifier_id=self.verifier_id,
-                verifier_version=self.version,
+        missing_assumptions = [
+            m
+            for m, ok in (
+                ("constant_principal", has_principal_assump),
+                ("simple_annual_calculation_and_no_amortization_or_day_count_adjustments", has_annual_or_simple_assump),
             )
+            if not ok
+        ]
 
         corr = context.correspondence_facts or {}
         if corr.get("unqualified_damages_claim"):
@@ -905,15 +891,42 @@ class QuantityVerifier:
                 verifier_version=self.version,
             )
 
+        require_explicit = bool(params.get("require_explicit_assumptions")) or bool(
+            getattr(context.domain_profile, "require_financial_assumptions", False)
+        )
+        if missing_assumptions and require_explicit:
+            return VerifierResult(
+                obligation_id=obligation.obligation_id,
+                step_id=context.step.step_id,
+                family=self.family,
+                status="refuted",
+                guarantee_kind=self.guarantee_kind,
+                evidence={
+                    "declared_assumptions": declared,
+                    "missing_assumptions": missing_assumptions,
+                },
+                reasons=("OMITTED_DERIVATION_ASSUMPTIONS",),
+                verifier_id=self.verifier_id,
+                verifier_version=self.version,
+            )
+
+        attached_assumptions = tuple(dict.fromkeys([*declared, *missing_assumptions]))
         return VerifierResult(
             obligation_id=obligation.obligation_id,
             step_id=context.step.step_id,
             family=self.family,
             status="verified",
             guarantee_kind=self.guarantee_kind,
-            evidence={"declared_assumptions": declared},
-            assumptions=tuple(dict.fromkeys(declared)),
-            reasons=("FINANCIAL_DERIVATION_ASSUMPTIONS_VERIFIED",),
+            evidence={
+                "declared_assumptions": declared,
+                "engine_attached_assumptions": missing_assumptions,
+            },
+            assumptions=attached_assumptions,
+            reasons=(
+                ("FINANCIAL_DERIVATION_ASSUMPTIONS_ATTACHED",)
+                if missing_assumptions
+                else ("FINANCIAL_DERIVATION_ASSUMPTIONS_VERIFIED",)
+            ),
             verifier_id=self.verifier_id,
             verifier_version=self.version,
         )

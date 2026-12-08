@@ -2,7 +2,7 @@
 
 Biblioteca de verificación por seis capas. Contrato público único: `gate-layers-1`.
 
-La LLM interpreta una afirmación y construye una derivación nueva a partir de sus fuentes (catálogo mínimo de 19 operaciones deterministas más expresiones cerradas generadas en tiempo real en `proposed_operations`, bajo prompt `gate-layers-planner-10` con salida `json_schema`). El núcleo contrasta referencias, tipos, unidades, condiciones y operaciones, y calcula intervalos formales `[0, 1]` con calibración estadística opcional Wilson 95 %. La política de aplicación (`policy-3`) evalúa umbrales de escalado humano (`min_confidence_lower`, `max_uncertainty_width`) y determina permisos; el comportamiento predeterminado es informativo (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `max_retries=2`) y no autoriza acciones.
+La LLM interpreta una afirmación y construye una derivación nueva a partir de sus fuentes (catálogo mínimo de 19 operaciones deterministas más expresiones cerradas generadas en tiempo real en `proposed_operations`, bajo prompt `gate-layers-planner-11` con salida `json_schema`). El núcleo contrasta referencias, tipos, unidades, condiciones y operaciones, y calcula intervalos formales `[0, 1]` con calibración estadística opcional Wilson 95 %. La política de aplicación (`policy-3`) evalúa umbrales de escalado humano (`min_confidence_lower`, `max_uncertainty_width`) y determina permisos; el comportamiento predeterminado es informativo (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `max_retries=2`) y no autoriza acciones.
 
 ```bash
 python -m pip install -e '.[dev]'

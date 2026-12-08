@@ -1,6 +1,6 @@
 # Deltoryx Gate: arquitectura de seis capas
 
-Estado: implementada en el recorrido público v4; última actualización 7 de diciembre de 2026. Contrato `gate-layers-1`. Es la única implementación de producto disponible. La evidencia de evaluación y sus limitaciones se publica por ejecución, separada de las comprobaciones de ingeniería.
+Estado: implementada en el recorrido público v4; última actualización 8 de diciembre de 2026. Contrato `gate-layers-1`. Es la única implementación de producto disponible. La evidencia de evaluación y sus limitaciones se publica por ejecución, separada de las comprobaciones de ingeniería.
 
 La LLM responde de interpretar la afirmación, leer semánticamente las fuentes y construir la derivación adecuada. El núcleo responde de las referencias, los contratos formales y la ejecución de esa derivación. La aplicación responde de qué acciones permite con esas garantías.
 
@@ -66,11 +66,12 @@ El modelo puede equivocarse al elegir un objetivo, una premisa o una composició
 
 ## Prompt de síntesis y configuración predeterminada vigente
 
-El prompt activo es **`gate-layers-planner-10`** (`plan_synthesis.py`):
+El prompt activo es **`gate-layers-planner-11`** (`plan_synthesis.py`):
 
-- **Salidas estructuradas (`structured_output=True`) y poda por modalidad**: genera esquema `json_schema` estricto adaptado a las fuentes del caso, omitiendo reglas de diffs o líneas cuando todas las fuentes son de una sola línea.
-- **Claves compactas y sintaxis AST en línea**: expone la estructura exacta de `task`, `premises` (líneas `1..N` o `quote` literal), `proposed_operations` (AST cerrado con soporte de `null`) y `plans`.
-- **Descomposición atómica e invariantes de reparación**: prohíbe copiar conclusiones derivadas dentro de premisas literales o abandonar premisas ya admitidas dentro de `missing_premises`, conserva condiciones explícitas y añade `required_change` accionable ante errores como `PROPOSED_OPERATION_SHADOWS_EXISTING` o `VALUE_NOT_IN_EVIDENCE`.
+- **Salidas estructuradas (`structured_output=True`) en orden causal y poda por modalidad**: `OpenAICompatibleModel` serializa el cuerpo HTTP conservando el orden de declaración del esquema (`task → premises → proposed_operations → plans → assumptions`; y dentro de `plans`, `goal_id → steps → conclusion_id → missing_premises`), evitando que el decodificador genere `plans` antes que `task`/`premises` o duplique planes por `goal_id`.
+- **Reparación sin re-transcripción manual de `frozen_task`**: cuando `frozen_task` está presente, `reinterpretation=false` y `task=null` reutilizan el `TaskSpec` congelado sin exigir copia literal; las ediciones de prosa en `ambiguities` no invalidan si `goals` permanece intacto. En Capa 2 (`task_interpretation.py`), `GOAL_VALUE_UNIT_MISMATCH` impide congelar una meta que combine unidad numérica con valor en texto no numérico.
+- **Procedencia propia en Capa 3 (`premise_grounding.py`)**: distingue los tokens del `document_id` citado, archivo propio en `diff_binding` y encabezados estructurales del mismo span frente a tokens de otros documentos o entidades de otras cláusulas (*anti-entity-swap*).
+- **Verificación de supuestos y diagnósticos en Capa 5**: `_verify_financial_derivation_assumptions` adjunta explícitamente al recibo los supuestos de modelado lineal/principal constante en lugar de refutar aritmética válida por vocabulario oculto (manteniendo refutación explícita en `correspondence_facts` o mediante `require_explicit_assumptions`). Comparaciones entre `ratio_difference` (`percentage_point`/`basis_point`) y `annual_rate_difference` (`percentage_points_per_annum`) registran `annual_rate_spread_unit_assumed`. `FORMAL_TARGET_MISMATCH`, `FORMAL_OBLIGATION_REFUTED`, `INCOMPATIBLE_TARGET_DIMENSIONS` (`repair_owner='interpretation'`) y `ARITHMETIC_INCOMPATIBLE_UNIT_DIMENSIONS` propagan evidencia y `required_change` accionables.
 - **Modos de síntesis y escalado**: admite modo `single` o `decomposed` (extracción en etapa 1 + planificación en etapa 2) y proveedor/modelo escalado en reintentos (`repair_model`, `repair_synthesis_mode`, `allow_fresh_task_on_escalation`).
 - **Configuración predeterminada validada**: `nvidia/nemotron-3.5-super-vl-120b-a12b` en NVIDIA NIM (`https://integrate.api.nvidia.com/v1`), `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `temperature=0` y `max_retries=2`. Con esta configuración se evitan los truncamientos observados en pensamiento largo (`>16k` tokens) en casos temporales multi-cláusula.
 

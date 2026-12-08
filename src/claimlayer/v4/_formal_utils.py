@@ -78,6 +78,22 @@ def _rate_spread_dimensions_compatible(dim_a: str | None, dim_b: str | None) -> 
     return {dim_a, dim_b} == {"ratio_difference", "annual_rate_difference"}
 
 
+def _annualized_currency_dimensions_compatible(
+    dim_a: str | None,
+    dim_b: str | None,
+    *,
+    has_annual_rate_input: bool = False,
+) -> bool:
+    """Allow currency:X vs currency_rate:X/year only when a derivation involves an annual rate operand."""
+    if not has_annual_rate_input or not dim_a or not dim_b:
+        return False
+    dims = sorted((dim_a, dim_b))
+    if not dims[0].startswith("currency:") or not dims[1].startswith("currency_rate:"):
+        return False
+    ccy = dims[0].split(":", 1)[1]
+    return dims[1] == f"currency_rate:{ccy}/year"
+
+
 def _values_match(
     val_a: Any,
     unit_a: str | None,
@@ -86,6 +102,7 @@ def _values_match(
     registry: UnitRegistry,
     *,
     claim_text: str | None = None,
+    allow_annualized_currency: bool = False,
 ) -> bool:
     wa = normalize_weekday(val_a) if isinstance(val_a, str) else None
     wb = normalize_weekday(val_b) if isinstance(val_b, str) else None
@@ -121,7 +138,14 @@ def _values_match(
             try:
                 ua_obj = registry.lookup(unit_a)
                 ub_obj = registry.lookup(eff_ub)
-                if ua_obj.dimension != ub_obj.dimension and not _rate_spread_dimensions_compatible(ua_obj.dimension, ub_obj.dimension):
+                if ua_obj.dimension != ub_obj.dimension and not (
+                    _rate_spread_dimensions_compatible(ua_obj.dimension, ub_obj.dimension)
+                    or _annualized_currency_dimensions_compatible(
+                        ua_obj.dimension,
+                        ub_obj.dimension,
+                        has_annual_rate_input=allow_annualized_currency,
+                    )
+                ):
                     return False
                 ba = da * Decimal(ua_obj.factor)
                 bb = db * Decimal(ub_obj.factor)

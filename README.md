@@ -1,30 +1,60 @@
+**Language:** **English** · [Español](README.es.md)
+
 # Deltoryx Gate 4.0.0
 
-Biblioteca de verificación por seis capas. Contrato público único: `gate-layers-1`.
+Six-layer claim verification library. Single public product contract: `gate-layers-1`.
 
-La LLM interpreta una afirmación y construye una derivación nueva a partir de sus fuentes (catálogo mínimo de 19 operaciones deterministas más expresiones cerradas generadas en tiempo real en `proposed_operations`, bajo prompt `gate-layers-planner-11` con salida `json_schema`). El núcleo contrasta referencias, tipos, unidades, condiciones y operaciones, y calcula intervalos formales `[0, 1]` con calibración estadística opcional Wilson 95 %. La política de aplicación (`policy-3`) evalúa umbrales de escalado humano (`min_confidence_lower`, `max_uncertainty_width`) y determina permisos; el comportamiento predeterminado es informativo (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `max_retries=2`) y no autoriza acciones.
+An LLM interprets a claim and synthesizes a fresh derivation from its sources (a minimal core catalog of 19 deterministic operations plus closed runtime expressions in `proposed_operations`, under prompt `gate-layers-planner-12` with strict `json_schema` output). The core deterministically checks source references, types, units, conditions, and operations, and computes formal `[0, 1]` bounds with optional 95% Wilson statistical calibration. Application policy (`policy-3`) evaluates optional human-escalation bounds (`min_confidence_lower`, `max_uncertainty_width`) and permissions; default behavior is informative (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) and authorizes no actions.
+
+## Key Capabilities in Gate 4.0.0
+
+- **Layer 2 (`task_interpretation.py`)**: captures structured goals and computes mechanical `claim_coverage`, treating pure location spans already represented in `goal.scope` as covered.
+- **Layer 3 (`premise_grounding.py`)**: separates `quote`, `diff_presence`, `literal`, and `interpreted`, enforces own-document provenance, and propagates colon-terminated block headers (`event_block_header_correspondence`) to list items within the same source.
+- **Layer 4 (`plan_synthesis.py`)**: active prompt `gate-layers-planner-12` preserves causal JSON Schema key order, supports zero-retranscription `frozen_task` repair, strengthens `identity` revision preservation, and supports `single` or `decomposed` synthesis plus optional escalated `repair_model`.
+- **Layer 5 (`verification_core.py`, `confidence.py`)**: recomputes derivations with exact `Decimal` arithmetic, supports annualized currency compatibility (`currency:X` vs `currency_rate:X/year` tagged `annual_period_currency_unit_assumed`), attaches explicit financial modeling assumptions, and produces `[0, 1]` formal bounds + optional 95% Wilson empirical calibration.
+- **Capacity Envelope Advisor & Fail-Fast BYOK UX (`capacity.py`, `doctor.py`, `orchestration.py`, `decision_policy.py`)**:
+  - `assess_capacity_envelope` checks corpus size, `max_source_chars`, `max_tokens`, timeouts, concurrency, and `reasoning_effort` before spending LLM calls.
+  - `enforce_capacity=True` (default) fails fast on `insufficient` capacity with zero LLM calls (`trace.status="capacity_blocked"`, explicit remediation steps), overrideable via `--allow-degraded-capacity` / `enforce_capacity=False`.
+  - Runtime output truncation (`finish_reason == "length"`) stops retries early and escalates under `escalation_category="capacity_limit"`.
+  - Every receipt includes a plain-language `decision.payload["human_summary"]` and `capacity_advisory` list.
+
+## Installation & CLI
 
 ```bash
 python -m pip install -e '.[dev]'
-export NVIDIA_API_KEY='configurar en el entorno'
-deltoryx-gate verify-claim --source 'doc_1=Hoy es viernes y quedamos dos días antes.' --claim 'La cita fue el miércoles.'
+export NVIDIA_API_KEY='configure-in-env'
+
+# 1. Check BYOK provider connectivity and capacity limits
+deltoryx-gate doctor --offline --corpus-chars 60000 --max-tokens 32768
+deltoryx-gate check-capacity --source-file doc_1.txt --max-tokens 32768 --timeout 300 --strict
+
+# 2. Verify a claim against sources
+deltoryx-gate verify-claim \
+  --source 'doc_1=Today is Friday and we met two days earlier.' \
+  --claim 'The meeting was on Wednesday.'
 ```
+
+## Python Quickstart
 
 ```python
 import os
 from deltoryx_gate import build_derivation_planner_model, verify_claim
 
 model = build_derivation_planner_model(os.environ["NVIDIA_API_KEY"])
-result = verify_claim({"doc_1": "Texto original de la fuente"}, "Afirmación original", model=model)
+result = verify_claim({"doc_1": "Original source text"}, "Original claim", model=model)
 receipt = result.to_dict()
 print(receipt["verification"]["payload"])
-print(receipt["decision"]["payload"])  # Consultar authorized; INFORM no autoriza.
+print(receipt["decision"]["payload"]["human_summary"])
+print(receipt["decision"]["payload"]["authorized"])  # INFORM authorizes no actions.
 ```
 
-`deltoryx_gate`, `claimlayer` y `claimlayer.v4` apuntan a la misma implementación. El módulo `claimlayer.v4.planner` conserva la entrada definida en el protocolo de evaluación del proyecto. No hay selector de motor ni compatibilidad con otros contratos de producto.
+`deltoryx_gate`, `claimlayer`, `claimlayer.v4`, and `claimlayer.v4.planner` resolve to the exact same implementation. There is no engine selector or compatibility fallback to removed legacy contracts.
 
-- [Arquitectura y responsabilidades](docs/gate_layers_architecture.md).
-- [Contrato e integración](docs/gate_layers_api.md).
-- [Licencia](LICENSE).
+## Documentation
 
-Las pruebas de `tests/` son comprobaciones de ingeniería, no una medida de calidad de la LLM. Las evaluaciones de producto se ejecutan con proveedor real desde la plataforma mediante `scripts/evaluate_gate_layers.py`, guardando cada propuesta y recibo. Las seis capas y sus auxiliares viven bajo `src/claimlayer/v4/`; el transporte y los contratos internos de documentos están en `src/claimlayer/semantic/`.
+- [Six-Layer Architecture and Responsibilities](docs/gate_layers_architecture.md)
+- [Contract, Python/HTTP/CLI Integration & Capacity Advisor](docs/gate_layers_api.md)
+- [Development Priorities](docs/future_work.md)
+- [License](LICENSE)
+
+The unit tests under `tests/` verify deterministic engineering contracts (including offline capacity advisories and mocked planner boundaries); they are not a measure of live LLM quality. Live product evaluations run through the platform via `scripts/evaluate_gate_layers.py` with a real LLM provider, recording every raw proposal and receipt. All six layers and their helpers live under `src/claimlayer/v4/`; transport and internal document contracts live under `src/claimlayer/semantic/`.

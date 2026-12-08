@@ -10,6 +10,24 @@ TASK_VERSION='task-2'
 COVERAGE_METHOD='original_quote_span_union-1'
 
 
+_SCOPE_CONNECTOR_TOKENS = frozenset({
+    "under", "pursuant", "section", "sec", "article", "art", "clause", "para", "paragraph", "per",
+})
+
+
+def _collect_scope_tokens(goals) -> set[str]:
+    tokens: set[str] = set()
+    for g in goals:
+        scope = g.get("scope")
+        if isinstance(scope, Mapping):
+            for v in scope.values():
+                if v:
+                    tokens.update(content_tokens(str(v)))
+        elif isinstance(scope, str) and scope.strip():
+            tokens.update(content_tokens(scope))
+    return tokens
+
+
 def claim_coverage(claim: str, goals) -> dict:
     """Mechanical coverage of the original claim by the goals' original_quote spans.
 
@@ -22,6 +40,7 @@ def claim_coverage(claim: str, goals) -> dict:
         while start>=0:
             for i in range(start,start+len(q)):covered[i]=True
             start=claim.find(q,start+1)
+    scope_tokens = _collect_scope_tokens(goals)
     words=[(m.start(),m.end()) for m in re.finditer(r'\w(?:[\w.\-/]*\w)?',claim) if content_tokens(m.group(0))]
     uncovered=[(a,b) for a,b in words if not all(covered[a:b])]
     spans=[]
@@ -32,11 +51,18 @@ def claim_coverage(claim: str, goals) -> dict:
             if not any(covered[gap_start:a]) and not any(content_tokens(w) for w in gap_words):
                 spans[-1]=(spans[-1][0],b);continue
         spans.append((a,b))
+    filtered_spans=[]
+    for a,b in spans:
+        span_toks=set(content_tokens(claim[a:b]))
+        if scope_tokens and span_toks and (span_toks <= (scope_tokens | _SCOPE_CONNECTOR_TOKENS)) and (span_toks & scope_tokens):
+            continue
+        filtered_spans.append((a,b))
+    covered_words=sum(1 for a,b in words if not any(fa<=a and b<=fb for fa,fb in filtered_spans))
     return dict(method=COVERAGE_METHOD,
-                content_words=len(words),covered_content_words=len(words)-len(uncovered),
-                coverage_ratio=round((len(words)-len(uncovered))/len(words),4) if words else 1.0,
-                uncovered_spans=[dict(text=claim[a:b],start=a,end=b) for a,b in spans],
-                complete=not uncovered,
+                content_words=len(words),covered_content_words=covered_words,
+                coverage_ratio=round(covered_words/len(words),4) if words else 1.0,
+                uncovered_spans=[dict(text=claim[a:b],start=a,end=b) for a,b in filtered_spans],
+                complete=not filtered_spans,
                 meaning='Content words of the original claim not quoted by any goal; not a semantic assessment')
 
 

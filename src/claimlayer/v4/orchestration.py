@@ -13,6 +13,7 @@ from .plan_synthesis import ClaimDerivationPlanner, DEFAULT_PLANNER_MAX_RETRIES,
 from .verification_core import verify_derivation, CORE_VERSION
 from .confidence import vacuous_confidence_interval
 from .decision_policy import decide, _validate_threshold
+from .capacity import assess_capacity_envelope, diagnose_runtime_capacity, format_capacity_remediation
 from ._formal_utils import _resolve_derivation_profile
 from .operations import DEFAULT_OPERATION_CATALOG
 from .count_definitions import count_definition_registry
@@ -33,6 +34,7 @@ class ClaimVerifier:
                  structured_output: bool = True, synthesis_mode: str = 'single',
                  repair_synthesis_mode: str | None = None,
                  allow_fresh_task_on_escalation: bool = False,
+                 enforce_capacity: bool = True,
                  min_confidence_lower: float | None = None,
                  max_uncertainty_width: float | None = None):
         if model is None and planner is None:raise ValueError('Provide a real model or a live planner adapter')
@@ -54,6 +56,7 @@ class ClaimVerifier:
                 synthesis_mode=repair_synthesis_mode or synthesis_mode)
             if repair_model is not None else None)
         self.allow_fresh_task_on_escalation=allow_fresh_task_on_escalation
+        self.enforce_capacity=bool(enforce_capacity)
         self.catalog,self.domain_profile,self.verifier_registry=catalog,domain_profile,verifier_registry
         self.max_retries,self.unit_profile=max_retries,unit_profile
         self.action_policy=action_policy
@@ -61,6 +64,80 @@ class ClaimVerifier:
     def verify(self,sources,claim,*,as_of=None,context=None,operation=None):
         started=time.monotonic();bundle=build_context(sources,claim,context=context,as_of=as_of)
         profile,label,unit_fp=_resolve_derivation_profile(self.domain_profile,self.unit_profile,claim,documents(bundle))
+        active_model = getattr(self.planner, 'model', None)
+        if self.enforce_capacity and hasattr(active_model, 'max_tokens'):
+            source_rows = bundle.payload.get('sources') or []
+            corpus_chars = sum(len((row.get('document') or {}).get('text') or '') for row in source_rows)
+            doc_count = max(1, len(source_rows))
+            extra_body = getattr(active_model, 'extra_body', None) or {}
+            enable_thinking = bool((extra_body.get('chat_template_kwargs') or {}).get('enable_thinking', False))
+            reasoning_effort = extra_body.get('reasoning_effort')
+            preflight = assess_capacity_envelope(
+                corpus_chars=corpus_chars,
+                document_count=doc_count,
+                max_source_chars=max(1, corpus_chars),
+                max_tokens=int(active_model.max_tokens),
+                timeout_seconds=float(getattr(active_model, 'timeout', 300.0)),
+                max_retries=self.max_retries,
+                enable_thinking=enable_thinking,
+                reasoning_effort=reasoning_effort,
+            )
+            if preflight['status'] == 'insufficient':
+                pre_issues = [
+                    problem(
+                        str(adv.get('code') or 'CAPACITY_LIMIT_EXCEEDED'),
+                        str(adv.get('message') or 'Preflight capacity limits are insufficient'),
+                        stage='capacity',
+                        detected_by='capacity_preflight',
+                        repair_owner='operator',
+                    )
+                    for adv in preflight['advisories']
+                ]
+                verification = VerificationReceipt.create(
+                    dict(
+                        derivation_status='not_run',
+                        goals=[],
+                        issues=pre_issues,
+                        evidence_checks=[],
+                        semantic_coverage='not_assessed',
+                        verifier_latency_ms=0,
+                        confidence_interval=vacuous_confidence_interval('capacity_limit'),
+                        empirical_confidence_interval=None,
+                        calibrated_correctness_probability=None,
+                        calibration_status='uncalibrated',
+                        guarantee='Preflight capacity check failed; raise configured limits before running verification',
+                    ),
+                    producer=dict(component='verification', version=CORE_VERSION),
+                    parents=[bundle],
+                )
+                decision = decide(
+                    bundle,
+                    None,
+                    verification,
+                    action_policy=self.action_policy,
+                    operation=operation,
+                    capacity_limit=True,
+                    capacity_advisories=preflight['advisories'],
+                    min_confidence_lower=self.min_confidence_lower,
+                    max_uncertainty_width=self.max_uncertainty_width,
+                )
+                pre_trace = dict(
+                    orchestrator_version='orchestration-2',
+                    status='capacity_blocked',
+                    infrastructure_error=None,
+                    capacity_advisory=preflight['advisories'],
+                    capacity_remediation=preflight['remediation'],
+                    calls=0,
+                    retries=0,
+                    attempts=[],
+                    unit_profile=label,
+                    unit_registry_fingerprint=unit_fp,
+                    planning_latency_ms=0.0,
+                    verifier_latency_ms=0.0,
+                    total_latency_ms=round((time.monotonic() - started) * 1000, 3),
+                    usage={'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0},
+                )
+                return GateResult(bundle, None, None, None, verification, decision, canonical(pre_trace))
         traces=[];task=premises=plan=None;feedback=None;verification=None;infrastructure=False
         for attempt in range(1,self.max_retries+2):
             escalated=attempt>1 and self.repair_planner is not None
@@ -75,12 +152,16 @@ class ClaimVerifier:
                        input_context_digest=bundle.content_digest,issues=[],status='received')
             if not call.ok or call.proposal is None:
                 infrastructure=call.error_kind=='provider_error'
-                event['issues']=[problem(call.error_kind or 'MALFORMED_PROPOSAL',call.error_message or 'No proposal',
-                                        stage='infrastructure' if infrastructure else 'planning',
-                                        detected_by='provider_adapter',repair_owner='infrastructure' if infrastructure else 'planning')]
-                event['status']='provider_error' if infrastructure else 'rejected'
+                is_cap=call.error_kind=='capacity_limit'
+                err_code='PLANNER_OUTPUT_TRUNCATED' if is_cap else (call.error_kind or 'MALFORMED_PROPOSAL')
+                err_stage='infrastructure' if infrastructure else ('capacity' if is_cap else 'planning')
+                err_owner='infrastructure' if infrastructure else ('operator' if is_cap else 'planning')
+                event['issues']=[problem(err_code,call.error_message or 'No proposal',
+                                        stage=err_stage,
+                                        detected_by='provider_adapter',repair_owner=err_owner)]
+                event['status']='provider_error' if infrastructure else ('capacity_limit' if is_cap else 'rejected')
                 traces.append(event);feedback=event['issues']
-                if infrastructure:break
+                if infrastructure or is_cap:break
                 continue
             raw=call.proposal
             try:
@@ -143,11 +224,25 @@ class ClaimVerifier:
                                                          guarantee='No completed formal verification for the current attempt'),
                                                      producer=dict(component='verification',version=CORE_VERSION),
                                                      parents=[bundle]+([task] if task else [])+([premises] if premises else [])+([plan] if plan else []))
+        active_model = getattr(self.planner, 'model', None)
+        cap_fatal, cap_advisories = diagnose_runtime_capacity(
+            traces,
+            bundle,
+            configured_max_tokens=getattr(active_model, 'max_tokens', None),
+            configured_timeout=getattr(active_model, 'timeout', None),
+            max_retries=self.max_retries,
+        )
+        if verification.payload.get('derivation_status') == 'not_run' and cap_fatal and not infrastructure:
+            verification.payload['confidence_interval'] = vacuous_confidence_interval('capacity_limit')
         decision=decide(bundle,task,verification,action_policy=self.action_policy,operation=operation,
-                        infrastructure=infrastructure,min_confidence_lower=self.min_confidence_lower,
+                        infrastructure=infrastructure,capacity_limit=cap_fatal,capacity_advisories=cap_advisories,
+                        min_confidence_lower=self.min_confidence_lower,
                         max_uncertainty_width=self.max_uncertainty_width)
-        trace=dict(orchestrator_version='orchestration-2',status='blocked' if infrastructure else 'completed',
+        trace=dict(orchestrator_version='orchestration-2',
+                   status='blocked' if infrastructure else ('capacity_blocked' if cap_fatal else 'completed'),
                    infrastructure_error=feedback[0] if infrastructure and feedback else None,
+                   capacity_advisory=cap_advisories,
+                   capacity_remediation=format_capacity_remediation(cap_advisories) if cap_advisories else '',
                    calls=len(traces),retries=max(0,len(traces)-1),attempts=traces,
                    unit_profile=label,unit_registry_fingerprint=unit_fp,
                    planning_latency_ms=round(sum(t['planning_latency_ms'] for t in traces),3),
@@ -162,6 +257,7 @@ def verify_claim(sources,claim,*,model=None,planner=None,catalog=DEFAULT_OPERATI
                  count_definitions=None,context=None,operation=None,action_policy=None,
                  repair_model=None,repair_planner=None,structured_output:bool=True,synthesis_mode:str='single',
                  repair_synthesis_mode:str|None=None,allow_fresh_task_on_escalation:bool=False,
+                 enforce_capacity:bool=True,
                  min_confidence_lower:float|None=None,max_uncertainty_width:float|None=None):
     return ClaimVerifier(model=model,planner=planner,catalog=catalog,domain_profile=domain_profile,
                          verifier_registry=verifier_registry,max_retries=max_retries,unit_profile=unit_profile,
@@ -171,6 +267,7 @@ def verify_claim(sources,claim,*,model=None,planner=None,catalog=DEFAULT_OPERATI
                          synthesis_mode=synthesis_mode,
                          repair_synthesis_mode=repair_synthesis_mode,
                          allow_fresh_task_on_escalation=allow_fresh_task_on_escalation,
+                         enforce_capacity=enforce_capacity,
                          min_confidence_lower=min_confidence_lower,
                          max_uncertainty_width=max_uncertainty_width).verify(
                              sources,claim,as_of=as_of,context=context,operation=operation)

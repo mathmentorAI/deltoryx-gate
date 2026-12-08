@@ -203,6 +203,25 @@ def _split_clauses(text: str) -> list[str]:
     return clauses
 
 
+def _preceding_block_header_tokens(doc_text: str, span_start: int) -> set[str]:
+    """Return content tokens from an immediately preceding colon-terminated list/table header line."""
+    if not doc_text or span_start <= 0:
+        return set()
+    prefix = doc_text[:span_start]
+    prev_lines = prefix.splitlines()
+    if prev_lines and not prefix.endswith("\n"):
+        prev_lines = prev_lines[:-1]
+    for raw_line in reversed(prev_lines[-10:]):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.endswith(":"):
+            return set(_content_tokens(line))
+        if len(line) > 260:
+            break
+    return set()
+
+
 def _locate_span_in_doc(doc_text: str, quote: str) -> tuple[int, int, str] | None:
     q = (quote or "").strip()
     if not q:
@@ -836,12 +855,16 @@ def verify_premise_grounding(
     if event_label:
         ev_tokens = set(_content_tokens(event_label))
         if ev_tokens:
+            block_header_tokens = _preceding_block_header_tokens(doc.text, start)
             ev_in_val = ev_tokens <= val_clause_tokens
+            ev_in_header = bool(block_header_tokens) and (ev_tokens <= (val_clause_tokens | block_header_tokens))
             ev_in_corpus = ev_tokens <= all_doc_tokens
             is_pure_meta = ev_tokens <= _DEICTIC_OR_META_TOKENS
             is_generic_role = ev_tokens <= _GENERIC_ANCHOR_OR_ROLE_LABELS
             if ev_in_val:
                 checks_passed.append("event_same_clause_correspondence")
+            elif ev_in_header:
+                checks_passed.append("event_block_header_correspondence")
             elif not is_pure_meta and ev_in_corpus:
                 defects.append(
                     FidelityFinding(

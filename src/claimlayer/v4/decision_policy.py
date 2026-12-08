@@ -2,7 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 import math
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 from ..semantic.models import digest
 from .contracts import ContextBundle, TaskSpec, VerificationReceipt, DecisionReceipt
 from .reconstruction import GRADES, grade_at_least
@@ -41,9 +41,77 @@ class ActionPolicy:
         object.__setattr__(self, 'max_uncertainty_width', _validate_threshold('max_uncertainty_width', self.max_uncertainty_width))
 
 
+def _build_human_summary(
+    *,
+    disposition: str,
+    escalation_category: str | None,
+    reasons: Sequence[str],
+    vp: Mapping[str, Any],
+    capacity_advisories: Sequence[Mapping[str, Any]],
+) -> str:
+    """Translate technical decision/verification codes into plain-language explanation."""
+    if escalation_category == "capacity_limit":
+        codes = [str(a.get("code") or "") for a in capacity_advisories if a.get("code")]
+        suffix = f" ({', '.join(codes)})" if codes else ""
+        return (
+            f"No se emitió veredicto probatorio porque el verificador alcanzó un límite de capacidad configurado{suffix}. "
+            "Revisa `capacity_advisory` / `capacity_remediation` para ampliar tokens, tiempo o alcance de fuentes."
+        )
+    if escalation_category == "infrastructure_error":
+        return (
+            "No se emitió veredicto probatorio porque el proveedor LLM no respondió o devolvió error de red/servicio."
+        )
+    if escalation_category == "planner_defect":
+        issue_codes: list[str] = []
+        for iss in [*vp.get("issues", ()), *vp.get("source_issues", ())]:
+            c = str(iss.get("code") or "")
+            if c and c not in issue_codes:
+                issue_codes.append(c)
+        for g in vp.get("goals", ()):
+            for iss in g.get("issues", ()):
+                c = str(iss.get("code") or "")
+                if c and c not in issue_codes:
+                    issue_codes.append(c)
+        if any(c in ("EVENT_VALUE_MISMATCH", "VALUE_NOT_IN_EVIDENCE", "ENTITY_VALUE_CLAUSE_MISMATCH") for c in issue_codes):
+            why = "el planificador no pudo vincular literalmente la cifra o atributo con la cláusula fuente citada"
+        elif "INCOMPATIBLE_TARGET_DIMENSIONS" in issue_codes or "MISSING_COMPARISON_UNIT" in issue_codes:
+            why = "el planificador propuso unidades o dimensiones incompatibles entre la meta y el cálculo"
+        elif "FORMAL_TARGET_MISMATCH" in issue_codes or "IDENTITY_CHANGES_PROPOSITION" in issue_codes:
+            why = "la derivación propuesta alteró sujeto, predicado o alcance respecto a la meta formal"
+        else:
+            why = "el planificador emitió una propuesta formal incompleta o inválida"
+        code_hint = f" [{', '.join(issue_codes[:3])}]" if issue_codes else ""
+        return (
+            f"Escalado interno del verificador{code_hint}: {why}. "
+            "Esto NO significa que la afirmación sea verdadera ni falsa; requiere reformulación o revisión humana."
+        )
+    if escalation_category == "insufficient_evidence":
+        return (
+            "Evidencia insuficiente o no concluyente en las fuentes aportadas para confirmar o refutar formalmente la afirmación."
+        )
+    if escalation_category == "confidence_threshold":
+        return (
+            "Los límites formales de confianza/incertidumbre no superaron el umbral configurado para aceptar el resultado."
+        )
+    if escalation_category == "policy_requirement":
+        return (
+            f"No autorizado por la política de aplicación ({', '.join(reasons) or 'criterio de política no satisfecho'})."
+        )
+    if disposition in ("INFORM", "PASS"):
+        goals = vp.get("goals") or []
+        if any(g.get("formal_comparison") == "contradicted" for g in goals):
+            return "Verificación formal completada: se detectó una contradicción formal frente a las fuentes."
+        if goals and all(g.get("formal_comparison") == "satisfied" for g in goals):
+            return "Verificación formal completada: todas las metas formales quedaron satisfechas por las fuentes."
+        return "Verificación formal completada en modo informativo."
+    return f"Resultado '{disposition}' ({', '.join(reasons)})."
+
+
 def decide(context: ContextBundle, task: TaskSpec | None, verification: VerificationReceipt, *,
            action_policy: ActionPolicy | None = None, operation: Mapping[str,Any] | None = None,
            infrastructure: bool = False,
+           capacity_limit: bool = False,
+           capacity_advisories: Sequence[Mapping[str, Any]] = (),
            min_confidence_lower: float | None = None,
            max_uncertainty_width: float | None = None) -> DecisionReceipt:
     eff_min_lower = action_policy.min_confidence_lower if (action_policy is not None and action_policy.min_confidence_lower is not None) else _validate_threshold('min_confidence_lower', min_confidence_lower)
@@ -58,6 +126,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         disposition='ESCALATE';escalation_category='stale_snapshot';reasons.append('VERIFICATION_SNAPSHOT_NOT_CURRENT')
     elif infrastructure:
         disposition='ESCALATE';escalation_category='infrastructure_error';reasons.append('PROVIDER_ERROR')
+    elif capacity_limit:
+        disposition='ESCALATE';escalation_category='capacity_limit';reasons.append('CAPACITY_LIMIT_EXCEEDED')
     elif vp['derivation_status']=='incomplete':
         if vp.get('source_issues'):
             disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
@@ -108,6 +178,14 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                  operation_digest=digest(operation) if operation is not None else None,
                  context_digest=context.content_digest,verification_digest=verification.content_digest,
                  interpretation='model_proposed' if task is not None else 'not_available',
+                 capacity_advisory=[dict(item) for item in capacity_advisories],
+                 human_summary=_build_human_summary(
+                     disposition=disposition,
+                     escalation_category=escalation_category,
+                     reasons=reasons,
+                     vp=vp,
+                     capacity_advisories=capacity_advisories,
+                 ),
                  claim_coverage=dict(complete=coverage.get('complete'),coverage_ratio=coverage.get('coverage_ratio'),
                                      uncovered_spans=[sp['text'] for sp in coverage.get('uncovered_spans',[])]) if coverage else None,
                  presentation=('Formal result for the model-structured goals and explicit premises; original-language interpretation is not certified by the core'

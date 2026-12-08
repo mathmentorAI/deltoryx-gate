@@ -53,6 +53,25 @@ def _json_object(raw: str, *, allow_code_fence: bool = False) -> dict[str, Any]:
     return value
 
 
+class ModelOutputTruncatedError(ValueError):
+    """Raised when the provider terminated generation due to `finish_reason='length'` (token ceiling)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        finish_reason: str = 'length',
+        max_tokens: int | None = None,
+        usage: Mapping[str, Any] | None = None,
+        diagnostics: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.finish_reason = finish_reason
+        self.max_tokens = max_tokens
+        self.usage = dict(usage or {})
+        self.diagnostics = dict(diagnostics or {})
+
+
 @dataclass(frozen=True)
 class OpenAICompatibleModel:
     base_url: str
@@ -107,18 +126,37 @@ class OpenAICompatibleModel:
                     raise ValueError('Provider response exceeds limit')
                 raw = _json_object(raw_bytes.decode())
                 choices = raw.get('choices', [])
-                if len(choices) != 1 or choices[0].get('finish_reason') != 'stop':
+                if len(choices) != 1:
                     raise ValueError('Missing or truncated model response')
+                finish_reason = choices[0].get('finish_reason')
+                if finish_reason == 'length':
+                    usage = raw.get('usage', {}) if isinstance(raw.get('usage'), Mapping) else {}
+                    diag = {
+                        'attempts': attempts + [{'attempt': attempt + 1, 'status': 'truncated', 'finish_reason': 'length'}],
+                        'provider_response': raw,
+                        'finish_reason': 'length',
+                        'usage': dict(usage),
+                        'max_tokens': self.max_tokens,
+                    }
+                    raise ModelOutputTruncatedError(
+                        f"Model output truncated at max_tokens={self.max_tokens} (finish_reason='length')",
+                        finish_reason='length',
+                        max_tokens=self.max_tokens,
+                        usage=usage,
+                        diagnostics=diag,
+                    )
+                if finish_reason != 'stop':
+                    raise ValueError(f"Unexpected completion finish_reason={finish_reason!r}")
                 parsed = _json_object(choices[0]['message']['content'], allow_code_fence=active_rf is None)
                 return {'output': parsed, 'usage': raw.get('usage', {}),
                         'response_model': raw.get('model'), 'provider_response': raw,
                         'transport_attempts': attempts + [{'attempt': attempt + 1, 'status': 'success'}]}
             except (HTTPError, URLError, TimeoutError) as exc:
-                diagnostic = {'attempt': attempt + 1, 'error_type': type(exc).__name__}
+                diagnostic = {'attempt': attempt + 1, 'error_type': type(exc).__name__, 'timeout_seconds': self.timeout}
                 if isinstance(exc, HTTPError):
                     diagnostic['http_status'] = exc.code
                 attempts.append(diagnostic)
-                exc.diagnostics = {'attempts': copy.deepcopy(attempts)}
+                exc.diagnostics = {'attempts': copy.deepcopy(attempts), 'timeout_seconds': self.timeout}
                 if attempt == self.retries or (isinstance(exc, HTTPError) and exc.code not in {408, 429, 500, 502, 503, 504}):
                     raise
                 delay = min(2 ** attempt, 4)
@@ -128,6 +166,8 @@ class OpenAICompatibleModel:
                     if retry_after.isdigit():
                         delay = min(60, max(1, int(retry_after)))
                 time.sleep(delay)
+            except ModelOutputTruncatedError:
+                raise
             except (ValueError, KeyError, TypeError, IndexError) as exc:
                 diagnostic = {'attempt': attempt + 1, 'error_type': type(exc).__name__,
                               'stage': 'response_contract', 'detail': 'invalid_or_truncated_response'}

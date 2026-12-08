@@ -12,6 +12,8 @@ from .planner import (
     build_planner_prompt, compact_catalog_for_planner,
 )
 from .decision_policy import ActionPolicy, decision_is_current
+from .capacity import assess_capacity_envelope, diagnose_runtime_capacity, format_capacity_remediation
+from .doctor import run_provider_doctor
 from .confidence import (
     GRADE_LOWER_WEIGHTS, wilson_interval, goal_confidence_interval, compute_verification_confidence,
 )
@@ -28,7 +30,8 @@ __all__ = [
     "DEFAULT_PLANNER_MAX_TOKENS", "DEFAULT_PLANNER_MAX_RETRIES", "DERIVATION_PLANNER_PROMPT_VERSION",
     "build_derivation_plan_schema", "build_planner_response_format",
     "build_planner_prompt", "compact_catalog_for_planner",
-    "ActionPolicy", "decision_is_current",
+    "ActionPolicy", "decision_is_current", "assess_capacity_envelope", "diagnose_runtime_capacity", "format_capacity_remediation",
+    "run_provider_doctor",
     "GRADE_LOWER_WEIGHTS", "wilson_interval", "goal_confidence_interval", "compute_verification_confidence",
     "SourceDocument", "DomainProfile", "OperationCatalog", "DEFAULT_OPERATION_CATALOG",
 ]

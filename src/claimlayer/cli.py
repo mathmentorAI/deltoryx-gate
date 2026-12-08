@@ -99,11 +99,14 @@ def _cmd_verify_claim(args: argparse.Namespace) -> int:
                           synthesis_mode=getattr(args, "synthesis_mode", "single"),
                           repair_synthesis_mode=getattr(args, "repair_synthesis_mode", None),
                           allow_fresh_task_on_escalation=bool(getattr(args, "allow_fresh_task_on_escalation", False)),
+                          enforce_capacity=not bool(getattr(args, "allow_degraded_capacity", False)),
                           min_confidence_lower=getattr(args, "min_confidence_lower", None),
                           max_uncertainty_width=getattr(args, "max_uncertainty_width", None))
     rendered = json.dumps(result.to_dict(), indent=2, ensure_ascii=False)
     if getattr(args, "out", None):
         Path(args.out).write_text(rendered + "\n", encoding="utf-8")
+    if result.trace.get("capacity_remediation"):
+        print(result.trace["capacity_remediation"], file=sys.stderr)
     print(rendered)
     status = result.decision.payload["disposition"]
     if status in ("PASS", "INFORM"):
@@ -111,6 +114,60 @@ def _cmd_verify_claim(args: argparse.Namespace) -> int:
     if status == "RETRY":
         return 2
     return 3
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    from .v4.doctor import run_provider_doctor
+
+    report = run_provider_doctor(
+        base_url=args.base_url,
+        model=args.model,
+        api_key_env=args.api_key_env,
+        timeout=args.timeout,
+        max_tokens=args.max_tokens,
+        max_retries=args.max_retries,
+        enable_thinking=args.enable_thinking,
+        reasoning_effort=args.reasoning_effort,
+        corpus_chars=args.corpus_chars,
+        max_source_chars=args.max_source_chars,
+        offline=bool(args.offline),
+    )
+    if not args.json:
+        print(f"Deltoryx Gate doctor -> status={report['status']} ({report['provider']['model']})", file=sys.stderr)
+        for chk in report["checks"]:
+            print(f"  [{chk['status'].upper()}] {chk['name']}: {chk['detail']}", file=sys.stderr)
+        if report["remediation"]:
+            print(report["remediation"], file=sys.stderr)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 1 if report["status"] == "error" else 0
+
+
+def _cmd_check_capacity(args: argparse.Namespace) -> int:
+    from .v4.capacity import assess_capacity_envelope
+
+    total_chars = args.corpus_chars or 0
+    doc_count = args.document_count
+    if args.source_file:
+        doc_count = len(args.source_file)
+        total_chars += sum(Path(p).stat().st_size for p in args.source_file if Path(p).is_file())
+    out = assess_capacity_envelope(
+        corpus_chars=total_chars,
+        document_count=max(1, doc_count),
+        estimated_claims=args.estimated_claims,
+        max_source_chars=args.max_source_chars,
+        max_tokens=args.max_tokens,
+        timeout_seconds=args.timeout,
+        max_retries=args.max_retries,
+        concurrency=args.concurrency,
+        enable_thinking=args.enable_thinking,
+        reasoning_effort=args.reasoning_effort,
+        model_context_window=args.model_context_window,
+        http_timeout_seconds=args.http_timeout,
+    )
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    if args.strict and out["status"] == "insufficient":
+        return 2
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -166,9 +223,45 @@ def main(argv: list[str] | None = None) -> int:
                       help="Optional [0,1] minimum confidence lower bound below which results escalate")
     p_vc.add_argument("--max-uncertainty-width", type=float, default=None,
                       help="Optional [0,1] maximum interval width (upper-lower) above which results escalate")
+    p_vc.add_argument("--allow-degraded-capacity", action="store_true",
+                      help="Run verification even when preflight detects insufficient capacity limits")
     p_vc.add_argument("--out", type=Path, default=None, help="Optional path to write JSON verification artifact")
 
+    p_cc = sub.add_parser("check-capacity", help="Check whether model/token/timeout limits fit corpus workload")
+    p_cc.add_argument("--corpus-chars", type=int, default=0, help="Total character count of source corpus")
+    p_cc.add_argument("--document-count", type=int, default=1, help="Number of documents in corpus")
+    p_cc.add_argument("--source-file", "-f", action="append", default=[], help="Source file path(s) to measure size")
+    p_cc.add_argument("--estimated-claims", type=int, default=1, help="Planned claims per pass")
+    p_cc.add_argument("--max-source-chars", type=int, default=24_000, help="Source excerpt budget per claim")
+    p_cc.add_argument("--max-tokens", type=int, default=DEFAULT_PLANNER_MAX_TOKENS)
+    p_cc.add_argument("--timeout", type=float, default=DEFAULT_PLANNER_TIMEOUT)
+    p_cc.add_argument("--http-timeout", type=float, default=None)
+    p_cc.add_argument("--max-retries", type=int, default=DEFAULT_PLANNER_MAX_RETRIES)
+    p_cc.add_argument("--concurrency", type=int, default=2)
+    p_cc.add_argument("--enable-thinking", action=argparse.BooleanOptionalAction, default=DEFAULT_PLANNER_ENABLE_THINKING)
+    p_cc.add_argument("--reasoning-effort", choices=("low", "medium", "high"), default=None)
+    p_cc.add_argument("--model-context-window", type=int, default=None)
+    p_cc.add_argument("--strict", action="store_true", help="Exit 2 when status is insufficient")
+
+    p_doc = sub.add_parser("doctor", help="Diagnose BYOK provider connectivity, json_schema support, and capacity limits")
+    p_doc.add_argument("--base-url", default=DEFAULT_PLANNER_BASE_URL)
+    p_doc.add_argument("--model", default=DEFAULT_PLANNER_MODEL)
+    p_doc.add_argument("--api-key-env", default="NVIDIA_API_KEY")
+    p_doc.add_argument("--timeout", type=float, default=DEFAULT_PLANNER_TIMEOUT)
+    p_doc.add_argument("--max-tokens", type=int, default=DEFAULT_PLANNER_MAX_TOKENS)
+    p_doc.add_argument("--max-retries", type=int, default=DEFAULT_PLANNER_MAX_RETRIES)
+    p_doc.add_argument("--enable-thinking", action=argparse.BooleanOptionalAction, default=DEFAULT_PLANNER_ENABLE_THINKING)
+    p_doc.add_argument("--reasoning-effort", choices=("low", "medium", "high"), default=None)
+    p_doc.add_argument("--corpus-chars", type=int, default=0)
+    p_doc.add_argument("--max-source-chars", type=int, default=24_000)
+    p_doc.add_argument("--offline", action="store_true", help="Skip live HTTP probes; validate env & capacity locally")
+    p_doc.add_argument("--json", action="store_true", help="Suppress stderr summary and emit JSON only on stdout")
+
     args = parser.parse_args(argv)
+    if args.command == "check-capacity":
+        return _cmd_check_capacity(args)
+    if args.command == "doctor":
+        return _cmd_doctor(args)
     return _cmd_verify_claim(args)
 
 

@@ -7,7 +7,14 @@ from ..semantic.models import EvidenceRef, canonical
 from .contracts import ContextBundle, TaskSpec, PremiseSet, DerivationPlan, VerificationReceipt, problem
 from .context import documents
 from .premise_builder import bind_premise
-from ._formal_utils import _topological_steps, _values_match, _comparable, _value_kind, _rate_spread_dimensions_compatible
+from ._formal_utils import (
+    _annualized_currency_dimensions_compatible,
+    _comparable,
+    _rate_spread_dimensions_compatible,
+    _topological_steps,
+    _value_kind,
+    _values_match,
+)
 from .operations import DEFAULT_OPERATION_CATALOG, OperationCatalog
 from .justification import ClaimNode, InferenceStep, JustificationGraph, VerificationObligation
 from .evaluation import evaluate_response, VerificationBudget
@@ -345,6 +352,23 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             goal_unit=goal['unit'],
             required_change='Declare compatible units on both the derived conclusion and goal (use reinterpretation=true with a full task if fixing goal.unit)')
         row['derivation_status']='invalid';return
+    def _node_has_annual_rate(node_id: str) -> bool:
+        if node_id in records:
+            u = records[node_id].get('unit')
+        elif node_id in nodes:
+            u = nodes[node_id].unit
+        else:
+            return False
+        if not u:
+            return False
+        if str(u).endswith(('_per_annum', '_per_year', '/year')):
+            return True
+        try:
+            return registry.lookup(str(u)).dimension.startswith('annual_rate')
+        except Exception:
+            return False
+
+    has_annual_rate_input = any(_node_has_annual_rate(nid) for nid in visited)
     if conc.unit is not None and goal['unit'] is not None:
         conc_u=registry.lookup(conc.unit)
         goal_u=registry.lookup(goal['unit'])
@@ -352,6 +376,13 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             if _rate_spread_dimensions_compatible(conc_u.dimension,goal_u.dimension):
                 if 'annual_rate_spread_unit_assumed' not in row['assumptions']:
                     row['assumptions'].append('annual_rate_spread_unit_assumed')
+            elif _annualized_currency_dimensions_compatible(
+                conc_u.dimension,
+                goal_u.dimension,
+                has_annual_rate_input=has_annual_rate_input,
+            ):
+                if 'annual_period_currency_unit_assumed' not in row['assumptions']:
+                    row['assumptions'].append('annual_period_currency_unit_assumed')
             else:
                 bad('INCOMPATIBLE_TARGET_DIMENSIONS',
                     f"Computed unit '{conc_u.name}' (dimension '{conc_u.dimension}') is incompatible with goal unit '{goal_u.name}' (dimension '{goal_u.dimension}'); a dimension mismatch is not a refutation",
@@ -403,5 +434,12 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
     if not _comparable(conc.value,goal['value']):
         bad('INCOMPARABLE_TARGET_VALUE','Computed and asserted values have incompatible kinds')
         row['derivation_status']='invalid';return
-    matched=_values_match(conc.value,conc.unit,goal['value'],goal['unit'],profile.effective_unit_registry()) and conc.polarity==goal['polarity']
+    matched=_values_match(
+        conc.value,
+        conc.unit,
+        goal['value'],
+        goal['unit'],
+        profile.effective_unit_registry(),
+        allow_annualized_currency=has_annual_rate_input,
+    ) and conc.polarity==goal['polarity']
     row.update(derivation_status='valid',formal_comparison='satisfied' if matched else 'contradicted')

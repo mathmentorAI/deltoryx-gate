@@ -1,123 +1,120 @@
-# Deltoryx Gate: arquitectura de seis capas
+# Deltoryx Gate: Six-Layer Architecture
 
-Estado: implementada en el recorrido público v4; última actualización 8 de diciembre de 2026. Contrato `gate-layers-1`. Es la única implementación de producto disponible. La evidencia de evaluación y sus limitaciones se publica por ejecución, separada de las comprobaciones de ingeniería.
+Status: implemented on the public v4 pipeline; last updated December 8, 2026. Contract `gate-layers-1`. This is the sole product implementation available. Evaluation evidence and its limitations are published per run, separated from deterministic engineering checks.
 
-La LLM responde de interpretar la afirmación, leer semánticamente las fuentes y construir la derivación adecuada. El núcleo responde de las referencias, los contratos formales y la ejecución de esa derivación. La aplicación responde de qué acciones permite con esas garantías.
+The LLM is responsible for interpreting the claim, reading sources semantically, and synthesizing an explicit case-specific derivation. The deterministic core is responsible for source references, formal contracts, and executing that derivation. The host application is responsible for deciding which actions to permit under those guarantees.
 
-Una derivación válida puede resolver una pregunta equivocada. El recibo identifica qué se interpretó y qué se comprobó; no convierte la ejecución correcta en certificación de la interpretación.
+A formally valid derivation can still answer the wrong question. The receipt records what was interpreted and what was checked; formal execution never certifies that the model interpreted the original prompt faithfully.
 
-## Recorrido implementado
+## Implemented Pipeline
 
 ```mermaid
 flowchart TD
-    A[Petición y fuentes] --> B[1. Contexto y fuentes]
-    B --> C[2. Interpretación de la tarea · LLM]
-    C --> D[3. Evidencia y premisas]
-    D --> E[4. Síntesis de la derivación · LLM]
-    E --> F[5. Verificación determinista]
-    F --> G[6. Política y presentación]
-    F -. Diagnóstico para reparar .-> E
-    G --> H[Resultado informativo o decisión de política explícita]
+    A[Request & sources] --> B[1. Context & provenance]
+    B --> P[Preflight capacity envelope check]
+    P -- Sufficient or degraded allowed --> C[2. Task interpretation · LLM]
+    P -- Insufficient & enforce_capacity --> X[Early ESCALATE: capacity_blocked]
+    C --> D[3. Evidence & premises]
+    D --> E[4. Derivation synthesis · LLM]
+    E --> F[5. Deterministic verification]
+    F --> G[6. Policy & presentation]
+    F -. Repair feedback .-> E
+    E -- Output truncated --> Z[Early ESCALATE: capacity_limit]
+    G --> H[Informative receipt or explicit policy decision]
 ```
 
-Las capas son módulos de la misma biblioteca; no son microservicios ni agentes adicionales. Una llamada al proveedor produce tarea, premisas y planes (o dos llamadas en modo `synthesis_mode='decomposed'`). El orquestador permite por defecto dos reparaciones (`max_retries=2`, configurables en `[0, 5]`, con soporte opcional de proveedor/modelo escalado) y conserva todas las propuestas, incluidas las defectuosas.
+All layers live in the same library — they are not separate microservices or autonomous subagents. A single planner call yields task, premises, and plans (or two calls under `synthesis_mode='decomposed'`). By default the orchestrator allows up to two repair retries (`max_retries=2`, configurable in `[0, 5]`, with optional escalated `repair_model` / `repair_synthesis_mode`) and preserves every raw attempt, including defective and truncated ones.
 
-| Capa | Implementación | Artefacto | Garantía y responsabilidad |
+| Layer | Module(s) | Artifact | Guarantee & Responsibility |
 | --- | --- | --- | --- |
-| 1. Contexto | `context.py` | `ContextBundle` | Conserva afirmación original, fuentes, hashes, revisiones externas, rutas y coordenadas disponibles. No garantiza suficiencia ni verdad externa. |
-| 2. Interpretación | `task_interpretation.py` | `TaskSpec` | Captura objetivos con sujeto, predicado, valor, polaridad, revisión, condiciones y alcance, y calcula `claim_coverage`: qué palabras de contenido de la afirmación no cita ningún `original_quote`. La equivalencia con la afirmación original pertenece a la LLM; la cobertura es mecánica, no una revisión semántica. |
-| 3. Premisas | `premise_builder.py` | `PremiseSet` | Distingue cita, extracción normalizada, presencia en diff e interpretación del modelo. Guarda lo admitido y rechazado. Una cita auténtica no certifica cualquier lectura del modelo. |
-| 4. Síntesis | `plan_synthesis.py` | `DerivationPlan` | La LLM conecta premisas y operaciones para cada objetivo; declara carencias y operaciones propuestas. La pertinencia de la composición pertenece al modelo. |
-| 5. Núcleo | `verification_core.py` y `confidence.py` | `VerificationReceipt` | Recomprueba referencias, dependencias, tipos, unidades, reglas, condiciones y ejecución, y calcula cotas formales `[0, 1]` y calibración opcional Wilson 95 %. Compara con objetivos estructurados; no interpreta la afirmación original. |
-| 6. Decisión | `decision_policy.py` | `DecisionReceipt` | Informa por defecto (`policy-3`). Aplica umbrales de confianza/incertidumbre y categorías explícitas de escalado (`escalation_category`). Autorizar exige una política de aplicación explícita y vinculada a operación, payload y contexto. |
+| 1. Context | `context.py` | `ContextBundle` | Preserves original claim, source texts, hashes, external revisions, file paths, and available coordinates. Does not guarantee corpus completeness or external truth. |
+| 2. Interpretation | `task_interpretation.py` | `TaskSpec` | Captures structured goals (`subject`, `predicate`, `value`, `polarity`, `revision`, `conditions`, `scope`) and computes mechanical `claim_coverage` — treating pure location spans already represented in `goal.scope` as covered. Semantic equivalence remains attributed to the LLM. |
+| 3. Premises | `premise_builder.py`, `premise_grounding.py` | `PremiseSet` | Distinguishes `quote`, `diff_presence`, `literal`, and `interpreted`, re-checks references, separates own-source tokens from other documents (*anti-entity-swap*), and inherits colon-terminated block headers (`event_block_header_correspondence`). |
+| 4. Synthesis | `plan_synthesis.py` | `DerivationPlan` | The LLM links premises and operations per goal under prompt **`gate-layers-planner-12`**, declaring missing premises (`conclusion_id=null`) and runtime `proposed_operations`. Composition relevance belongs to the model. |
+| 5. Core | `verification_core.py`, `_formal_utils.py`, `confidence.py` | `VerificationReceipt` | Re-verifies references, dependencies, types, units, conditions, and execution; supports annualized currency compatibility (`annual_period_currency_unit_assumed`); emits formal `[0, 1]` bounds plus optional 95% Wilson empirical calibration. |
+| 6. Decision | `decision_policy.py` | `DecisionReceipt` | Defaults to informative mode (`policy-3`). Evaluates optional confidence/width thresholds, explicit `escalation_category` (`insufficient_evidence`, `planner_defect`, `confidence_threshold`, `policy_requirement`, `capacity_limit`, `infrastructure_error`), `capacity_advisory`, and plain-language `human_summary`. |
 
-Los módulos se encuentran bajo `src/claimlayer/v4/`. `orchestration.py` coordina el recorrido y `planner.py` conserva la entrada pública. `deltoryx_gate.v4` reexporta la misma implementación, sin bifurcar el núcleo para Deltoryx Code.
+Core modules reside under `src/claimlayer/v4/`. `orchestration.py` coordinates execution (including fail-fast capacity gating in `capacity.py` and diagnostics in `doctor.py`), while `planner.py` retains the canonical evaluation entrypoint. `deltoryx_gate.v4` re-exports the exact same implementation without any fork for Deltoryx Code.
 
-## Contratos y procedencia
+## Contracts & Provenance
 
-Cada artefacto incluye `schema_version`, `kind`, `artifact_id`, `content_digest`, `producer`, `parents` y `payload`. Su estado se conserva como JSON canónico inmutable. Las vistas devuelven copias; cambiar un objeto de entrada no cambia un recibo ya creado.
+Every artifact carries `schema_version`, `kind`, `artifact_id`, `content_digest`, `producer`, `parents`, and `payload`. State is stored as canonical immutable JSON; accessors return deep copies so mutating caller objects cannot alter an existing receipt.
 
-Los padres se identifican por ID y digest. Cambiar el contexto o la tarea invalida sus dependencias. El núcleo comprueba las relaciones y vuelve a obtener los datos desde sus referencias; no confía en un campo del modelo que diga «comprobado».
+Parents are bound by ID and digest. Altering context or task invalidates downstream dependencies. The verifier always re-reads source data directly from references rather than trusting any model-emitted "verified" boolean.
 
-La revisión externa de una fuente —por ejemplo el SHA revisado— permanece separada del digest del documento entregado. Las citas por líneas usan coordenadas del documento desde 1; se conserva también el sistema de coordenadas original disponible. En código, ruta y SHA del hallazgo se entregan como contexto, no como etiquetas esperadas.
+External source revisions (such as a reviewed Git SHA) remain distinct from the content digest of the submitted source text. Line citations are 1-indexed relative to the delivered source text, while retaining original coordinate metadata when supplied.
 
-Los hashes acreditan identidad de contenido, no verdad ni autenticidad de emisor. Los nuevos artefactos no afirman estar firmados. La formalización y los recibos no reciben una probabilidad global sin calibración aplicable.
+Hashes attest content identity, not issuer authenticity or empirical truth. Neither formal verification bounds nor receipts claim an uncalibrated global probability.
 
-## Evidencia, interpretación y operaciones
+## Evidence, Interpretation & Operations
 
-Se distinguen cuatro clases de premisa:
+Four premise classes are supported:
 
-- `quote`: fragmento original comprobado; predicado `text_span`.
-- `diff_presence`: presencia de líneas comprobada contra el diff; predicado `text_present`.
-- `literal`: valor contrastado mediante los normalizadores y comprobaciones de extracción existentes.
-- `interpreted`: interpretación de la LLM con referencia comprobada; su valor permanece atribuido al modelo.
+- `quote`: verified original source excerpt (`text_span` predicate).
+- `diff_presence`: line presence checked directly against a unified diff (`text_present`).
+- `literal`: structured value checked via deterministic normalization and extraction checks.
+- `interpreted`: LLM interpretation anchored to a verified reference; its asserted value remains attributed to the model.
 
-Cuando faltan `file` o `side` en `diff_presence`, solo se deducen si todo el rango citado es cuerpo de diff (con los marcadores de fin de línea admitidos), corresponde a un único archivo y contiene un único lado. Se registran en `diff_presence.inferred_fields`, con origen `diff_structure`. No se sobrescribe una declaración contradictoria ni se deduce el archivo o lado de un rango ambiguo. La propuesta original permanece intacta.
+When `file` or `side` is omitted in `diff_presence`, they are inferred solely if the entire cited line range falls inside a single-file, single-sided diff hunk, and are recorded in `diff_presence.inferred_fields` (`diff_structure`). Contradictory declarations are never overwritten and ambiguous multi-file spans are rejected.
 
-El núcleo vuelve a comprobar las referencias. Una premisa inválida afecta a los objetivos que dependen de ella; se conserva su diagnóstico aunque otros objetivos sean independientes.
+The core re-verifies every reference. An invalid premise compromises only the goals depending on it, leaving independent goals diagnosable.
 
-`identity` preserva sujeto, predicado, condiciones y alcance. No transforma `text_present` en una afirmación sobre aserciones de tests. `count_lines` produce `line_count` del sujeto citado y registra el rango, filtro, lado del diff y convenio utilizados. El núcleo fija el alcance medido: un rango que no cubre todo el archivo y un filtro elegido por el modelo entran en `scope` de la proposición calculada, de modo que un recuento parcial o filtrado nunca se compara como si fuera el total del sujeto (la firma no coincide y el plan es inválido y reparable, no una refutación). Una `CountDefinition` declarada por la aplicación fija su propio predicado (por ejemplo `test_function_count`) con grado B; el modelo no puede sustituir su filtro. Sin definición, la pertinencia semántica del bloque elegido sigue atribuida al modelo. Truncado o convenio de salto ambiguo dejan el objetivo `incomplete`. Una dimensión incompatible o una unidad desconocida es un defecto formal, no una refutación del comentario.
+`identity` preserves subject, predicate, conditions, and scope — preserving explicit revision qualifiers under `gate-layers-planner-12` — and cannot coerce `text_present` into a claim about unit-test assertions. `count_lines` records range, filter, diff side, and newline convention inside the computed proposition `scope`, ensuring partial or filtered counts never match unqualified total-file goals without an application-supplied `CountDefinition`. Incompatible dimensions or unknown units remain formal defects rather than source refutations.
 
-Se reutilizan el catálogo mínimo del núcleo (19 operaciones deterministas en `operations.py`: 4 temporales, 5 aritméticas exactas `Decimal`, `count_lines`, 6 comparaciones alineadas por unidades, `unit_conversion`, `identity` y `rule_application`), el lenguaje cerrado de expresiones (`reconstruction.py`) y las obligaciones formales de v4. Las llamadas de semántica abierta se desactivan dentro del núcleo y no se ejecuta código libre propuesto por la LLM.
+The core exposes a minimal deterministic catalog of 19 operations (`operations.py`: 4 temporal operations, 5 exact `Decimal` arithmetic operations, `count_lines`, 6 unit-aligned comparisons, `unit_conversion`, `identity`, and `rule_application`) alongside a closed expression language (`reconstruction.py`). Arbitrary Python execution and open-ended semantic lookups are disabled inside the verifier.
 
-Para lógicas nuevas o condicionales fuera del catálogo fijo (por ejemplo instanciación de reglas universales o filtros de dominio), la LLM define expresiones en tiempo real en `proposed_operations` con nodos de datos (`{"input": "x"} | {"const": scalar|null} | {"op": primitive, "args": [...]}`). Si una expresión evalúa a `null`, `_make_executor` la convierte en `missing_input` (`PROPOSED_EXPRESSION_CONDITION_NOT_MET`) dejando el objetivo `incomplete`. Estas composiciones ejecutadas por Deltoryx reciben grado `C` (o menor si dependen de una premisa interpretada); una operación sin expresión ejecutable queda en grado `D` como afirmación del modelo sin ejecutar. `ClaimNode` y `verification_core.py` normalizan condiciones tanto en diccionario como en texto manteniendo el rechazo (`FORMAL_TARGET_MISMATCH`) si una meta incondicional intenta apoyarse en una derivación condicional.
+For domain-specific or conditional logic outside the minimal catalog, the LLM synthesizes closed runtime expressions in `proposed_operations` over typed AST nodes (`{"input": "x"} | {"const": scalar|null} | {"op": primitive, "args": [...]}`). Evaluating to `null` produces `missing_input` (`PROPOSED_EXPRESSION_CONDITION_NOT_MET`) and marks the goal `incomplete`. Executed `proposed_operations` receive grade `C` (or lower if grounded on `interpreted` premises); unexecutable named operations fall to grade `D`.
 
-El modelo puede equivocarse al elegir un objetivo, una premisa o una composición. La arquitectura hace atribuible ese fallo; no promete eliminarlo automáticamente.
+## Active Synthesis Prompt & Validated Default Profile
 
-## Prompt de síntesis y configuración predeterminada vigente
+The active synthesis prompt is **`gate-layers-planner-12`** (`plan_synthesis.py`):
 
-El prompt activo es **`gate-layers-planner-11`** (`plan_synthesis.py`):
+- **Causal JSON Schema ordering (`structured_output=True`)**: `OpenAICompatibleModel` serializes HTTP payloads preserving declaration order (`task -> premises -> proposed_operations -> plans -> assumptions`, and within plans `goal_id -> steps -> conclusion_id -> missing_premises`), preventing premature plan emission before premises exist.
+- **Zero-retranscription `frozen_task` repair**: when `frozen_task` is active, `reinterpretation=false` with `task=null` reuses the frozen `TaskSpec` directly without failing on harmless prose edits in `ambiguities`. In Layer 2, `GOAL_VALUE_UNIT_MISMATCH` blocks freezing a goal that pairs a numeric unit with non-numeric text.
+- **Own-document provenance & block-header inheritance in Layer 3 (`premise_grounding.py`)**: distinguishes tokens from the cited `document_id`, matching `diff_binding` file, and structural section headers (`_preceding_block_header_tokens` / `event_block_header_correspondence`) from foreign documents or unreferenced clauses (*anti-entity-swap*).
+- **Layer 5 financial & annualized unit verification**: `_verify_financial_derivation_assumptions` attaches explicit linear/constant-principal modeling assumptions instead of rejecting valid arithmetic for unstated jargon (while still refuting contradictions against explicit `correspondence_facts` or when `require_explicit_assumptions=True`). Comparisons between `ratio_difference` (`percentage_point`/`basis_point`) and `annual_rate_difference` (`percentage_points_per_annum`) record `annual_rate_spread_unit_assumed`, and `_annualized_currency_dimensions_compatible` permits `currency:X` vs `currency_rate:X/year` comparisons when backed by an annual-rate input (`annual_period_currency_unit_assumed`).
+- **Synthesis modes & escalated repair**: supports `single` and `decomposed` modes plus optional `repair_model`, `repair_synthesis_mode`, and `allow_fresh_task_on_escalation`.
+- **Validated default configuration**: `nvidia/nemotron-3.5-super-vl-120b-a12b` on NVIDIA NIM (`https://integrate.api.nvidia.com/v1`), `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `temperature=0`, `max_retries=2`.
 
-- **Salidas estructuradas (`structured_output=True`) en orden causal y poda por modalidad**: `OpenAICompatibleModel` serializa el cuerpo HTTP conservando el orden de declaración del esquema (`task → premises → proposed_operations → plans → assumptions`; y dentro de `plans`, `goal_id → steps → conclusion_id → missing_premises`), evitando que el decodificador genere `plans` antes que `task`/`premises` o duplique planes por `goal_id`.
-- **Reparación sin re-transcripción manual de `frozen_task`**: cuando `frozen_task` está presente, `reinterpretation=false` y `task=null` reutilizan el `TaskSpec` congelado sin exigir copia literal; las ediciones de prosa en `ambiguities` no invalidan si `goals` permanece intacto. En Capa 2 (`task_interpretation.py`), `GOAL_VALUE_UNIT_MISMATCH` impide congelar una meta que combine unidad numérica con valor en texto no numérico.
-- **Procedencia propia en Capa 3 (`premise_grounding.py`)**: distingue los tokens del `document_id` citado, archivo propio en `diff_binding` y encabezados estructurales del mismo span frente a tokens de otros documentos o entidades de otras cláusulas (*anti-entity-swap*).
-- **Verificación de supuestos y diagnósticos en Capa 5**: `_verify_financial_derivation_assumptions` adjunta explícitamente al recibo los supuestos de modelado lineal/principal constante en lugar de refutar aritmética válida por vocabulario oculto (manteniendo refutación explícita en `correspondence_facts` o mediante `require_explicit_assumptions`). Comparaciones entre `ratio_difference` (`percentage_point`/`basis_point`) y `annual_rate_difference` (`percentage_points_per_annum`) registran `annual_rate_spread_unit_assumed`. `FORMAL_TARGET_MISMATCH`, `FORMAL_OBLIGATION_REFUTED`, `INCOMPATIBLE_TARGET_DIMENSIONS` (`repair_owner='interpretation'`) y `ARITHMETIC_INCOMPATIBLE_UNIT_DIMENSIONS` propagan evidencia y `required_change` accionables.
-- **Modos de síntesis y escalado**: admite modo `single` o `decomposed` (extracción en etapa 1 + planificación en etapa 2) y proveedor/modelo escalado en reintentos (`repair_model`, `repair_synthesis_mode`, `allow_fresh_task_on_escalation`).
-- **Configuración predeterminada validada**: `nvidia/nemotron-3.5-super-vl-120b-a12b` en NVIDIA NIM (`https://integrate.api.nvidia.com/v1`), `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `temperature=0` y `max_retries=2`. Con esta configuración se evitan los truncamientos observados en pensamiento largo (`>16k` tokens) en casos temporales multi-cláusula.
+## Capacity Envelope Advisor & Fail-Fast Execution
 
-## Estados y reparación
+Running complex, thinking-enabled verification under undersized `max_tokens`, tight HTTP timeouts, or heavy source truncation wastes provider budget and misclassifies resource exhaustion as a domain verdict. Gate 4.0.0 separates infrastructure capacity from evidentiary judgment:
 
-`VerificationReceipt.payload.goals` contiene el resultado por objetivo:
+1. **Preflight check (`capacity.py` / `assess_capacity_envelope`)**: inspects corpus bytes vs `max_source_chars`, `max_tokens`, `enable_thinking`, `reasoning_effort`, timeouts, concurrency, and `partial` source flags. Under default `enforce_capacity=True`, `verify_claim` aborts with **zero LLM calls** when status is `insufficient`, setting `trace.status="capacity_blocked"`, attaching `trace.capacity_remediation` and `capacity_advisory`, and emitting `ESCALATE` (`escalation_category="capacity_limit"`). Callers can override with `enforce_capacity=False` / `--allow-degraded-capacity`.
+2. **Runtime truncation detection (`adapters.py` -> `ModelOutputTruncatedError`)**: when a provider stops with `finish_reason == "length"`, `orchestration.py` halts retries immediately instead of burning remaining attempts, attaches `diagnose_runtime_capacity` remediation guidance, and escalates cleanly under `escalation_category="capacity_limit"`.
+3. **Plain-language decision summary**: `decision.payload["human_summary"]` summarizes verdict, formal bounds, and concrete parameter remediation whenever capacity limits or evidence gaps intervene.
 
-| Campo | Estados |
+## Statuses & Repair Semantics
+
+`VerificationReceipt.payload.goals` records per-goal state:
+
+| Field | Values |
 | --- | --- |
 | `derivation_status` | `valid`, `invalid`, `incomplete`, `not_run` |
 | `formal_comparison` | `satisfied`, `contradicted`, `undetermined`, `not_evaluated` |
 
-El recibo agregado conserva objetivos, comprobaciones de evidencia, pasos recalculados, supuestos, carencias y errores. `semantic_coverage` permanece `not_assessed`: contar objetivos cubiertos no demuestra que la LLM no haya omitido una cláusula de la petición. Lo que sí se registra es la cobertura mecánica de la capa 2 (`TaskSpec.payload.claim_coverage`): tramos de la afirmación que ningún objetivo cita. Se conservan como `UNCOVERED_CLAIM_SPANS` en el recibo y se excluyen del feedback de reparación del plan; la tarea permanece fijada. La decisión los muestra junto al resultado formal y una `ActionPolicy` exige por defecto cobertura completa para autorizar (`require_full_claim_coverage`). Una cobertura completa no certifica que cada objetivo interprete bien su fragmento.
+`semantic_coverage` remains `not_assessed`: counting goals cannot prove an LLM did not omit part of a nuanced request. Layer 2 does compute mechanical `claim_coverage` (`UNCOVERED_CLAIM_SPANS`), excluded from plan-repair feedback so the frozen task stays fixed; `ActionPolicy` requires full coverage by default (`require_full_claim_coverage=True`).
 
-La tarea queda fijada durante la reparación del plan. Una reinterpretación debe ser explícita, genera otro artefacto e invalida sus dependencias sin ampliar el presupuesto. Un intento fallido no reutiliza un recibo exitoso de otro intento.
+Each diagnostic separates stage, detector, and repair owner. Infrastructure failures and capacity limits remain strictly distinct from `insufficient_evidence` or `planner_defect`. Exhausting retries never converts an invalid or incomplete plan into a valid verdict.
 
-`plans` contiene únicamente objetos de plan; una entrada de otro tipo se rechaza con posición, contenido y la indicación de que `proposed_operations` pertenece al nivel superior. El error de cambio de proposición mediante `identity` muestra la entrada y salida declarada y pide declarar la carencia mediante `conclusion_id=null` y `missing_premises`, conservando la tarea, en lugar de renombrar el predicado. Estos diagnósticos no reparan automáticamente ni relajan el verificador.
+## Default Policy, `[0, 1]` Bounds & Authorization (`policy-3`)
 
-Cada error separa etapa, detector y responsable de reparación. La causa se marca como desconocida cuando no se ha determinado. Los errores del proveedor pertenecen a infraestructura; no significan ausencia de evidencia. Agotar intentos nunca convierte un plan en válido.
+Layer 5 (`confidence.py`) computes formal evidence bounds in `[0, 1]` (`kind="formal_evidence_bounds"`, conditioned on `model_task_interpretation`) from grades `A`–`E` (`A=1.0`, `B=0.9`, `C=0.75`, `D=0.4`, `E=0.35`), scaling lower bounds by `claim_coverage_ratio`. Grade `A` satisfaction yields `[1.0, 1.0]`; grade `A` refutation yields `[0.0, 1.0]`? No — grade `A` refutation yields `[0.0, 0.0]` (directional refutation certainty `1 - upper = 1.0`); `incomplete` or defective derivations collapse to `[0.0, 1.0]`. When a `DomainProfile` provides measured `EmpiricalCalibration(wilson_bins=...)`, 95% Wilson bounds are attached alongside formal bounds (`calibration_status="uncalibrated"` otherwise).
 
-## Política predeterminada, intervalos `[0, 1]` y autorización (`policy-3`)
+Without an `ActionPolicy`, a complete formal verification returns `INFORM`, `scope="report"`, `authorized=false` (unless optional thresholds `min_confidence_lower` / `max_uncertainty_width` trigger `ESCALATE` with `escalation_category="confidence_threshold"`). Non-complete runs return `ESCALATE` with one of `insufficient_evidence`, `planner_defect`, `confidence_threshold`, `policy_requirement`, `capacity_limit`, or `infrastructure_error`.
 
-La capa 5 (`confidence.py`) calcula cotas formales de evidencia en `[0, 1]` (`kind="formal_evidence_bounds"`, condicionadas a `model_task_interpretation`) a partir de los grados `A`–`E` (`GRADE_LOWER_WEIGHTS`: `A=1.0`, `B=0.9`, `C=0.75`, `D=0.4`, `E=0.35`), escalando además el límite inferior si `claim_coverage_ratio < 1.0`. En confirmaciones grado `A` el intervalo es `[1.0, 1.0]`; en refutaciones grado `A` es `[0.0, 0.0]` (certeza direccional de refutación `1 - upper = 1.0`); y en derivaciones `incomplete` o defectuosas colapsa a `[0.0, 1.0]`. Si el `DomainProfile` aporta `EmpiricalCalibration(wilson_bins=...)` sobre muestra histórica medida, se adjunta adicionalmente el intervalo Wilson 95 % (`empirical_confidence_interval`); sin datos reales queda en `calibration_status="uncalibrated"` (`calibrated_correctness_probability=null`).
+Authorization (`PASS`) requires an explicit application-owned `ActionPolicy` binding `policy_id`, `version`, `accept_model_interpretation=True`, grade threshold, `operation_id`, payload digest, and context digest (`decision_is_current`).
 
-Sin `ActionPolicy`, un resultado formal completo devuelve `INFORM`, `scope=report` y `authorized=false` (salvo que supere los umbrales opcionales `min_confidence_lower` o `max_uncertainty_width`, en cuyo caso devuelve `ESCALATE` con `escalation_category="confidence_threshold"`). Los recorridos incompletos, inválidos o bloqueados terminan en `ESCALATE` con categorías explícitas: `insufficient_evidence`, `planner_defect`, `confidence_threshold`, `policy_requirement` o `infrastructure_error`.
+## Single Public Interface
 
-Una autorización `PASS` requiere una política explícita de aplicación con ID, versión, aceptación explícita de la interpretación del modelo, umbral de ejecución y digests de contexto y payload. Todos los objetivos deben estar satisfechos y cumplir ese umbral. Un error formal no puede ser compensado por pesos.
+The package ships as `deltoryx-gate` 4.0.0 under public contract `gate-layers-1`. Imports `deltoryx_gate` and `claimlayer.v4` resolve identically.
 
-El recibo queda vinculado a la verificación y al contexto. Antes de consumir una autorización, `decision_is_current` comprueba además la operación y la política vigentes. El servicio permite instalar la política mediante `DELTORYX_ACTION_POLICY_FILE`; el cliente HTTP no puede suministrar su propia política.
+- **Python**: `claimlayer.v4.planner.verify_claim`
+- **HTTP**: `POST /api/v1/v4/claims/verify`, `POST /api/v1/v4/capacity/check`, `GET /api/v1/v4/config`
+- **CLI**: `deltoryx-gate verify-claim`, `deltoryx-gate check-capacity`, `deltoryx-gate doctor`
 
-Los recibos son decisiones, no ejecutan por sí mismos una acción externa. La explicación distingue interpretación atribuida, resultado formal y permiso operativo.
+See [Contract, Integration & Capacity API](gate_layers_api.md) for schemas and flags.
 
-## Interfaz pública única
+## Evaluation Boundaries
 
-La biblioteca se publica como `deltoryx-gate` 4.0.0 y tiene un único contrato de producto, `gate-layers-1`. Los importadores `deltoryx_gate` y `claimlayer.v4` resuelven la misma implementación.
-
-Las entradas son `claimlayer.v4.planner.verify_claim`, `POST /api/v1/v4/claims/verify` y el comando `deltoryx-gate verify-claim`. El almacén acepta exclusivamente recibos de este contrato y calcula sus métricas. No hay selector de versión, ruta alternativa ni fallback a otro motor.
-
-Véase [contrato y ejemplos de integración](gate_layers_api.md).
-
-## Evaluación y límites
-
-Las comprobaciones de ingeniería validan contratos, referencias, aislamiento, unidades, hashes, autorización y transporte. No se presentan como calidad del producto.
-
-Las evaluaciones nuevas entran por `verify_claim` o la API v4 con una LLM real que construye la derivación desde cero para cada afirmación y control. Se guardan propuestas defectuosas y reparaciones; se excluyen del contexto etiquetas esperadas, resultados anteriores y respuestas posteriores de autores. No se usan planes manuales, replays, respuestas cacheadas ni modelos simulados. Una caída del proveedor conserva lo completado y deja pendientes explícitos.
-
-El conjunto inicial comprende doce casos OCR y catorce regresiones temporales conocidas. Son regresiones conocidas, no un nuevo conjunto independiente ni una demostración de generalización. La comprobación HTTP añade cuatro llamadas reales para validar el recorrido de servicio y persistencia. Su éxito de transporte se informa separado del acierto de los cálculos.
-
-Para resultados y recibos de la plataforma, consultar `evidence/gate_layers/README.md`. La mejora de interpretación y la utilidad para decidir revisiones deben medirse; no se deducen de esta reorganización.
+Deterministic `pytest` checks validate contracts, provenance, unit checks, capacity advisors, authorization, and HTTP framing; they are not a measure of live LLM accuracy. Live evaluations enter through `verify_claim` or the v4 HTTP API using a real LLM without reference answers, manual plans, response caches, or mock fallbacks. See `evidence/gate_layers/README.md` in the platform repository for historical receipts and current `HEAD` status.

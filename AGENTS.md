@@ -27,3 +27,11 @@ Para no mezclar peras con manzanas, todo reporte, tabla o comparativa de ejemplo
 3. **Separación obligatoria en dos bloques.** Si mencionas casos pendientes junto a casos ejecutados, sepáralos explícitamente en: (a) **Ejecutados en el `HEAD` actual con LLM real**, reportando literalmente desde el recibo `derivation_status`, `formal_comparison`, `grade`, `confidence_interval`, `disposition`, `escalation_category` y `reasons`; y (b) **No ejecutados en el `HEAD` actual**, sin atribuirles ningún output de producto.
 4. **Distinción entre naturaleza del caso y salida real del sistema.** Diferencia siempre si un caso es resoluble o indeterminado según sus fuentes frente a lo que realmente devolvió Deltoryx en la ejecución (incluyendo si escaló por `insufficient_evidence` o por `planner_defect`).
 5. **Invalidación automática tras cambios.** Cualquier cambio en prompts, esquemas, bucle de reparación, verificación o política de decisión convierte las corridas anteriores en **históricas**. No pueden citarse como salidas de la versión actual hasta volver a ejecutar el conjunto completo sobre el nuevo `HEAD`.
+
+## Idioma de documentación y README en GitHub
+
+Para ambos repositorios (`deltoryx-platform-v1` y `deltoryx-gate` / `claim-layer`), mantener de forma permanente:
+
+1. **README principal en inglés (`README.md`)**: la portada de GitHub (`README.md`) se mantiene siempre en **inglés**, con un enlace visible en la parte superior a su traducción al español (`README.es.md`).
+2. **Traducción al español sincronizada (`README.es.md`)**: mantener `README.es.md` en español con un enlace visible en la parte superior de vuelta a `README.md`. Si en algún destino solo se admite un único README, se usa exclusivamente el inglés (`README.md`).
+3. **Documentación técnica en inglés**: toda la documentación técnica del repositorio (`docs/*.md`, `claim-layer/docs/*.md`, `integrations/**/README.md`, `evidence/**/README.md`) se escribe y actualiza siempre en **inglés**. No revertir a español `README.md` ni la documentación técnica en futuras actualizaciones.

@@ -1,130 +1,194 @@
-# Gate: contrato e integración
+# Deltoryx Gate: Contract, Integration & Capacity API
 
-Contrato único `gate-layers-1`, biblioteca `deltoryx-gate` 4.0.0.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-12`.
 
-## Uso en Python
+## Python Usage
 
 ```python
 import os
 from claimlayer.v4 import build_derivation_planner_model, verify_claim
 
-# Configuración predeterminada validada: nvidia/nemotron-3.5-super-vl-120b-a12b,
+# Validated default: nvidia/nemotron-3.5-super-vl-120b-a12b,
 # enable_thinking=True, max_tokens=32768, timeout=300.0, max_retries=2.
 model = build_derivation_planner_model(os.environ["NVIDIA_API_KEY"])
 result = verify_claim(
-    {"doc_1": "Hoy es viernes y quedé con ella dos días antes."},
-    "La cita fue el miércoles.",
+    {"doc_1": "Today is Friday and we met two days earlier."},
+    "The meeting was on Wednesday.",
     model=model,
     min_confidence_lower=0.80,
     max_uncertainty_width=0.25,
+    enforce_capacity=True,  # Default: preflight aborts cleanly if provider capacity envelope is insufficient
 )
 
 for goal in result.verification.payload["goals"]:
     print(goal["target"], goal["formal_comparison"], goal["conclusion"])
 print(result.verification.payload["confidence_interval"])
-print(result.decision.payload)  # Información; sin política de acción, no autoriza.
+print(result.decision.payload["human_summary"])
+print(result.decision.payload["escalation_category"])
+print(result.decision.payload["capacity_advisory"])
+print(result.decision.payload)  # Informative; without ActionPolicy, authorizes nothing.
 receipt = result.to_dict()
 ```
 
-El ejemplo solicita una derivación nueva; no suministra un grafo ni promete que el modelo produzca una propuesta válida.
+This call requests a fresh LLM derivation; it passes no hand-written graph and makes no claim that a given model will produce a valid plan.
 
-## Entrada HTTP
+You can also invoke the Capacity Envelope Advisor directly before dispatching live calls:
+
+```python
+from claimlayer.v4 import assess_capacity_envelope
+
+advice = assess_capacity_envelope(
+    corpus_chars=180_000,
+    document_count=4,
+    estimated_claims=6,
+    max_source_chars=24_000,
+    max_tokens=16_384,
+    timeout_seconds=300.0,
+    max_retries=1,
+    concurrency=2,
+    enable_thinking=True,
+    reasoning_effort="low",
+)
+print(advice["status"], advice["advisories"], advice["remediation"])
+```
+
+## HTTP Request (`POST /api/v1/v4/claims/verify`)
 
 ```json
 {
-  "claim": "Afirmación original del comentario",
-  "context": {"path": "src/example.ts", "reviewed_revision": "SHA revisado", "completeness": "partial"},
+  "claim": "Original statement from deliverable or comment",
+  "context": {"path": "src/example.ts", "reviewed_revision": "reviewed SHA", "completeness": "partial"},
   "sources": [
-    {"document_id": "file_01", "text": "Parche original completo entregado", "path": "src/example.ts", "reviewed_revision": "SHA revisado", "kind": "unified_diff", "completeness": "partial"}
+    {
+      "document_id": "file_01",
+      "text": "Complete delivered source text or excerpt",
+      "path": "src/example.ts",
+      "reviewed_revision": "reviewed SHA",
+      "kind": "unified_diff",
+      "completeness": "partial"
+    }
   ],
-  "unit_profile": "auto"
+  "unit_profile": "auto",
+  "allow_degraded_capacity": false
 }
 ```
 
-`context` y los metadatos son opcionales. También se acepta `as_of`. El cliente no puede suministrar grafos, reglas ni políticas. `operation`, cuando se solicita evaluar una acción, contiene `operation_id` y `payload`; no configura la política del servidor.
+`context`, metadata, `as_of`, and `allow_degraded_capacity` are optional (`allow_degraded_capacity` defaults to `false`, or follows server env `DELTORYX_ALLOW_DEGRADED_CAPACITY`). Consumers cannot supply graphs, rules, or action policies. When evaluating an authorization, `operation` contains `operation_id` and `payload`; it never overrides server policy.
 
-Las fuentes conservan la identidad del documento y su revisión de contenido. `reviewed_revision` describe la revisión externa, no sustituye el hash interno. Los rangos que propone el modelo se refieren al texto del documento entregado, desde la línea 1.
+Sources retain document identity and external revision metadata; line ranges proposed by the planner refer 1-indexed to the submitted `text`.
 
-## Respuesta
+### Capacity & Configuration Endpoints
 
-La respuesta contiene `contract_version`, `context`, `task`, `premises`, `plan`, `verification`, `decision` y `trace`. La API añade `receipt_id` y `created_at`. Cada artefacto tiene `payload`, procedencia, versión, identidad, digest y padres. En un fallo temprano, los artefactos que aún no existen son `null`.
+- **`GET /api/v1/v4/config`**: returns the non-secret active server planner configuration (`provider`, `model`, `max_tokens`, `timeout_seconds`, `max_retries`, `enable_thinking`, `reasoning_effort`, `structured_output`, `synthesis_mode`, `allow_degraded_capacity`, optional `repair_model`, and confidence thresholds) so clients can auto-negotiate limits without hardcoding provider defaults.
+- **`POST /api/v1/v4/capacity/check`**: deterministic (zero LLM call) preflight capacity assessment accepting `corpus_chars`, `document_count`, `estimated_claims`, `max_source_chars`, `concurrency`, `model_context_window`, `http_timeout_seconds`, and optional overrides for `max_tokens`, `timeout_seconds`, `max_retries`, `enable_thinking`, `reasoning_effort` (falling back to active server settings when omitted). Returns `status` (`"ok"` | `"warning"` | `"insufficient"`), `advisories`, and formatted `remediation`.
 
-- `task.payload.goals`: objetivos interpretados por la LLM.
-- `premises.payload.admitted` y `.rejected`: premisas admitidas y rechazadas.
-- `verification.payload.goals`: estado formal, comparación, conclusión, intervalo por objetivo y pasos.
-- `verification.payload.confidence_interval`, `empirical_confidence_interval`, `calibrated_correctness_probability`, `calibration_status`: cota formal `[0, 1]` y calibración estadística opcional Wilson 95 %.
-- `verification.payload.evidence_checks` y `.source_issues`: comprobaciones independientes contra las fuentes.
-- `decision.payload`: disposición (`INFORM`, `PASS`, `RETRY`, `ESCALATE`), `escalation_category`, `confidence_thresholds`, autorización, alcance y razones de política (`policy-3`).
-- `trace.attempts`: propuestas crudas, reparaciones y fallos, junto al modelo y consumo.
+## HTTP Response
 
-Los adaptadores personalizados de planificación implementan `plan(context=ContextBundle, catalog=..., domain_profile=..., repair_feedback=..., frozen_task=...)` y devuelven `PlannerCallResult`. El adaptador devuelve el error de infraestructura de forma explícita; no sustituye el proveedor por propuestas grabadas. Para la integración habitual basta con pasar `model=`; no se necesita escribir un adaptador.
+The response separates `contract_version`, `context`, `task`, `premises`, `plan`, `verification`, `decision`, and `trace`. The HTTP API adds `receipt_id` and `created_at`. On an early capacity block or infrastructure failure, uncreated artifacts remain `null`.
 
-`formal_comparison=satisfied` habla del objetivo estructurado y de sus premisas explícitas. No significa que el núcleo haya certificado la traducción del texto original. La comparación no certifica la equivalencia semántica con la afirmación original.
+- `task.payload.goals`: LLM-interpreted structured goals.
+- `premises.payload.admitted` & `.rejected`: verified and rejected premises.
+- `verification.payload.goals`: `derivation_status`, `formal_comparison`, conclusion, per-goal bounds, and recomputed steps.
+- `verification.payload.confidence_interval`, `empirical_confidence_interval`, `calibrated_correctness_probability`, `calibration_status`: formal `[0, 1]` bounds plus optional 95% Wilson calibration.
+- `verification.payload.evidence_checks` & `.source_issues`: independent checks against sources.
+- `decision.payload`: `disposition` (`INFORM`, `PASS`, `RETRY`, `ESCALATE`), `escalation_category` (`insufficient_evidence`, `planner_defect`, `confidence_threshold`, `policy_requirement`, `capacity_limit`, `infrastructure_error`), `confidence_thresholds`, `authorized`, `scope`, `reasons`, `capacity_advisory`, `human_summary`, and `presentation` (`policy-3`).
+- `trace.attempts`, `trace.status`, `trace.capacity_remediation`: raw proposals, repairs, failures, token/latency accounting, and capacity blocks (`status="capacity_blocked"`).
 
-HTTP 200 significa que se procesó la petición; puede contener objetivos indeterminados o rechazados. HTTP 422 señala entrada inválida. HTTP 503 señala infraestructura o configuración inaccesible y conserva un recibo parcial cuando el contexto pudo construirse. El fallo no se convierte en una afirmación sobre el corpus.
+HTTP `200` means the request was processed (it may still return `ESCALATE` or `undetermined`). HTTP `422` signals invalid input. HTTP `503` signals unconfigured or unreachable infrastructure while still preserving a partial receipt when context could be constructed.
 
-## Política explícita de acción
+Custom planner adapters implement `plan(context=ContextBundle, catalog=..., domain_profile=..., repair_feedback=..., frozen_task=...) -> PlannerCallResult`. Adapters must report provider errors explicitly rather than falling back to cached or mocked responses.
 
-La conducta predeterminada es informativa. Para evaluar una autorización desde Python:
+## Explicit Action Policy
+
+Default mode is informative. To evaluate an operational authorization in Python:
 
 ```python
 from claimlayer.semantic.models import digest
 from claimlayer.v4 import ActionPolicy, decision_is_current
 from claimlayer.v4.context import build_context
 
-# La aplicación determina la tarea y operación autorizables.
 context = build_context(sources, claim, context=metadata)
 operation = {"operation_id": "app:operation", "payload": action_payload}
 policy = ActionPolicy(
-    policy_id="app-policy", version="1", operation_id=operation["operation_id"],
-    payload_digest=digest(action_payload), context_digest=context.content_digest,
-    accept_model_interpretation=True, pass_min_grade="B",
+    policy_id="app-policy",
+    version="1",
+    operation_id=operation["operation_id"],
+    payload_digest=digest(action_payload),
+    context_digest=context.content_digest,
+    accept_model_interpretation=True,
+    pass_min_grade="B",
 )
-result = verify_claim(sources, claim, context=metadata, model=model,
-                      operation=operation, action_policy=policy)
+result = verify_claim(
+    sources, claim, context=metadata, model=model, operation=operation, action_policy=policy
+)
 allowed = result.decision.payload["authorized"] and decision_is_current(
     result.decision, result.context, result.verification, operation, policy
 )
 ```
 
-Este ejemplo de integración no ejecuta una acción externa. La aplicación asume explícitamente la interpretación del modelo y define la política. El núcleo conserva su garantía formal.
+For HTTP deployments, set `DELTORYX_ACTION_POLICY_FILE` to an application-owned JSON file containing the same `ActionPolicy` fields.
 
-En HTTP, el servidor puede leer los mismos campos de política desde un JSON indicado por `DELTORYX_ACTION_POLICY_FILE`. El archivo y las credenciales son configuración de aplicación; nunca entradas controladas por el modelo. Cambiar contexto, payload o versión de política invalida la autorización anterior.
+## CLI (`deltoryx-gate`)
 
-## CLI y ejecutables de evaluación
+### 1. `deltoryx-gate verify-claim`
 
 ```bash
-export NVIDIA_API_KEY='configurar fuera de los recibos'
+export NVIDIA_API_KEY='configure-outside-receipts'
 deltoryx-gate verify-claim \
-  --source 'doc_1=Texto de la fuente' \
-  --claim 'Afirmación' \
+  --source 'doc_1=Source text' \
+  --claim 'Claim to verify' \
   --min-confidence-lower 0.80 \
   --max-uncertainty-width 0.25
 ```
 
-Por defecto usa `nvidia/nemotron-3.5-super-vl-120b-a12b`, `--enable-thinking`, `--max-tokens 32768`, `--timeout 300`, `--max-retries 2` y salida estructurada (`--no-structured-output` la desactiva). Admite además `--no-enable-thinking`, `--reasoning-effort`, `--synthesis-mode single|decomposed`, `--repair-model` (con `--repair-base-url`, `--repair-api-key-env`, `--repair-enable-thinking`, `--repair-reasoning-effort`, `--repair-synthesis-mode`, `--allow-fresh-task-on-escalation`) y `--sources-json`. Códigos de salida: 0 para `INFORM` o `PASS`, 2 para `RETRY` y 3 para `ESCALATE`. Un código 0 informativo no autoriza una acción: consultar siempre `decision.payload.authorized` y la política vigente.
+Defaults: `nvidia/nemotron-3.5-super-vl-120b-a12b`, `--enable-thinking`, `--max-tokens 32768`, `--timeout 300`, `--max-retries 2`, strict `json_schema` output (`--no-structured-output` uses `json_object`), and `enforce_capacity=True` (`--allow-degraded-capacity` bypasses preflight blocking).
 
-Desde la plataforma:
+Additional options: `--base-url`, `--api-key-env`, `--reasoning-effort low|medium|high`, `--as-of`, `--unit-profile auto|standard|es`, `--synthesis-mode single|decomposed`, `--repair-model`, `--repair-base-url`, `--repair-api-key-env`, `--repair-enable-thinking`/`--no-repair-enable-thinking`, `--repair-reasoning-effort`, `--repair-synthesis-mode`, `--allow-fresh-task-on-escalation`, `--sources-json`, `--source-file`, `--out`.
+
+Exit codes: `0` for `INFORM` or `PASS`, `2` for `RETRY`, `3` for `ESCALATE` or missing inputs/credentials. Exit code `0` in informative mode authorizes no actions; always inspect `decision.payload.authorized`.
+
+### 2. `deltoryx-gate check-capacity`
+
+Deterministic workload/limit check (no LLM calls):
 
 ```bash
-.venv/bin/python scripts/evaluate_gate_layers.py --suite all
-.venv/bin/python scripts/evaluate_gate_layers.py --suite ocr
-.venv/bin/python scripts/evaluate_gate_layers.py --suite temporal
-.venv/bin/python scripts/live_claims_api_check.py
+deltoryx-gate check-capacity \
+  --source-file offering_memorandum.txt \
+  --source-file indenture.txt \
+  --estimated-claims 6 \
+  --max-source-chars 24000 \
+  --max-tokens 32768 \
+  --timeout 300 \
+  --strict
 ```
 
-Los tres primeros ejecutan respectivamente 26, 12 y 14 casos reales con NVIDIA y crean directorios nuevos. El cuarto inicia el servidor y realiza cuatro llamadas reales por HTTP. Los resultados de transporte y de contenido se registran por separado.
+Flags: `--corpus-chars`, `--document-count`, `--source-file`, `--estimated-claims`, `--max-source-chars`, `--max-tokens`, `--timeout`, `--http-timeout`, `--max-retries`, `--concurrency`, `--enable-thinking`/`--no-enable-thinking`, `--reasoning-effort`, `--model-context-window`, `--strict` (exits `2` when status is `insufficient`).
 
-## Servicio y persistencia
+### 3. `deltoryx-gate doctor`
 
-La API se inicia desde la plataforma con `python -m uvicorn api.main:app`. Configurar `NVIDIA_API_KEY` en el entorno del servicio. Predeterminados: modelo `nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=true`, `max_tokens=32768`, `timeout=300`, `max_retries=2`. Variables de entorno admitidas:
+Validates BYOK environment configuration, optional live HTTP connectivity + `json_schema` probe, and capacity fit:
 
-- Planificador principal: `DELTORYX_PLANNER_API_KEY_ENV`, `DELTORYX_PLANNER_BASE_URL`, `DELTORYX_PLANNER_MODEL`, `DELTORYX_PLANNER_TIMEOUT`, `DELTORYX_PLANNER_MAX_TOKENS`, `DELTORYX_PLANNER_ENABLE_THINKING`, `DELTORYX_PLANNER_REASONING_EFFORT`, `DELTORYX_PLANNER_MAX_RETRIES`, `DELTORYX_PLANNER_SYNTHESIS_MODE`, `DELTORYX_PLANNER_STRUCTURED_OUTPUT`.
-- Proveedor/modelo de reparación opcional: `DELTORYX_REPAIR_MODEL`, `DELTORYX_REPAIR_BASE_URL`, `DELTORYX_REPAIR_API_KEY_ENV`, `DELTORYX_REPAIR_TIMEOUT`, `DELTORYX_REPAIR_MAX_TOKENS`, `DELTORYX_REPAIR_ENABLE_THINKING`, `DELTORYX_REPAIR_REASONING_EFFORT`, `DELTORYX_REPAIR_SYNTHESIS_MODE`, `DELTORYX_ALLOW_FRESH_TASK_ON_ESCALATION`.
-- Umbrales de escalado y política: `DELTORYX_MIN_CONFIDENCE_LOWER`, `DELTORYX_MAX_UNCERTAINTY_WIDTH`, `DELTORYX_ACTION_POLICY_FILE`.
+```bash
+deltoryx-gate doctor --offline --corpus-chars 222851 --max-tokens 16384
+deltoryx-gate doctor --json
+```
 
-El proveedor predeterminado es NVIDIA y no hay fallback silencioso a motores simulados o estáticos.
+Flags: `--base-url`, `--model`, `--api-key-env`, `--timeout`, `--max-tokens`, `--max-retries`, `--enable-thinking`/`--no-enable-thinking`, `--reasoning-effort`, `--corpus-chars`, `--max-source-chars`, `--offline`, `--json`. Exits `0` on `ok`/`warning`, `1` on `error`.
 
-El almacén SQLite acepta solo `gate-layers-1`, en la tabla `gate_receipts`. `CLAIMLAYER_AUDIT_DB` configura su ruta; por defecto es `.build/gate_audit.db`. Los artefactos originales no se reescriben al indexarlos. `GET /api/v1/v4/receipts`, `GET /api/v1/v4/receipts/{receipt_id}` y `GET /api/v1/v4/telemetry` consultan únicamente este contrato. `GET /health` declara la versión del servicio y del contrato.
+## Platform Service, Persistence & Evaluation Scripts
 
-Los recibos incluyen fuentes y respuestas crudas del modelo. No se guardan credenciales ni cabeceras de autorización. Las evaluaciones reales crean un directorio nuevo por ejecución; las etiquetas de referencia de `evaluation/inputs.json` solo se consultan después de la inferencia.
+Start the HTTP service from the platform root:
+
+```bash
+python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+Supported environment variables:
+
+- **Primary planner**: `DELTORYX_PLANNER_API_KEY_ENV`, `DELTORYX_PLANNER_BASE_URL`, `DELTORYX_PLANNER_MODEL`, `DELTORYX_PLANNER_TIMEOUT`, `DELTORYX_PLANNER_MAX_TOKENS`, `DELTORYX_PLANNER_ENABLE_THINKING`, `DELTORYX_PLANNER_REASONING_EFFORT`, `DELTORYX_PLANNER_MAX_RETRIES`, `DELTORYX_PLANNER_SYNTHESIS_MODE`, `DELTORYX_PLANNER_STRUCTURED_OUTPUT`, `DELTORYX_ALLOW_DEGRADED_CAPACITY`.
+- **Optional repair planner**: `DELTORYX_REPAIR_MODEL`, `DELTORYX_REPAIR_BASE_URL`, `DELTORYX_REPAIR_API_KEY_ENV`, `DELTORYX_REPAIR_TIMEOUT`, `DELTORYX_REPAIR_MAX_TOKENS`, `DELTORYX_REPAIR_ENABLE_THINKING`, `DELTORYX_REPAIR_REASONING_EFFORT`, `DELTORYX_REPAIR_SYNTHESIS_MODE`, `DELTORYX_ALLOW_FRESH_TASK_ON_ESCALATION`.
+- **Escalation & action policy**: `DELTORYX_MIN_CONFIDENCE_LOWER`, `DELTORYX_MAX_UNCERTAINTY_WIDTH`, `DELTORYX_ACTION_POLICY_FILE`.
+
+From the platform repository, live evaluation scripts invoke real providers (`scripts/evaluate_gate_layers.py --suite all|ocr|temporal` and `scripts/live_claims_api_check.py`).
+
+SQLite persistence (`CLAIMLAYER_AUDIT_DB`, default `.build/gate_audit.db`) stores exclusively `gate-layers-1` receipts in `gate_receipts`. Inspection routes: `GET /api/v1/v4/receipts`, `GET /api/v1/v4/receipts/{receipt_id}`, `GET /api/v1/v4/telemetry`, and `GET /health`. Receipts store submitted sources and raw planner responses; credentials and authorization headers are never persisted.

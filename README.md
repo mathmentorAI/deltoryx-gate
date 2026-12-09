@@ -52,6 +52,8 @@ print(receipt["decision"]["payload"]["authorized"])  # INFORM authorizes no acti
 
 ## Documentation
 
+- [Agent Integration Skill (`SKILL.md`)](skills/integrate-deltoryx-gate/SKILL.md)
+- [LLM / Agent Manifest (`llms.txt`)](llms.txt)
 - [Six-Layer Architecture and Responsibilities](docs/gate_layers_architecture.md)
 - [Contract, Python/HTTP/CLI Integration & Capacity Advisor](docs/gate_layers_api.md)
 - [Development Priorities](docs/future_work.md)

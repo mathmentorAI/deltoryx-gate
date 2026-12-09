@@ -1,0 +1,32 @@
+# Deltoryx Gate
+
+> Deterministic six-layer claim verification library (`deltoryx-gate` 4.0.0, public contract `gate-layers-1`, active planner prompt `gate-layers-planner-12`). A BYOK OpenAI-compatible LLM interprets the claim and proposes grounded premises and derivations; Deltoryx deterministically verifies source citations, dimensions, operations, and formal `[0, 1]` bounds, defaulting to `INFORM` (`authorized=false`).
+
+## Core Invariants
+
+- Single architecture (`gate-layers-1`): no static rule fallbacks, response caches, or mock planner paths.
+- `INFORM` and exit code `0` NEVER authorize external actions; operational execution requires an application-owned `ActionPolicy` and `decision.payload["authorized"] == True`.
+- Preflight Capacity Envelope Advisor (`enforce_capacity=True` by default) aborts under-provisioned runs cleanly with zero LLM calls (`trace.status="capacity_blocked"`), and runtime output truncation (`finish_reason == "length"`) stops retries immediately under `escalation_category="capacity_limit"`.
+- Always check `decision.payload["human_summary"]`, `decision.payload["escalation_category"]`, and `decision.payload["capacity_advisory"]`.
+
+## Quickstart Commands
+
+```bash
+python -m pip install -e '.[dev]'
+export NVIDIA_API_KEY='your-key'  # or any BYOK key configured via --api-key-env
+deltoryx-gate doctor --offline --corpus-chars 60000 --max-tokens 32768
+deltoryx-gate check-capacity --corpus-chars 60000 --max-tokens 32768 --timeout 300 --strict
+deltoryx-gate verify-claim --source 'doc_1=Today is Friday and we met two days earlier.' --claim 'The meeting was on Wednesday.'
+```
+
+## Documentation & Agent Resources
+
+- [README](README.md): English overview, quickstart, CLI, and Python SDK example ([Spanish translation](README.es.md)).
+- [Agent Integration Skill](skills/integrate-deltoryx-gate/SKILL.md): Step-by-step instructions for coding agents integrating `deltoryx-gate` safely into Python apps or verification loops.
+- [Six-Layer Architecture](docs/gate_layers_architecture.md): Layer 1–6 responsibilities, provenance contracts, and fail-fast capacity guarantees.
+- [Contract & Integration API](docs/gate_layers_api.md): Python API, HTTP service schema, CLI flags (`verify-claim`, `check-capacity`, `doctor`), and `ActionPolicy` examples.
+- [Development Priorities](docs/future_work.md): Roadmap and known model/API envelope profiles.
+
+## Platform Server & Off-Surface Hooks
+
+- [Deltoryx Platform Repository](https://github.com/mathmentorAI/deltoryx-platform-v1): Hosts the FastAPI HTTP service (`api/main.py` with `/api/v1/v4/claims/verify`, `/api/v1/v4/capacity/check`, `/api/v1/v4/config`) and the off-surface `google-research/harness2` `Stop` hook adapter (`integrations/harness2/stop_gate.py`).

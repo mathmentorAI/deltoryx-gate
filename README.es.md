@@ -52,6 +52,8 @@ print(receipt["decision"]["payload"]["authorized"])  # INFORM no autoriza accion
 
 ## Documentación
 
+- [Skill de integración para agentes (`SKILL.md`, inglés)](skills/integrate-deltoryx-gate/SKILL.md)
+- [Manifiesto para LLMs y agentes (`llms.txt`, inglés)](llms.txt)
 - [Arquitectura y responsabilidades de las seis capas (inglés)](docs/gate_layers_architecture.md)
 - [Contrato, integración Python/HTTP/CLI y asesor de capacidad (inglés)](docs/gate_layers_api.md)
 - [Prioridades de desarrollo (inglés)](docs/future_work.md)

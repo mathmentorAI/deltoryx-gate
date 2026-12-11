@@ -40,8 +40,11 @@ def _probe_chat(
                 "content": 'Return JSON {"ok": true} only.' if structured else "Reply with OK.",
             }
         ],
-        "chat_template_kwargs": {"enable_thinking": bool(enable_thinking)},
     }
+    from .plan_synthesis import _supports_chat_template_kwargs
+
+    if _supports_chat_template_kwargs(base_url):
+        body["chat_template_kwargs"] = {"enable_thinking": bool(enable_thinking)}
     if reasoning_effort:
         body["reasoning_effort"] = reasoning_effort
     if structured:

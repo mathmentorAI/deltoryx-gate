@@ -14,6 +14,41 @@ _SCOPE_CONNECTOR_TOKENS = frozenset({
     "under", "pursuant", "section", "sec", "article", "art", "clause", "para", "paragraph", "per",
 })
 
+_WORD_NUMBER_RE = re.compile(
+    r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
+    r"fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|"
+    r"sixty|seventy|eighty|ninety|hundred|thousand|million|billion|cero|uno|una|dos|"
+    r"tres|cuatro|cinco|seis|siete|ocho|nueve|diez|cien|ciento|mil|millon|millones)\b",
+    re.IGNORECASE,
+)
+_ARABIC_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])-?\d[\d,]*(?:\.\d+)?(?![A-Za-z0-9_])")
+_CLAIM_NUM_SCALES: tuple[Decimal, ...] = (
+    Decimal("1"),
+    Decimal("1e-2"), Decimal("1e2"),
+    Decimal("1e-3"), Decimal("1e3"),
+    Decimal("1e-4"), Decimal("1e4"),
+    Decimal("1e-6"), Decimal("1e6"),
+    Decimal("1e-9"), Decimal("1e9"),
+)
+
+
+def _numeric_goal_matches_claim(val: Decimal, quote: str, claim: str) -> bool:
+    quote_nums = _ARABIC_NUM_RE.findall(quote)
+    if not quote_nums or _WORD_NUMBER_RE.search(quote):
+        return True
+    abs_val = abs(val)
+    for tok in _ARABIC_NUM_RE.findall(claim):
+        try:
+            cand = abs(Decimal(tok.replace(",", "")))
+        except (InvalidOperation, ValueError):
+            continue
+        for scale in _CLAIM_NUM_SCALES:
+            scaled = cand * scale
+            tol = Decimal("1e-9") * max(Decimal(1), abs_val, scaled)
+            if abs(abs_val - scaled) <= tol:
+                return True
+    return False
+
 
 def _collect_scope_tokens(goals) -> set[str]:
     tokens: set[str] = set()
@@ -100,6 +135,18 @@ def capture_task(raw: Any, context: ContextBundle, producer: Mapping[str,Any]) -
                     f"Goal '{g['goal_id']}' declares unit {g['unit']!r} with non-numeric value {raw_val!r}; "
                     f"provide a numeric scalar value matching the unit (e.g. 5 with unit='percentage_point'), "
                     f"or set unit=null for non-numeric goals.",
+                    'interpretation',
+                )
+        if g.get('value') is not None and not isinstance(g['value'],bool):
+            try:
+                dec_val=Decimal(str(g['value']).strip())
+            except (InvalidOperation,ValueError):
+                dec_val=None
+            if dec_val is not None and dec_val.is_finite() and not _numeric_goal_matches_claim(dec_val,g['original_quote'],claim):
+                raise ContractError(
+                    'GOAL_VALUE_NOT_IN_CLAIM',
+                    f"Goal '{g['goal_id']}' asserts numeric value {g['value']!r} which does not appear in original_quote "
+                    f"{g['original_quote']!r}; goal.value MUST state the value asserted by the claim, never what you expect sources to derive.",
                     'interpretation',
                 )
         if not isinstance(g.get('scope',{}),dict) or not isinstance(g.get('conditions',[]),list):

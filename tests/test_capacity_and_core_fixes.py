@@ -662,3 +662,279 @@ def test_normalize_proposed_expression_surface_variants_and_strict_rejections() 
         registry=PHYSICAL_UNITS,
     )
     assert [d["code"] for d in bad_prim] == ["INVALID_PROPOSED_EXPRESSION"]
+
+
+def test_build_derivation_planner_model_omits_chat_template_kwargs_for_google_openai_anthropic() -> None:
+    from claimlayer.v4 import build_derivation_planner_model
+
+    nim_model = build_derivation_planner_model("test-key")
+    assert nim_model.extra_body == {"chat_template_kwargs": {"enable_thinking": True}}
+
+    google_model = build_derivation_planner_model(
+        "test-key",
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        model="gemini-3-flash-preview",
+        reasoning_effort="low",
+    )
+    assert "chat_template_kwargs" not in google_model.extra_body
+    assert google_model.extra_body == {"reasoning_effort": "low"}
+
+
+def test_exec_mul_scales_single_dimension_non_base_units_to_base() -> None:
+    from decimal import Decimal
+    from claimlayer.v4._formal_utils import _values_match
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.justification import ClaimNode
+    from claimlayer.v4.operations import DEFAULT_OPERATION_CATALOG
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    mul_op = DEFAULT_OPERATION_CATALOG.get("mul")
+
+    n_mass = ClaimNode(claim_id="p1", subject="patient", predicate="weight", kind="extraction", value=5, unit="kg")
+    n_two = ClaimNode(claim_id="p2", subject="patient", predicate="factor", kind="extraction", value=2, unit=None)
+    res1 = mul_op.executor([n_mass, n_two], {}, profile)
+    assert res1.ok is True
+    assert res1.unit == "g"
+    assert Decimal(str(res1.value)) == Decimal("10000")
+    assert _values_match(res1.value, res1.unit, 10, "kg", PHYSICAL_UNITS)
+
+    n_w = ClaimNode(claim_id="p3", subject="patient", predicate="delta_w", kind="extraction", value=50, unit="kg")
+    n_k = ClaimNode(claim_id="p4", subject="patient", predicate="coef", kind="extraction", value=0.4, unit=None)
+    res2 = mul_op.executor([n_k, n_w], {}, profile)
+    assert res2.ok is True
+    assert res2.unit == "g"
+    assert Decimal(str(res2.value)) == Decimal("20000")
+    assert _values_match(res2.value, res2.unit, 20, "kg", PHYSICAL_UNITS)
+
+
+def test_arithmetic_arity_and_proposed_expression_emit_actionable_required_change() -> None:
+    from claimlayer.v4.operations import build_default_operation_catalog
+    from claimlayer.v4.reconstruction import parse_proposed_operations
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    docs = {"note": "Patient fee is $50."}
+    p1 = {
+        "claim_id": "p1",
+        "kind": "literal",
+        "document_id": "note",
+        "quote": "fee is $50",
+        "entity": "Patient",
+        "event": "fee",
+        "predicate": "fee",
+        "value": 50,
+        "unit": "USD",
+    }
+    st_bad = step(
+        "mul",
+        premises=["p1"],
+        params={"factor_1": 2},
+        output={"subject": "Patient", "predicate": "scaled_fee", "revision": "source", "scope": {}, "conditions": []},
+    )
+    _, _, _, v = run(
+        docs,
+        "Scaled fee is $100.",
+        dict(subject="Patient", predicate="scaled_fee", value=100, unit="USD"),
+        [p1],
+        [st_bad],
+    )
+    row = goal_row(v)
+    assert row["derivation_status"] == "invalid"
+    mul_issues = [i for i in row["issues"] if i.get("code") == "MULTIPLICATION_REQUIRES_AT_LEAST_TWO_OPERANDS"]
+    assert mul_issues and "step.premises" in (mul_issues[0].get("required_change") or "")
+
+    _, expr_defects = parse_proposed_operations(
+        [{"name": "bad_ast", "inputs": ["x"], "expression": {"foo": [{"input": "x"}, {"const": 1}]}}],
+        core_catalog=build_default_operation_catalog(),
+        registry=PHYSICAL_UNITS,
+    )
+    assert expr_defects and expr_defects[0]["code"] == "INVALID_PROPOSED_EXPRESSION"
+    assert '{"op":"<primitive>","args":[<expr>,...]}' in expr_defects[0]["required_change"]
+
+
+def test_normalize_proposed_expression_promotes_bare_numeric_and_bool_scalars_only() -> None:
+    from claimlayer.v4.operations import build_default_operation_catalog
+    from claimlayer.v4.reconstruction import evaluate_expression, parse_proposed_operations
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    ops, defects = parse_proposed_operations(
+        [
+            {
+                "name": "age_complement",
+                "inputs": ["age"],
+                "output_type": "number",
+                "expression": {"op": "sub", "args": [140, {"input": "age"}]},
+            }
+        ],
+        core_catalog=build_default_operation_catalog(),
+        registry=PHYSICAL_UNITS,
+    )
+    assert defects == []
+    assert len(ops) == 1
+    assert ops[0].expression == {"op": "sub", "args": [{"const": 140}, {"input": "age"}]}
+    assert evaluate_expression(ops[0].expression, {"age": 55}) == 85
+
+    _, str_defects = parse_proposed_operations(
+        [
+            {
+                "name": "bad_bare_string_arg",
+                "inputs": ["age"],
+                "expression": {"op": "add", "args": ["age", 1]},
+            }
+        ],
+        core_catalog=build_default_operation_catalog(),
+        registry=PHYSICAL_UNITS,
+    )
+    assert str_defects and str_defects[0]["code"] == "INVALID_PROPOSED_EXPRESSION"
+
+
+def test_verifiers_mul_div_single_dim_base_scaling_matches_operations() -> None:
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.plan_synthesis import capture_plan
+    from claimlayer.v4.premise_builder import build_premises
+    from claimlayer.v4.task_interpretation import capture_task
+    from claimlayer.v4.verification_core import verify_derivation
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    producer = {"component": "test", "version": "1"}
+    docs = {"protocol": "Slope is 2.3 kg and scale is 13. Half of 10 kg is 5 kg."}
+    p1 = {"claim_id": "p1", "kind": "literal", "document_id": "protocol", "quote": "Slope is 2.3 kg", "entity": "protocol", "event": "Slope", "predicate": "slope", "value": 2.3, "unit": "kg"}
+    p2 = {"claim_id": "p2", "kind": "literal", "document_id": "protocol", "quote": "scale is 13", "entity": "protocol", "event": "scale", "predicate": "scale", "value": 13, "unit": None}
+    s_mul = step("mul", premises=["p1", "p2"], output={"subject": "protocol", "predicate": "scaled_mass", "revision": "source", "scope": {}, "conditions": []})
+    ctx = build_context(docs, "Scaled mass is 29.9 kg.")
+    task = capture_task({"goals": [{"goal_id": "g1", "original_quote": "Scaled mass is 29.9 kg.", "subject": "protocol", "predicate": "scaled_mass", "value": 29.9, "unit": "kg"}]}, ctx, producer)
+    prem = build_premises([p1, p2], ctx, task, profile, producer)
+    plan = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [s_mul], "missing_premises": []}]}, task, prem, producer)
+    ver = verify_derivation(ctx, task, prem, plan, profile=profile)
+    row = ver.payload["goals"][0]
+    assert row["derivation_status"] == "valid"
+    assert row["formal_comparison"] == "satisfied"
+
+    p3 = {"claim_id": "p3", "kind": "literal", "document_id": "protocol", "quote": "Half of 10 kg", "entity": "protocol", "event": "Half of", "predicate": "total_mass", "value": 10, "unit": "kg"}
+    p4 = {"claim_id": "p4", "kind": "literal", "document_id": "protocol", "quote": "Half of 10 kg is 5 kg", "entity": "protocol", "event": "Half of", "predicate": "divisor", "value": 2, "unit": None}
+    # Use explicit divisor 2 in text for literal match
+    docs2 = {"protocol": "Mass is 10 kg with factor 2."}
+    p3b = {"claim_id": "p3", "kind": "literal", "document_id": "protocol", "quote": "Mass is 10 kg", "entity": "protocol", "event": "Mass", "predicate": "total_mass", "value": 10, "unit": "kg"}
+    p4b = {"claim_id": "p4", "kind": "literal", "document_id": "protocol", "quote": "with factor 2", "entity": "protocol", "event": "factor", "predicate": "divisor", "value": 2, "unit": None}
+    s_div = step("div", premises=["p3", "p4"], output={"subject": "protocol", "predicate": "split_mass", "revision": "source", "scope": {}, "conditions": []})
+    ctx2 = build_context(docs2, "Split mass is 5 kg.")
+    task2 = capture_task({"goals": [{"goal_id": "g1", "original_quote": "Split mass is 5 kg.", "subject": "protocol", "predicate": "split_mass", "value": 5, "unit": "kg"}]}, ctx2, producer)
+    prem2 = build_premises([p3b, p4b], ctx2, task2, profile, producer)
+    plan2 = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [s_div], "missing_premises": []}]}, task2, prem2, producer)
+    ver2 = verify_derivation(ctx2, task2, prem2, plan2, profile=profile)
+    row2 = ver2.payload["goals"][0]
+    assert row2["derivation_status"] == "valid"
+    assert row2["formal_comparison"] == "satisfied"
+
+
+def test_layer3_entity_block_header_and_shorthand_ast_normalization() -> None:
+    from claimlayer.semantic.models import SourceDocument
+    from claimlayer.v4.operations import build_default_operation_catalog
+    from claimlayer.v4.premise_grounding import verify_premise_grounding
+    from claimlayer.v4.reconstruction import evaluate_expression, parse_proposed_operations
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    text = "2. Ideal Body Weight (IBW, Devine formula):\n- Male IBW (kg) = 50 kg + 2.3 kg * ((height - 60 in) / 1 in)\n3. Other Formula:\n- Foo = 99 kg"
+    docs = {"protocol": SourceDocument(document_id="protocol", text=text)}
+    ok_res = verify_premise_grounding(
+        {
+            "claim_id": "p1",
+            "document_id": "protocol",
+            "kind": "literal",
+            "quote": "- Male IBW (kg) = 50 kg + 2.3 kg * ((height - 60 in) / 1 in)",
+            "entity": "Devine formula",
+            "event": "Male IBW",
+            "value": 50,
+            "unit": "kg",
+        },
+        docs,
+        unit_registry=PHYSICAL_UNITS,
+    )
+    assert ok_res.grounded is True
+    assert "entity_header_correspondence" in ok_res.checks_passed
+
+    bad_res = verify_premise_grounding(
+        {
+            "claim_id": "p2",
+            "document_id": "protocol",
+            "kind": "literal",
+            "quote": "- Male IBW (kg) = 50 kg + 2.3 kg * ((height - 60 in) / 1 in)",
+            "entity": "Other Formula",
+            "event": "Male IBW",
+            "value": 50,
+            "unit": "kg",
+        },
+        docs,
+        unit_registry=PHYSICAL_UNITS,
+    )
+    assert bad_res.grounded is False
+    assert any(f.code == "ENTITY_VALUE_CLAUSE_MISMATCH" for f in bad_res.defects)
+
+    ops, defects = parse_proposed_operations(
+        [{"name": "half_val", "inputs": ["x"], "output_type": "number", "expression": {"div": [{"input": "x"}, 2]}}],
+        core_catalog=build_default_operation_catalog(),
+        registry=PHYSICAL_UNITS,
+    )
+    assert defects == []
+    assert ops[0].expression == {"op": "div", "args": [{"input": "x"}, {"const": 2}]}
+    assert evaluate_expression(ops[0].expression, {"x": 10}) == 5
+
+
+def test_capture_task_rejects_hallucinated_numeric_goal_value() -> None:
+    import pytest
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.contracts import ContractError
+    from claimlayer.v4.task_interpretation import capture_task
+
+    producer = {"component": "test", "version": "1"}
+    claim_bad = "Under the clinical protocol, the patient's Ideal Body Weight is 91.555 kg."
+    ctx = build_context({"note": "Height is 73 in."}, claim_bad)
+
+    with pytest.raises(ContractError) as exc:
+        capture_task(
+            {
+                "goals": [
+                    {
+                        "goal_id": "g1",
+                        "original_quote": "the patient's Ideal Body Weight is 91.555 kg",
+                        "kind": "fact",
+                        "subject": "patient",
+                        "predicate": "ideal_body_weight",
+                        "value": 79.9,
+                        "unit": "kg",
+                    }
+                ]
+            },
+            ctx,
+            producer,
+        )
+    assert exc.value.code == "GOAL_VALUE_NOT_IN_CLAIM"
+
+    # Legitimate exact, scaled, and word-number values all pass
+    for claim_ok, quote_ok, val_ok, unit_ok in (
+        (claim_bad, "the patient's Ideal Body Weight is 91.555 kg", 91.555, "kg"),
+        ("Interest is $3.375 million per year.", "Interest is $3.375 million per year", 3375000, "USD_per_year"),
+        ("Spread is 25 bps.", "Spread is 25 bps", 0.25, "percentage_point"),
+        ("Diff changed three lines.", "Diff changed three lines", 3, None),
+    ):
+        ctx_ok = build_context({"note": "dummy"}, claim_ok)
+        task_ok = capture_task(
+            {
+                "goals": [
+                    {
+                        "goal_id": "g1",
+                        "original_quote": quote_ok,
+                        "kind": "fact",
+                        "subject": "s",
+                        "predicate": "p",
+                        "value": val_ok,
+                        "unit": unit_ok,
+                    }
+                ]
+            },
+            ctx_ok,
+            producer,
+        )
+        assert task_ok.payload["goals"][0]["value"] == val_ok

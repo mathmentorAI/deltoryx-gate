@@ -730,10 +730,9 @@ def _exec_mul(
             dims.append(None)
 
     non_rate_dims = {d for d in dims if d is not None and not reg.is_rate_or_ratio_dimension(d)}
-    has_rate_dim = any(reg.is_rate_or_ratio_dimension(d) for d in dims)
     out_unit: str | None = None
     res = Decimal(1)
-    if len(non_rate_dims) == 1 and has_rate_dim:
+    if len(non_rate_dims) == 1:
         base_dim = next(iter(non_rate_dims))
         out_unit = reg.base(base_dim)
         for (raw_v, raw_u), dim in zip(pairs, dims):
@@ -742,9 +741,11 @@ def _exec_mul(
                 factor = reg.rate_factor_to_unitless(raw_u)
                 assert factor is not None
                 res *= raw_v * factor
-            else:
+            elif dim is not None:
                 bv, _, _ = _convert_to_base_decimal(raw_v, raw_u, reg)
                 res *= bv
+            else:
+                res *= raw_v
     elif not any(d is not None for d in dims):
         for raw_v, _ in pairs:
             assert raw_v is not None
@@ -758,8 +759,6 @@ def _exec_mul(
                 res *= raw_v * factor
             else:
                 res *= raw_v
-        if len(non_rate_dims) == 1:
-            out_unit = reg.base(next(iter(non_rate_dims)))
     return OperationOutput(
         ok=True,
         value=_decimal_to_json(res),

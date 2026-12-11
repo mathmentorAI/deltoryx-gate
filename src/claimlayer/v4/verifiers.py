@@ -394,15 +394,26 @@ class ArithmeticVerifier:
                 )
         elif op in {"mul", "prod", "rate_spread_impact", "annual_interest_diff", "interest_impact", "coupon_impact"}:
             expected_base = Decimal(1)
-            for v, _ in pairs:
-                assert v is not None
-                expected_base *= v
             raw_dim_set = {d for d in dims if d is not None and not registry.is_rate_or_ratio_dimension(d)}
-            has_rate_dim = any(registry.is_rate_or_ratio_dimension(d) for d in dims)
-            if len(raw_dim_set) == 1 and has_rate_dim:
+            if len(raw_dim_set) == 1:
                 expected_dim = next(iter(raw_dim_set))
-                # Multiply base quantity by unitless rate/spread factor (percent, pp, bps, fraction, p.a.).
-                expected_base = Decimal(1)
+                # Multiply single dimensional quantity (base-scaled) by unitless scalars or rate/spread factors.
+                for (raw_v, raw_u), dim in zip(pairs, dims):
+                    assert raw_v is not None
+                    if registry.is_rate_or_ratio_dimension(dim) and raw_u:
+                        factor_u = registry.rate_factor_to_unitless(raw_u)
+                        assert factor_u is not None
+                        expected_base *= raw_v * factor_u
+                    elif dim is not None:
+                        conv_v, _, _ = _convert_to_base_decimal(raw_v, raw_u, registry)
+                        expected_base *= conv_v
+                    else:
+                        expected_base *= raw_v
+            elif not any(d is not None for d in dims):
+                for raw_v, _ in pairs:
+                    assert raw_v is not None
+                    expected_base *= raw_v
+            else:
                 for (raw_v, raw_u), dim in zip(pairs, dims):
                     assert raw_v is not None
                     if registry.is_rate_or_ratio_dimension(dim) and raw_u:
@@ -410,8 +421,7 @@ class ArithmeticVerifier:
                         assert factor_u is not None
                         expected_base *= raw_v * factor_u
                     else:
-                        conv_v, _, _ = _convert_to_base_decimal(raw_v, raw_u, registry)
-                        expected_base *= conv_v
+                        expected_base *= raw_v
         elif op in {"div", "ratio"}:
             if len(pairs) != 2:
                 return VerifierResult(
@@ -447,6 +457,9 @@ class ArithmeticVerifier:
                     if u_obj.dimension == "ratio":
                         # To express fraction in UnitRegistry 'ratio' base (percent), scale by 100
                         expected_base = expected_base * Decimal(100)
+            elif dims[0] is not None and dims[1] is None:
+                expected_base = converted_vals[0] / den_raw
+                expected_dim = dims[0]
             else:
                 expected_base = num_raw / den_raw
         elif op in {"pct", "percentage_of"}:

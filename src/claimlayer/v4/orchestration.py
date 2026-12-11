@@ -70,7 +70,10 @@ class ClaimVerifier:
             corpus_chars = sum(len((row.get('document') or {}).get('text') or '') for row in source_rows)
             doc_count = max(1, len(source_rows))
             extra_body = getattr(active_model, 'extra_body', None) or {}
-            enable_thinking = bool((extra_body.get('chat_template_kwargs') or {}).get('enable_thinking', False))
+            enable_thinking = bool(
+                (extra_body.get('chat_template_kwargs') or {}).get('enable_thinking', False)
+                or bool(extra_body.get('reasoning_effort'))
+            )
             reasoning_effort = extra_body.get('reasoning_effort')
             preflight = assess_capacity_envelope(
                 corpus_chars=corpus_chars,

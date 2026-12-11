@@ -797,12 +797,14 @@ def verify_premise_grounding(
             foreign_doc_tokens.update(_content_tokens(other_id))
     foreign_doc_tokens -= (own_doc_id_tokens | val_clause_tokens | span_heading_tokens | own_diff_file_tokens)
 
+    block_header_tokens = _preceding_block_header_tokens(doc.text, start)
     entity = str(raw_premise.get("entity") or raw_premise.get("subject") or "").strip()
     if entity and _is_material_named_entity(entity, all_doc_tokens):
         ent_tokens = set(_content_tokens(entity))
         in_val_clause = bool(ent_tokens) and ent_tokens <= val_clause_tokens
         in_sent_header = bool(ent_tokens) and bool(sent_header_tokens) and ent_tokens <= sent_header_tokens
         in_doc_header = bool(ent_tokens) and bool(doc_clauses_all) and ent_tokens <= set(_all_word_tokens(doc_clauses_all[0]))
+        in_block_header = bool(ent_tokens) and bool(block_header_tokens) and ent_tokens <= block_header_tokens
         core_ent_tokens = ent_tokens - own_scope_tokens
 
         if ent_tokens & foreign_doc_tokens:
@@ -824,6 +826,11 @@ def verify_premise_grounding(
         elif not core_ent_tokens and bool(ent_tokens & own_scope_tokens):
             checks_passed.append("entity_scoped_header_correspondence")
         elif (in_sent_header or in_doc_header) and not _has_competing_capitalized_entity(" ".join(val_clauses), ent_tokens):
+            checks_passed.append("entity_header_correspondence")
+        elif in_block_header and (
+            not _has_competing_capitalized_entity(" ".join(val_clauses), ent_tokens | block_header_tokens)
+            or bool(val_clause_tokens & block_header_tokens)
+        ):
             checks_passed.append("entity_header_correspondence")
         else:
             in_other_quote_clause = bool(ent_tokens) and ent_tokens <= quote_all_tokens
@@ -855,7 +862,6 @@ def verify_premise_grounding(
     if event_label:
         ev_tokens = set(_content_tokens(event_label))
         if ev_tokens:
-            block_header_tokens = _preceding_block_header_tokens(doc.text, start)
             val_preceding_label_tokens: set[str] = set()
             for idx, cl in enumerate(quote_clauses):
                 if cl in val_clause_set and idx > 0:

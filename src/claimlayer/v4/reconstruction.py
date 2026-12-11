@@ -296,8 +296,14 @@ def _normalize_input_name(raw: Any) -> str | None:
     return None
 
 
+def _normalize_expression_arg(arg: Any) -> Any:
+    if isinstance(arg, (int, float, bool)):
+        return {"const": arg}
+    return _normalize_expression(arg)
+
+
 def _normalize_expression(node: Any) -> Any:
-    """Normalize benign planner surface variants (e.g. '/x' inputs, op='const', descriptive op keys)."""
+    """Normalize benign planner surface variants (e.g. '/x' inputs, op='const', descriptive op keys, scalar args)."""
     if not isinstance(node, Mapping):
         return node
     keys = set(node)
@@ -317,10 +323,17 @@ def _normalize_expression(node: Any) -> Any:
         if extra_valid and isinstance(node["args"], list):
             return {
                 "op": node["op"],
-                "args": [_normalize_expression(a) for a in node["args"]],
+                "args": [_normalize_expression_arg(a) for a in node["args"]],
+            }
+    if len(keys) == 1:
+        only_k = next(iter(keys))
+        if only_k in EXPRESSION_PRIMITIVES and isinstance(node[only_k], list):
+            return {
+                "op": only_k,
+                "args": [_normalize_expression_arg(a) for a in node[only_k]],
             }
     return {
-        k: ([_normalize_expression(a) for a in v] if isinstance(v, list) else (_normalize_expression(v) if isinstance(v, Mapping) else v))
+        k: ([_normalize_expression_arg(a) for a in v] if (k == "args" and isinstance(v, list)) else ([_normalize_expression(a) for a in v] if isinstance(v, list) else (_normalize_expression(v) if isinstance(v, Mapping) else v)))
         for k, v in node.items()
     }
 
@@ -402,7 +415,14 @@ def parse_proposed_operations(
             try:
                 node_count = validate_expression(expr, inputs)
             except ExpressionError as exc:
-                defects.append({"code": "INVALID_PROPOSED_EXPRESSION", "message": f"'{name}': {exc}"})
+                defects.append({
+                    "code": "INVALID_PROPOSED_EXPRESSION",
+                    "message": f"'{name}': {exc}",
+                    "required_change": (
+                        'Expression nodes MUST use ONLY {"input":"<name>"}, {"const":<scalar|null>}, '
+                        'or {"op":"<primitive>","args":[<expr>,...]} — never shorthand like {"add":[...]}.'
+                    ),
+                })
                 continue
         seen.add(name)
         ops.append(ProposedOperation(

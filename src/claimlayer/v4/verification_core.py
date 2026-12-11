@@ -234,6 +234,18 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                     'premises unchanged, set conclusion_id=null and steps=[], and declare the missing conversion rule '
                     'in missing_premises.'
                 )
+            elif str(out.error_code) in {
+                'ADDITION_REQUIRES_AT_LEAST_TWO_OPERANDS',
+                'SUBTRACTION_REQUIRES_AT_LEAST_TWO_OPERANDS',
+                'MULTIPLICATION_REQUIRES_AT_LEAST_TWO_OPERANDS',
+                'DIVISION_REQUIRES_TWO_OPERANDS',
+            }:
+                extra['required_change']=(
+                    'Core arithmetic operations (add, sub, mul, div) require 2+ premise IDs in step.premises with parameters={}. '
+                    'Never pass numeric constants inside step.parameters (such as factor_1, term_1, or subtrahend); either extract '
+                    'each source constant as a literal premise or define a proposed_operation whose expression uses ONLY '
+                    '{"input":"<name>"}, {"const":<number>}, and {"op":"<primitive>","args":[...]}.'
+                )
             bad(str(out.error_code),f'Cannot execute {op}',**extra)
             row['derivation_status']='incomplete' if out.error_kind=='missing_input' else 'invalid'
             row['formal_comparison']='undetermined' if out.error_kind=='missing_input' else 'not_evaluated';return

@@ -153,7 +153,8 @@ def _values_match(
                 return abs(ba - bb) <= tol
             except UnmappedProposal:
                 return label_key(unit_a) == label_key(eff_ub) and da == db
-        return da == db
+        tol = Decimal("1e-9") * max(Decimal(1), abs(da), abs(db))
+        return abs(da - db) <= tol
 
     if isinstance(val_a, str) and isinstance(val_b, str):
         try:

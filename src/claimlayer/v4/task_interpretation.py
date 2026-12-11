@@ -4,7 +4,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 import re
 from .contracts import ContextBundle, TaskSpec, ContractError
+from .fidelity import _extract_typed_v4_quantity_details, base_quantities_equivalent
 from .reconstruction import content_tokens
+from .vocabulary import PHYSICAL_UNITS, UnitRegistry, label_key
 
 TASK_VERSION='task-2'
 COVERAGE_METHOD='original_quote_span_union-1'
@@ -32,7 +34,14 @@ _CLAIM_NUM_SCALES: tuple[Decimal, ...] = (
 )
 
 
-def _numeric_goal_matches_claim(val: Decimal, quote: str, claim: str) -> bool:
+def _numeric_goal_matches_claim(
+    val: Decimal,
+    quote: str,
+    claim: str,
+    *,
+    goal_unit: str | None = None,
+    unit_registry: UnitRegistry | None = None,
+) -> bool:
     quote_nums = _ARABIC_NUM_RE.findall(quote)
     if not quote_nums or _WORD_NUMBER_RE.search(quote):
         return True
@@ -47,6 +56,32 @@ def _numeric_goal_matches_claim(val: Decimal, quote: str, claim: str) -> bool:
             tol = Decimal("1e-9") * max(Decimal(1), abs_val, scaled)
             if abs(abs_val - scaled) <= tol:
                 return True
+    eff_reg = unit_registry or PHYSICAL_UNITS
+    typed_details, _ = _extract_typed_v4_quantity_details(claim, eff_reg)
+    if goal_unit and label_key(goal_unit) in eff_reg._labels:
+        u_obj = eff_reg.lookup(goal_unit)
+        target_base = abs_val * Decimal(u_obj.factor)
+        target_factor = Decimal(u_obj.factor)
+        if any(
+            eff_reg.lookup(base_u).dimension == u_obj.dimension
+            and base_quantities_equivalent(
+                abs(mag),
+                target_base,
+                raw_target_dec=abs_val,
+                target_unit_factor=target_factor,
+                same_unit=(src_u == u_obj.name),
+            )
+            for mag, base_u, _, src_u, _ in typed_details
+        ):
+            return True
+    elif goal_unit is None:
+        for mag, base_u, _, _, _ in typed_details:
+            rate_fac = eff_reg.rate_factor_to_unitless(base_u)
+            if rate_fac is not None:
+                unitless = abs(mag) * rate_fac
+                tol = Decimal("1e-9") * max(Decimal(1), unitless, abs_val)
+                if abs(unitless - abs_val) <= tol:
+                    return True
     return False
 
 
@@ -101,7 +136,13 @@ def claim_coverage(claim: str, goals) -> dict:
                 meaning='Content words of the original claim not quoted by any goal; not a semantic assessment')
 
 
-def capture_task(raw: Any, context: ContextBundle, producer: Mapping[str,Any]) -> TaskSpec:
+def capture_task(
+    raw: Any,
+    context: ContextBundle,
+    producer: Mapping[str, Any],
+    *,
+    unit_registry: UnitRegistry | None = None,
+) -> TaskSpec:
     if not isinstance(raw,Mapping) or not isinstance(raw.get('goals'),list) or not 1<=len(raw['goals'])<=64:
         raise ContractError('INVALID_TASK','task.goals must contain 1..64 structured goals','interpretation')
     claim=context.payload['original_claim'];seen=set();goals=[]
@@ -142,7 +183,17 @@ def capture_task(raw: Any, context: ContextBundle, producer: Mapping[str,Any]) -
                 dec_val=Decimal(str(g['value']).strip())
             except (InvalidOperation,ValueError):
                 dec_val=None
-            if dec_val is not None and dec_val.is_finite() and not _numeric_goal_matches_claim(dec_val,g['original_quote'],claim):
+            if (
+                dec_val is not None
+                and dec_val.is_finite()
+                and not _numeric_goal_matches_claim(
+                    dec_val,
+                    g['original_quote'],
+                    claim,
+                    goal_unit=g.get('unit'),
+                    unit_registry=unit_registry,
+                )
+            ):
                 raise ContractError(
                     'GOAL_VALUE_NOT_IN_CLAIM',
                     f"Goal '{g['goal_id']}' asserts numeric value {g['value']!r} which does not appear in original_quote "

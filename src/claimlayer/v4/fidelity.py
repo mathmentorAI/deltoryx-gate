@@ -225,59 +225,91 @@ _HOURS_PER_WEEK_SUFFIX_RE = re.compile(r"\s*(?:/\s*week|per\s+week|a\s+week)(?![
 _HOURS_PER_DAY_SUFFIX_RE = re.compile(r"\s*(?:/\s*day|per\s+day|a\s+day)(?![a-z0-9_])", re.IGNORECASE)
 
 
-def _extract_typed_v4_quantity_spans(
+def base_quantities_equivalent(
+    source_base: Decimal,
+    target_base: Decimal,
+    *,
+    raw_target_dec: Decimal,
+    target_unit_factor: Decimal,
+    same_unit: bool,
+) -> bool:
+    """Compare two base-unit quantities, allowing finite-decimal rounding only across different units."""
+    strict_tol = Decimal("1e-9") * max(Decimal(1), abs(source_base), abs(target_base))
+    diff = abs(source_base - target_base)
+    if same_unit:
+        return diff <= strict_tol
+    exp = raw_target_dec.as_tuple().exponent
+    if not isinstance(exp, int) or exp > 0:
+        exp = 0
+    half_ulp_base = Decimal("0.5") * (Decimal(10) ** exp) * abs(target_unit_factor)
+    rel_cap = Decimal("0.005") * max(abs(source_base), abs(target_base))
+    tol = max(strict_tol, min(half_ulp_base, rel_cap))
+    return diff <= tol
+
+
+_COMPOUND_GAP_RE = re.compile(r"\s*(?:(?:,|and|y)\s+|-\s*)?", re.IGNORECASE)
+
+
+def _extract_typed_v4_quantity_details(
     text: str,
     units: UnitRegistry = STANDARD_UNITS,
-) -> tuple[list[tuple[Decimal, str, tuple[int, int]]], list[tuple[int, int]]]:
-    """Extract `(normalized_Decimal, v4_base_unit, (start, end))` tuples and occupied spans."""
-    typed: list[tuple[Decimal, str, tuple[int, int]]] = []
+) -> tuple[list[tuple[Decimal, str, tuple[int, int], str, Decimal]], list[tuple[int, int]]]:
+    """Extract `(base_Decimal, base_unit, (start, end), source_unit_name, source_factor)` and occupied spans."""
+    details: list[tuple[Decimal, str, tuple[int, int], str, Decimal]] = []
     occupied: list[tuple[int, int]] = []
 
     for q in extract_quantities(text):
         start, end = q.span
         tail = text[end:]
-        mapped: tuple[Decimal, str] | None = None
+        mapped: tuple[Decimal, str, str, Decimal] | None = None
 
         if q.unit == "PERCENT":
             m = _PCT_PER_ANNUM_SUFFIX_RE.match(tail)
             if m:
                 end += m.end()
-                mapped = (q.magnitude, "percent_per_annum")
+                u_obj = units.lookup("percent_per_annum")
+                mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
         elif q.unit in ("USD", "EUR"):
             m_yr = _CUR_PER_YEAR_SUFFIX_RE.match(tail)
             m_mo = _CUR_PER_MONTH_SUFFIX_RE.match(tail) if not m_yr else None
             if m_yr:
                 end += m_yr.end()
-                mapped = (q.magnitude, f"{q.unit}_per_year")
+                u_obj = units.lookup(f"{q.unit}_per_year")
+                mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
             elif m_mo:
                 end += m_mo.end()
-                mapped = (q.magnitude * Decimal("12"), f"{q.unit}_per_year")
+                u_obj = units.lookup(f"{q.unit}_per_month")
+                mapped = (q.magnitude * Decimal("12"), units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
         elif q.unit == "HOURS":
             m_wk = _HOURS_PER_WEEK_SUFFIX_RE.match(tail)
             m_dy = _HOURS_PER_DAY_SUFFIX_RE.match(tail) if not m_wk else None
             if m_wk:
                 end += m_wk.end()
-                mapped = (q.magnitude, "hours_per_week")
+                u_obj = units.lookup("hours_per_week")
+                mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
             elif m_dy:
                 end += m_dy.end()
-                mapped = (q.magnitude, "hours_per_day")
+                u_obj = units.lookup("hours_per_day")
+                mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
 
         if mapped is None:
-            if q.unit in _UNIT_TO_V4_FACTOR:
+            if q.unit and label_key(q.unit) in units._labels:
+                u_obj = units.lookup(q.unit)
+                amt, reg_base = units.to_base(q.magnitude, u_obj.name, "fidelity")
+                mapped = (Decimal(amt), reg_base, u_obj.name, Decimal(u_obj.factor))
+            elif q.unit in _UNIT_TO_V4_FACTOR:
                 factor, base_u = _UNIT_TO_V4_FACTOR[q.unit]
                 if label_key(base_u) in units._labels:
-                    amt, reg_base = units.to_base(q.magnitude * factor, base_u, "fidelity")
-                    mapped = (Decimal(amt), reg_base)
+                    u_obj = units.lookup(base_u)
+                    amt, reg_base = units.to_base(q.magnitude * factor, u_obj.name, "fidelity")
+                    mapped = (Decimal(amt), reg_base, u_obj.name, Decimal(u_obj.factor))
                 else:
-                    mapped = (q.magnitude * factor, base_u)
-            elif label_key(q.unit) in units._labels:
-                amt, reg_base = units.to_base(q.magnitude, q.unit, "fidelity")
-                mapped = (Decimal(amt), reg_base)
+                    mapped = (q.magnitude * factor, base_u, base_u, Decimal("1"))
 
         if mapped is not None or q.unit not in ("NONE", "COUNT", None, ""):
             occupied.append((start, end))
         if mapped is not None:
-            typed.append((mapped[0], mapped[1], (start, end)))
+            details.append((mapped[0], mapped[1], (start, end), mapped[2], mapped[3]))
 
     # Scan for additional registry units (including custom Vocabulary units or snake_case names)
     labels_by_len: list[str] = []
@@ -317,11 +349,12 @@ def _extract_typed_v4_quantity_spans(
             if label_key(lookup_lbl) not in units._labels:
                 continue
             try:
-                amt, base_u = units.to_base(num_tok, lookup_lbl, "fidelity")
+                u_obj = units.lookup(lookup_lbl)
+                amt, base_u = units.to_base(num_tok, u_obj.name, "fidelity")
             except (UnmappedProposal, ValueError, InvalidOperation):
                 continue
             occupied.append(span)
-            typed.append((Decimal(amt), base_u, span))
+            details.append((Decimal(amt), base_u, span, u_obj.name, Decimal(u_obj.factor)))
 
     # Detect European comma percentages (e.g. '5,80 %' or '5,80 percent') and separated numbers
     pct_pat = re.compile(
@@ -340,13 +373,54 @@ def _extract_typed_v4_quantity_spans(
         if label_key(unit_name) not in units._labels:
             continue
         try:
-            amt, base_u = units.to_base(norm_num, unit_name, "fidelity")
+            u_obj = units.lookup(unit_name)
+            amt, base_u = units.to_base(norm_num, u_obj.name, "fidelity")
         except (UnmappedProposal, ValueError, InvalidOperation):
             continue
         occupied.append(span)
-        typed.append((Decimal(amt), base_u, span))
+        details.append((Decimal(amt), base_u, span, u_obj.name, Decimal(u_obj.factor)))
 
-    return typed, occupied
+    # Pass 4: combine adjacent decreasing-scale same-dimension compound quantities (e.g. "5 ft 3 in", "3 years 6 months")
+    single_sorted = sorted(details, key=lambda item: item[2][0])
+    compound_details: list[tuple[Decimal, str, tuple[int, int], str, Decimal]] = []
+    i = 0
+    while i < len(single_sorted):
+        run = [single_sorted[i]]
+        j = i + 1
+        while j < len(single_sorted):
+            prev = run[-1]
+            nxt = single_sorted[j]
+            if (
+                nxt[1] == prev[1]
+                and prev[0] >= 0
+                and nxt[0] >= 0
+                and nxt[4] < prev[4]
+                and nxt[2][0] >= prev[2][1]
+                and _COMPOUND_GAP_RE.fullmatch(text[prev[2][1] : nxt[2][0]]) is not None
+            ):
+                run.append(nxt)
+                j += 1
+            else:
+                break
+        if len(run) >= 2:
+            total_base = sum((item[0] for item in run), Decimal(0))
+            compound_details.append(
+                (total_base, run[0][1], (run[0][2][0], run[-1][2][1]), "__compound__", Decimal(0))
+            )
+            i = j
+        else:
+            i += 1
+    details.extend(compound_details)
+    return details, occupied
+
+
+def _extract_typed_v4_quantity_spans(
+    text: str,
+    units: UnitRegistry = STANDARD_UNITS,
+) -> tuple[list[tuple[Decimal, str, tuple[int, int]]], list[tuple[int, int]]]:
+    """Extract `(normalized_Decimal, v4_base_unit, (start, end))` tuples and occupied spans."""
+    details, occupied = _extract_typed_v4_quantity_details(text, units)
+    return [(mag, base_u, span) for mag, base_u, span, _, _ in details], occupied
 
 
 def _extract_typed_v4_quantities(
@@ -378,17 +452,29 @@ def _numeric_marker_present(
     if not target.is_finite():
         return False
 
-    typed_qs, occupied_spans = _extract_typed_v4_quantities(text, units)
+    typed_details, occupied_spans = _extract_typed_v4_quantity_details(text, units)
     if unit_hint is not None:
         if label_key(unit_hint) not in units._labels:
             return False
         try:
-            norm_amt, norm_unit = units.to_base(target, unit_hint, "fidelity")
+            u_obj = units.lookup(unit_hint)
+            norm_amt, norm_unit = units.to_base(target, u_obj.name, "fidelity")
             target_val = Decimal(norm_amt)
             target_unit = norm_unit
+            target_factor = Decimal(u_obj.factor)
         except (UnmappedProposal, ValueError, InvalidOperation):
             return False
-        if any(base_u == target_unit and mag == target_val for mag, base_u in typed_qs):
+        if any(
+            base_u == target_unit
+            and base_quantities_equivalent(
+                mag,
+                target_val,
+                raw_target_dec=target,
+                target_unit_factor=target_factor,
+                same_unit=(src_u == u_obj.name),
+            )
+            for mag, base_u, _, src_u, _ in typed_details
+        ):
             return True
         if scale_factor is not None and scale_factor > Decimal(1):
             scaled_cell_val = target_val / scale_factor
@@ -397,6 +483,13 @@ def _numeric_marker_present(
 
     if any(n == target for n in _extract_standalone_decimals_untyped(text, occupied_spans)):
         return True
+    for mag, base_u, _, _, _ in typed_details:
+        rate_fac = units.rate_factor_to_unitless(base_u)
+        if rate_fac is not None:
+            unitless = mag * rate_fac
+            tol = Decimal("1e-9") * max(Decimal(1), abs(unitless), abs(target))
+            if abs(unitless - target) <= tol:
+                return True
     if scale_factor is not None and scale_factor > Decimal(1):
         scaled_cell_val = target / scale_factor
         return any(n == scaled_cell_val for n in _extract_standalone_decimals_untyped(text, ()))

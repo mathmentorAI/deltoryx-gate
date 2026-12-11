@@ -19,7 +19,9 @@ from .fidelity import (
     FidelityFinding,
     _date_marker_present,
     _extract_standalone_decimal_spans_untyped,
+    _extract_typed_v4_quantity_details,
     _extract_typed_v4_quantity_spans,
+    base_quantities_equivalent,
     check_clause_boundary_completeness,
     enclosing_sentence,
 )
@@ -390,18 +392,39 @@ def _find_matching_clauses_for_value(
         for cl in clauses:
             cl_nums = _extract_clause_numbers(cl)
             raw_match = any(abs(n) == abs_target for n, _ in cl_nums)
-            typed_spans, _ = _extract_typed_v4_quantity_spans(cl, unit_registry)
+            typed_details, _ = _extract_typed_v4_quantity_details(cl, unit_registry)
 
             if unit is None:
                 if raw_match:
+                    matched_clauses.append(cl)
+                    continue
+                rate_unitless_match = False
+                for mag, base_u, _, _, _ in typed_details:
+                    rate_fac = unit_registry.rate_factor_to_unitless(base_u)
+                    if rate_fac is not None:
+                        unitless = abs(mag) * rate_fac
+                        tol = Decimal("1e-9") * max(Decimal(1), unitless, abs_target)
+                        if abs(unitless - abs_target) <= tol:
+                            rate_unitless_match = True
+                            break
+                if rate_unitless_match:
                     matched_clauses.append(cl)
                 continue
 
             # Unit declared: require compatible unit or dimension in the clause!
             assert target_dim is not None and target_base_val is not None
+            u_obj = unit_registry.lookup(unit)
+            target_factor = Decimal(u_obj.factor)
             exact_typed_match = any(
-                unit_registry.lookup(base_u).dimension == target_dim and abs(mag) == target_base_val
-                for mag, base_u, _ in typed_spans
+                unit_registry.lookup(base_u).dimension == target_dim
+                and base_quantities_equivalent(
+                    abs(mag),
+                    target_base_val,
+                    raw_target_dec=abs_target,
+                    target_unit_factor=target_factor,
+                    same_unit=(src_u == u_obj.name),
+                )
+                for mag, base_u, _, src_u, _ in typed_details
             )
             if exact_typed_match:
                 matched_clauses.append(cl)
@@ -409,7 +432,6 @@ def _find_matching_clauses_for_value(
 
             # Also check explicit unit aliases / tokens in clause alongside exact raw_match (e.g. 'días', 'EUR', 'USD')
             cl_folded = _fold_accents(cl).casefold()
-            u_obj = unit_registry.lookup(unit)
             unit_terms = {_fold_accents(lbl).casefold() for lbl in (u_obj.name, *u_obj.aliases)}
             has_declared_unit_token = any(
                 (re.search(r"(?<![a-z0-9])" + re.escape(ut) + r"(?![a-z0-9])", cl_folded) is not None)
@@ -422,17 +444,24 @@ def _find_matching_clauses_for_value(
                 continue
 
             # Check if the raw magnitude appears in this clause with a CONFLICTING unit!
-            if raw_match and typed_spans:
-                if any(unit_registry.lookup(base_u).dimension != target_dim for _, base_u, _ in typed_spans):
+            if raw_match and typed_details:
+                if any(unit_registry.lookup(base_u).dimension != target_dim for _, base_u, _, _, _ in typed_details):
                     unit_mismatch_seen = True
                     continue
                 if any(
-                    unit_registry.lookup(base_u).dimension == target_dim and abs(mag) != target_base_val
-                    for mag, base_u, _ in typed_spans
+                    unit_registry.lookup(base_u).dimension == target_dim
+                    and not base_quantities_equivalent(
+                        abs(mag),
+                        target_base_val,
+                        raw_target_dec=abs_target,
+                        target_unit_factor=target_factor,
+                        same_unit=(src_u == u_obj.name),
+                    )
+                    for mag, base_u, _, src_u, _ in typed_details
                 ):
                     unit_mismatch_seen = True
                     continue
-            if raw_match and not typed_spans:
+            if raw_match and not typed_details:
                 # Check if clause explicitly names a foreign unit word (e.g. 'semanas' when premise claims 'calendar_days')
                 other_unit_hit = False
                 for other_u in unit_registry._units.values():

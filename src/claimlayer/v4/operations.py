@@ -850,9 +850,10 @@ def _exec_comparison(
         return OperationOutput(ok=False, error_code=f"UNKNOWN_COMPARISON_UNIT:{exc.detail}", error_kind="formal_error")
     if ldim is not None and rdim is not None and ldim != rdim:
         return OperationOutput(ok=False, error_code="COMPARISON_UNIT_DIMENSION_MISMATCH", error_kind="formal_error")
+    tol = Decimal("1e-9") * max(Decimal(1), abs(lb), abs(rb))
     holds = {
-        "eq": lb == rb,
-        "ne": lb != rb,
+        "eq": abs(lb - rb) <= tol,
+        "ne": abs(lb - rb) > tol,
         "lt": lb < rb,
         "le": lb <= rb,
         "gt": lb > rb,

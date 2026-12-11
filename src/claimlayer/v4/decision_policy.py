@@ -41,6 +41,76 @@ class ActionPolicy:
         object.__setattr__(self, 'max_uncertainty_width', _validate_threshold('max_uncertainty_width', self.max_uncertainty_width))
 
 
+def _extract_contradiction_witnesses(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Collect verified Layer-3 premise witnesses backing formally contradicted goals."""
+    by_id: dict[str, Mapping[str, Any]] = {}
+    for rec in vp.get("evidence_checks") or ():
+        if isinstance(rec, Mapping) and rec.get("claim_id") is not None:
+            by_id[str(rec["claim_id"])] = rec
+
+    witnesses: list[dict[str, Any]] = []
+    for g in vp.get("goals") or ():
+        if not isinstance(g, Mapping):
+            continue
+        if g.get("derivation_status") != "valid" or g.get("formal_comparison") != "contradicted":
+            continue
+        conc = g.get("conclusion") if isinstance(g.get("conclusion"), Mapping) else {}
+        steps = [s for s in (g.get("verified_steps") or ()) if isinstance(s, Mapping)]
+        by_conc = {str(s.get("conclusion_id")): s for s in steps if s.get("conclusion_id") is not None}
+
+        leaf_ids: list[str] = []
+        seen_leaves: set[str] = set()
+        root_cid = conc.get("claim_id")
+        if root_cid is not None and str(root_cid) in by_conc:
+            stack = [str(root_cid)]
+            visited_nodes: set[str] = set()
+            while stack:
+                node_id = stack.pop()
+                if node_id in visited_nodes:
+                    continue
+                visited_nodes.add(node_id)
+                st = by_conc.get(node_id)
+                if st is not None:
+                    # Push in reverse so earlier premises are visited first in LIFO stack
+                    for pid in reversed([str(p) for p in (st.get("premises") or ())]):
+                        stack.append(pid)
+                elif node_id in by_id and node_id not in seen_leaves:
+                    seen_leaves.add(node_id)
+                    leaf_ids.append(node_id)
+        if not leaf_ids:
+            for st in steps:
+                for raw_pid in st.get("premises") or ():
+                    pid = str(raw_pid)
+                    if pid in by_id and pid not in seen_leaves:
+                        seen_leaves.add(pid)
+                        leaf_ids.append(pid)
+
+        grounded_premises: list[dict[str, Any]] = []
+        for pid in leaf_ids:
+            rec = by_id[pid]
+            ev = rec.get("evidence") if isinstance(rec.get("evidence"), Mapping) else {}
+            grounded_premises.append({
+                "claim_id": pid,
+                "kind": rec.get("kind"),
+                "grade": rec.get("grade"),
+                "value": rec.get("value"),
+                "unit": rec.get("unit"),
+                "entity": rec.get("entity"),
+                "predicate": rec.get("predicate"),
+                "document_id": ev.get("document_id"),
+                "quote": ev.get("quote"),
+            })
+        rel = g.get("reliability") if isinstance(g.get("reliability"), Mapping) else {}
+        witnesses.append({
+            "goal_id": g.get("goal_id"),
+            "grade": rel.get("grade"),
+            "conclusion_value": conc.get("value"),
+            "conclusion_unit": conc.get("unit"),
+            "grounded_premises": grounded_premises,
+        })
+    return witnesses
+
+
 def _build_human_summary(
     *,
     disposition: str,
@@ -48,6 +118,7 @@ def _build_human_summary(
     reasons: Sequence[str],
     vp: Mapping[str, Any],
     capacity_advisories: Sequence[Mapping[str, Any]],
+    contradiction_witnesses: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """Translate technical decision/verification codes into plain-language explanation."""
     if escalation_category == "capacity_limit":
@@ -100,7 +171,28 @@ def _build_human_summary(
     if disposition in ("INFORM", "PASS"):
         goals = vp.get("goals") or []
         if any(g.get("formal_comparison") == "contradicted" for g in goals):
-            return "Verificación formal completada: se detectó una contradicción formal frente a las fuentes."
+            base = "Verificación formal completada: se detectó una contradicción formal frente a las fuentes."
+            snippets: list[str] = []
+            for w in contradiction_witnesses:
+                for gp in w.get("grounded_premises") or ():
+                    if gp.get("value") is None and not gp.get("quote"):
+                        continue
+                    val_str = f"{gp.get('value')} {gp.get('unit')}".strip() if gp.get("value") is not None else ""
+                    q = str(gp.get("quote") or "").strip()
+                    q_short = (q[:140] + "...") if len(q) > 140 else q
+                    if val_str and q_short:
+                        snippets.append(f"{val_str} («{q_short}»)")
+                    elif val_str:
+                        snippets.append(val_str)
+                    elif q_short:
+                        snippets.append(f"«{q_short}»")
+                    if len(snippets) >= 2:
+                        break
+                if len(snippets) >= 2:
+                    break
+            if snippets:
+                return f"{base} Evidencia verificada: {'; '.join(snippets)}."
+            return base
         if goals and all(g.get("formal_comparison") == "satisfied" for g in goals):
             return "Verificación formal completada: todas las metas formales quedaron satisfechas por las fuentes."
         return "Verificación formal completada en modo informativo."
@@ -172,6 +264,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         authorized=not reasons;disposition='PASS' if authorized else 'ESCALATE'
         if authorized:reasons.append('EXPLICIT_ACTION_POLICY_SATISFIED')
         else:escalation_category='policy_requirement' if non_conf_reasons else 'confidence_threshold'
+    witnesses = _extract_contradiction_witnesses(vp)
     payload=dict(disposition=disposition,escalation_category=escalation_category,authorized=authorized,scope=scope,reasons=reasons,
                  confidence_interval=vp.get('confidence_interval'),
                  empirical_confidence_interval=vp.get('empirical_confidence_interval'),
@@ -181,12 +274,14 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                  context_digest=context.content_digest,verification_digest=verification.content_digest,
                  interpretation='model_proposed' if task is not None else 'not_available',
                  capacity_advisory=[dict(item) for item in capacity_advisories],
+                 contradiction_witnesses=witnesses,
                  human_summary=_build_human_summary(
                      disposition=disposition,
                      escalation_category=escalation_category,
                      reasons=reasons,
                      vp=vp,
                      capacity_advisories=capacity_advisories,
+                     contradiction_witnesses=witnesses,
                  ),
                  claim_coverage=dict(complete=coverage.get('complete'),coverage_ratio=coverage.get('coverage_ratio'),
                                      uncovered_spans=[sp['text'] for sp in coverage.get('uncovered_spans',[])]) if coverage else None,

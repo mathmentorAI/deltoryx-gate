@@ -155,7 +155,11 @@ class ClaimVerifier:
                 )
                 return GateResult(bundle, None, None, None, verification, decision, canonical(pre_trace))
         traces=[];task=premises=plan=None;feedback=None;verification=None;infrastructure=False
-        for attempt in range(1,self.max_retries+2):
+        semantic_attempts=0;format_retries_used=0
+        max_format_retries=1 if self.max_retries>0 else 0
+        attempt=0
+        while semantic_attempts<=self.max_retries:
+            attempt+=1
             escalated=attempt>1 and self.repair_planner is not None
             fresh_escalation=bool(escalated and self.allow_fresh_task_on_escalation)
             active_planner=self.repair_planner if escalated else self.planner
@@ -176,15 +180,25 @@ class ClaimVerifier:
                                         stage=err_stage,
                                         detected_by='provider_adapter',repair_owner=err_owner)]
                 event['status']='provider_error' if infrastructure else ('capacity_limit' if is_cap else 'rejected')
-                traces.append(event);feedback=event['issues']
-                if infrastructure or is_cap:break
+                traces.append(event)
+                if infrastructure or is_cap:
+                    feedback=event['issues']
+                    break
+                prior=[i for i in (feedback or ()) if i.get('code')!=err_code]
+                feedback=[*prior,*event['issues']]
+                if format_retries_used<max_format_retries:
+                    format_retries_used+=1
+                    continue
+                semantic_attempts+=1
                 continue
+            semantic_attempts+=1
             raw=call.proposal
             try:
                 raw_task = raw.get('task')
+                eff_unit_reg = profile.effective_unit_registry()
                 if task is not None and raw.get('reinterpretation') is not True and not fresh_escalation:
                     if raw_task is not None:
-                        candidate = capture_task(raw_task, bundle, producer)
+                        candidate = capture_task(raw_task, bundle, producer, unit_registry=eff_unit_reg)
                         if canonical(candidate.payload.get('goals')) != canonical(task.payload.get('goals')):
                             raise ContractError(
                                 'TASK_CHANGED_IN_REPAIR',
@@ -198,7 +212,7 @@ class ClaimVerifier:
                             'task object is required on initial attempt or when reinterpretation is true',
                             'interpretation',
                         )
-                    candidate = capture_task(raw_task, bundle, producer)
+                    candidate = capture_task(raw_task, bundle, producer, unit_registry=eff_unit_reg)
                     if task is not None and canonical(candidate.payload) != canonical(task.payload):
                         event['invalidated_artifacts'] = [a.artifact_id for a in (task, premises, plan, verification) if a is not None]
                         if fresh_escalation and raw.get('reinterpretation') is not True:

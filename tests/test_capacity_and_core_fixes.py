@@ -1153,3 +1153,246 @@ def test_proposed_output_type_value_or_omitted_normalizes_to_any_and_repair_guid
     row = goal_row(ver)
     assert row["derivation_status"] == "valid"
     assert row["formal_comparison"] == "satisfied"
+
+
+def test_decision_policy_exposes_contradiction_witnesses_for_boolean_refutation() -> None:
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.decision_policy import decide
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.plan_synthesis import capture_plan
+    from claimlayer.v4.premise_builder import build_premises
+    from claimlayer.v4.task_interpretation import capture_task
+    from claimlayer.v4.verification_core import verify_derivation
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    producer = {"component": "test", "version": "1"}
+    docs = {"patient_note": "Patient weighs 97 kg on admission."}
+    p1 = {
+        "claim_id": "p1",
+        "kind": "literal",
+        "document_id": "patient_note",
+        "quote": "Patient weighs 97 kg on admission.",
+        "entity": "Patient",
+        "event": "weighs",
+        "predicate": "actual_weight_kg",
+        "value": 97,
+        "unit": "kg",
+    }
+    st = step(
+        "is_present",
+        premises=["p1"],
+        cid="c1",
+        output={"subject": "patient_note", "predicate": "actual_weight_kg_present", "revision": "source", "scope": {}, "conditions": []},
+    )
+    claim = "Actual weight is not provided."
+    ctx = build_context(docs, claim)
+    task = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": claim, "subject": "patient_note", "predicate": "actual_weight_kg_present", "value": False, "unit": None}]},
+        ctx,
+        producer,
+        unit_registry=PHYSICAL_UNITS,
+    )
+    prem = build_premises([p1], ctx, task, profile, producer)
+    plan = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [st], "missing_premises": []}]}, task, prem, producer)
+    ver = verify_derivation(ctx, task, prem, plan, profile=profile)
+    dec = decide(ctx, task, ver).payload
+
+    assert "contradicción formal" in dec["human_summary"]
+    assert "97 kg" in dec["human_summary"]
+    witnesses = dec["contradiction_witnesses"]
+    assert len(witnesses) == 1
+    assert witnesses[0]["goal_id"] == "g1"
+    assert witnesses[0]["grade"] == "A"
+    gp = witnesses[0]["grounded_premises"][0]
+    assert gp["claim_id"] == "p1"
+    assert gp["value"] == 97
+    assert gp["unit"] == "kg"
+    assert gp["document_id"] == "patient_note"
+    assert gp["quote"] == "Patient weighs 97 kg on admission."
+
+
+def test_premise_grounding_accepts_compound_and_equivalent_unit_conversions_and_rejects_hallucinations() -> None:
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.premise_builder import build_premises
+    from claimlayer.v4.task_interpretation import capture_task
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    producer = {"component": "test", "version": "1"}
+
+    def _bind(text: str, value, unit):
+        ctx = build_context({"doc": text}, "Source value")
+        task = capture_task({"goals": [{"goal_id": "g1", "original_quote": "Source value", "subject": "doc", "predicate": "val", "value": True, "unit": None}]}, ctx, producer)
+        return build_premises(
+            [{"claim_id": "p1", "kind": "literal", "document_id": "doc", "quote": text, "entity": "doc", "event": "is", "predicate": "val", "value": value, "unit": unit}],
+            ctx,
+            task,
+            profile,
+            producer,
+        ).payload
+
+    # Accepted deterministic equivalences
+    assert _bind("She is 160 cm (5 ft 3 in) tall.", 63, "in")["admitted"]
+    assert _bind("She is 160 cm tall.", 62.99, "in")["admitted"]
+    assert _bind("Weight is 105 kg.", 231.49, "lb")["admitted"]
+    assert _bind("Fee is 1000 EUR per year.", 83.33, "EUR_per_month")["admitted"]
+    assert _bind("Rate is 5%.", 0.05, None)["admitted"]
+    assert _bind("Spread is 25 bps.", 0.0025, None)["admitted"]
+    assert _bind("Term is 3 years 6 months.", 42, "months")["admitted"]
+    assert _bind("Delay is 2 weeks 3 days.", 17, "calendar_days")["admitted"]
+
+    # Strictly rejected non-equivalences and hallucinations
+    assert _bind("Items weigh 10 kg 20 kg.", 30, "kg")["rejected"][0]["code"] == "VALUE_NOT_IN_EVIDENCE"
+    assert _bind("Height is 160 cm.", 64, "in")["rejected"][0]["code"] == "VALUE_NOT_IN_EVIDENCE"
+    assert _bind("Balance is 1000.4 USD.", 1000, "USD")["rejected"][0]["code"] == "VALUE_NOT_IN_EVIDENCE"
+    assert _bind("Balance is 50 EUR.", 51, "EUR")["rejected"][0]["code"] == "VALUE_NOT_IN_EVIDENCE"
+    assert _bind("Balance is 100 USD.", 100, "EUR")["rejected"][0]["code"] == "UNIT_MISMATCH_WITH_EVIDENCE"
+
+
+def test_capture_task_accepts_unit_equivalent_goal_and_rejects_hallucinated() -> None:
+    import pytest
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.contracts import ContractError
+    from claimlayer.v4.task_interpretation import capture_task
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    producer = {"component": "test", "version": "1"}
+
+    ctx1 = build_context({"doc": "Height is 5 ft 3 in."}, "Height is 5 ft 3 in.")
+    t1 = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": "Height is 5 ft 3 in.", "subject": "p", "predicate": "height", "value": 63, "unit": "in"}]},
+        ctx1,
+        producer,
+        unit_registry=PHYSICAL_UNITS,
+    )
+    assert t1.payload["goals"][0]["value"] == 63
+
+    ctx2 = build_context({"doc": "Weight is 105 kg."}, "Weight is 105 kg.")
+    t2 = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": "Weight is 105 kg.", "subject": "p", "predicate": "weight", "value": 231.49, "unit": "lb"}]},
+        ctx2,
+        producer,
+        unit_registry=PHYSICAL_UNITS,
+    )
+    assert t2.payload["goals"][0]["value"] == 231.49
+
+    ctx3 = build_context({"doc": "Weight is 79.9 kg."}, "Weight is 91.555 kg.")
+    with pytest.raises(ContractError) as exc:
+        capture_task(
+            {"goals": [{"goal_id": "g1", "original_quote": "Weight is 91.555 kg.", "subject": "p", "predicate": "weight", "value": 79.9, "unit": "kg"}]},
+            ctx3,
+            producer,
+            unit_registry=PHYSICAL_UNITS,
+        )
+    assert exc.value.code == "GOAL_VALUE_NOT_IN_CLAIM"
+
+
+def test_dimensionless_values_match_and_eq_apply_1e9_tolerance() -> None:
+    from decimal import Decimal
+    from claimlayer.v4._formal_utils import _values_match
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.justification import ClaimNode
+    from claimlayer.v4.operations import build_default_operation_catalog
+    from claimlayer.v4.vocabulary import STANDARD_UNITS
+
+    assert _values_match(1, None, Decimal("0.9999999999"), None, STANDARD_UNITS) is True
+    assert _values_match(1, None, Decimal("0.999999"), None, STANDARD_UNITS) is False
+
+    cat = build_default_operation_catalog()
+    prof = DomainProfile(profile_id="std", unit_registry=STANDARD_UNITS)
+    a = ClaimNode("a", value=1)
+    b_close = ClaimNode("b", value=0.9999999999)
+    b_far = ClaimNode("b2", value=0.999999)
+    assert cat.execute("eq", [a, b_close], {}, prof).value is True
+    assert cat.execute("eq", [a, b_far], {}, prof).value is False
+    assert cat.execute("ne", [a, b_close], {}, prof).value is False
+    assert cat.execute("ne", [a, b_far], {}, prof).value is True
+
+
+def test_orchestrator_grants_one_format_retry_preserving_semantic_feedback() -> None:
+    from claimlayer.v4.orchestration import ClaimVerifier
+
+    seen_feedbacks = []
+
+    class FormatGlitchModel:
+        identity = {"provider": "test", "model": "fmt-model"}
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def complete(self, system, payload, *, response_format=None):
+            self.calls += 1
+            seen_feedbacks.append(payload.get("repair_feedback"))
+            if self.calls == 1:
+                # Semantic defect: cited wrong value 99 instead of 10
+                return {
+                    "output": {
+                        "task": {"goals": [{
+                            "goal_id": "g1", "original_quote": "Value is 10 USD.", "kind": "fact",
+                            "subject": "doc", "predicate": "amount", "value": 10, "unit": "USD",
+                            "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
+                        }], "ambiguities": []},
+                        "premises": [{
+                            "claim_id": "p1", "kind": "literal", "document_id": "doc", "quote": "Amount is 10 USD.",
+                            "entity": "doc", "event": "Amount", "predicate": "amount", "value": 99, "unit": "USD",
+                        }],
+                        "proposed_operations": [],
+                        "plans": [{"goal_id": "g1", "conclusion_id": "c1", "missing_premises": [], "steps": [{
+                            "step_id": "s1", "operation": "identity", "premises": ["p1"], "conclusion_id": "c1",
+                            "parameters": {}, "output": {"subject": "doc", "predicate": "amount", "revision": "source", "scope": {}, "conditions": []},
+                        }]}],
+                        "assumptions": [],
+                    },
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+                }
+            if self.calls == 2:
+                # Purely syntactic JSON error on repair
+                return {
+                    "content": "{not valid json",
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                }
+            return {
+                "output": {
+                    "task": None,
+                    "reinterpretation": False,
+                    "premises": [{
+                        "claim_id": "p1", "kind": "literal", "document_id": "doc", "quote": "Amount is 10 USD.",
+                        "entity": "doc", "event": "Amount", "predicate": "amount", "value": 10, "unit": "USD",
+                    }],
+                    "proposed_operations": [],
+                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "missing_premises": [], "steps": [{
+                        "step_id": "s1", "operation": "identity", "premises": ["p1"], "conclusion_id": "c1",
+                        "parameters": {}, "output": {"subject": "doc", "predicate": "amount", "revision": "source", "scope": {}, "conditions": []},
+                    }]}],
+                    "assumptions": [],
+                },
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            }
+
+    res = ClaimVerifier(model=FormatGlitchModel(), max_retries=1, structured_output=False).verify(
+        {"doc": "Amount is 10 USD."}, "Value is 10 USD."
+    )
+    assert res.trace["calls"] == 3
+    assert res.verification.payload["derivation_status"] == "valid"
+    codes_seen_on_call3 = {i.get("code") for i in (seen_feedbacks[2] or [])}
+    assert "VALUE_NOT_IN_EVIDENCE" in codes_seen_on_call3
+    assert "malformed_proposal" in codes_seen_on_call3
+
+    class AlwaysMalformedModel:
+        identity = {"provider": "test", "model": "bad-json"}
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def complete(self, system, payload, *, response_format=None):
+            self.calls += 1
+            return {"content": "{bad", "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}}
+
+    zero_retry_model = AlwaysMalformedModel()
+    res_zero = ClaimVerifier(model=zero_retry_model, max_retries=0, structured_output=False).verify(
+        {"doc": "Amount is 10 USD."}, "Value is 10 USD."
+    )
+    assert zero_retry_model.calls == 1
+    assert res_zero.trace["calls"] == 1

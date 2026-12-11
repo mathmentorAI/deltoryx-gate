@@ -441,10 +441,12 @@ def parse_proposed_operations(
                 })
                 continue
         seen.add(name)
+        raw_ot = str(po.get("output_type") or "").strip()
+        norm_ot = "any" if (not raw_ot or raw_ot == "value") else raw_ot
         ops.append(ProposedOperation(
             name=name, description=str(po.get("description") or "")[:1000], inputs=tuple(inputs),
             expression=dict(expr) if isinstance(expr, Mapping) else None,
-            output_type=str(po.get("output_type") or "value"), output_unit=(None if unit in (None, "") else str(unit)),
+            output_type=norm_ot, output_unit=(None if unit in (None, "") else str(unit)),
             grade="C" if expr is not None else "D", node_count=node_count,
         ))
     return ops, defects

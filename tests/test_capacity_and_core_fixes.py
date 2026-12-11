@@ -1095,3 +1095,61 @@ def test_claim_verifier_reuses_model_for_decomposed_repair_synthesis_mode() -> N
     assert cv.repair_planner is not None
     assert cv.repair_planner.model is m
     assert cv.repair_planner.synthesis_mode == "decomposed"
+
+
+def test_proposed_output_type_value_or_omitted_normalizes_to_any_and_repair_guidance_covers_unknown_kind() -> None:
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.plan_synthesis import capture_plan
+    from claimlayer.v4.premise_builder import REPAIR_GUIDANCE, build_premises
+    from claimlayer.v4.task_interpretation import capture_task
+    from claimlayer.v4.verification_core import verify_derivation
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    assert "literal" in REPAIR_GUIDANCE["UNKNOWN_PREMISE_KIND"]
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    producer = {"component": "test", "version": "1"}
+    docs = {"note": "Measured length is 10 m."}
+    p1 = {"claim_id": "p1", "kind": "literal", "document_id": "note", "quote": "Measured length is 10 m.", "entity": "note", "event": "Measured length", "predicate": "length", "value": 10, "unit": "m"}
+    ctx = build_context(docs, "Doubled length is 20 m.")
+    task = capture_task({"goals": [{"goal_id": "g1", "original_quote": "Doubled length is 20 m.", "subject": "note", "predicate": "doubled_length", "value": 20, "unit": "m"}]}, ctx, producer)
+    prem = build_premises([p1], ctx, task, profile, producer)
+    plan = capture_plan(
+        {
+            "proposed_operations": [
+                {
+                    "name": "double_m",
+                    "description": "Double length in m",
+                    "inputs": ["x"],
+                    "output_type": "value",
+                    "output_unit": "m",
+                    "expression": {"op": "mul", "args": [{"input": "x"}, {"const": 2}]},
+                }
+            ],
+            "plans": [
+                {
+                    "goal_id": "g1",
+                    "conclusion_id": "c1",
+                    "missing_premises": [],
+                    "steps": [
+                        {
+                            "step_id": "s1",
+                            "operation": "double_m",
+                            "premises": ["p1"],
+                            "conclusion_id": "c1",
+                            "parameters": {},
+                            "output": {"subject": "note", "predicate": "doubled_length", "revision": "source", "scope": {}, "conditions": []},
+                        }
+                    ],
+                }
+            ],
+        },
+        task,
+        prem,
+        producer,
+    )
+    ver = verify_derivation(ctx, task, prem, plan, profile=profile)
+    row = goal_row(ver)
+    assert row["derivation_status"] == "valid"
+    assert row["formal_comparison"] == "satisfied"

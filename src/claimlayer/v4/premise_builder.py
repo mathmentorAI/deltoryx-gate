@@ -34,6 +34,7 @@ REPAIR_GUIDANCE={
     'DIFF_PRESENCE_FILE_MISMATCH':'Use the exact file path of the cited range; do not cite another file. Omit file only when the entire range identifies one file and one side.',
     'DIFF_PRESENCE_SIDE_MISMATCH':'The declared side conflicts with the cited lines. Choose the intended range and its actual side; do not relabel removed or context lines as added.',
     'DIFF_PRESENCE_INVALID_SIDE':'Use side=added, removed or context, or omit it only for a range that unambiguously identifies one file and one side.',
+    'UNKNOWN_PREMISE_KIND':'Premise kind MUST be one of "literal", "interpreted", "quote", or "diff_presence" (never "fact" or "claim"; "fact" is only for task.goals[].kind).',
 }
 
 

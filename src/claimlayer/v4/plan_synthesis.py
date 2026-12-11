@@ -686,7 +686,7 @@ class ClaimDerivationPlanner:
             stage1_system += (
                 '\nReturn ONLY one JSON object with keys: {task, premises}'
                 + (' (+ reinterpretation:boolean; set task=null when reinterpretation=false).' if frozen_task is not None else '.')
-                + '\n- premises[]: {claim_id, kind, document_id, revision, line_start/line_end OR quote, entity, event, predicate, value, unit, direction, anchor_reference, scope, conditions}.'
+                + '\n- premises[]: {claim_id, kind:"literal|interpreted|quote|diff_presence", document_id, revision, line_start/line_end OR quote, entity, event, predicate, value, unit, direction, anchor_reference, scope, conditions}.'
             )
         try:
             resp1 = self._complete(stage1_system, stage1_payload, response_format=stage1_rf)

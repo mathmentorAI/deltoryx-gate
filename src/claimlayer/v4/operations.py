@@ -632,6 +632,30 @@ def _exec_temporal_duration(
     )
 
 
+def _select_additive_unit(
+    raw_pairs: Sequence[tuple[Decimal, str | None]],
+    expected_dim: str,
+    parameters: Mapping[str, Any],
+    reg: UnitRegistry,
+) -> str:
+    """Pick output unit: explicit target_unit -> shared operand unit -> finer operand unit."""
+    target_u = parameters.get("target_unit")
+    if target_u:
+        try:
+            tu = reg.lookup(str(target_u))
+            if tu.dimension == expected_dim:
+                return tu.name
+        except UnmappedProposal:
+            pass
+    canon_objs = [reg.lookup(u) for _, u in raw_pairs if u]
+    if canon_objs:
+        names = [u.name for u in canon_objs]
+        if len(set(names)) == 1:
+            return names[0]
+        return min(canon_objs, key=lambda u: Decimal(u.factor)).name
+    return reg.base(expected_dim)
+
+
 def _exec_additive(
     op: str,
     premises: Sequence[ClaimNode],
@@ -687,22 +711,27 @@ def _exec_additive(
     if expected_dim is not None:
         if op == "sub" and expected_dim == "ratio":
             out_unit: str | None = "percentage_point"
+            res_out = res
         elif op == "sub" and expected_dim == "annual_rate":
             out_unit = "percentage_points_per_annum"
+            res_out = res
         else:
-            out_unit = reg.base(expected_dim)
+            out_unit = _select_additive_unit(raw_pairs, expected_dim, parameters, reg)
+            res_out = res / Decimal(reg.lookup(out_unit).factor)
     else:
         out_unit = None
+        res_out = res
 
     return OperationOutput(
         ok=True,
-        value=_decimal_to_json(res),
+        value=_decimal_to_json(res_out),
         unit=out_unit,
         details={
             "operation": op,
             "operands_base": [str(v) for v in converted],
             "dimension": expected_dim,
-            "computed_exact": str(res),
+            "computed_exact": str(res_out),
+            "computed_base": str(res),
         },
     )
 
@@ -729,21 +758,23 @@ def _exec_mul(
         else:
             dims.append(None)
 
-    non_rate_dims = {d for d in dims if d is not None and not reg.is_rate_or_ratio_dimension(d)}
+    non_rate_dim_entries = [
+        (idx, dim, pairs[idx][1])
+        for idx, dim in enumerate(dims)
+        if dim is not None and not reg.is_rate_or_ratio_dimension(dim)
+    ]
     out_unit: str | None = None
     res = Decimal(1)
-    if len(non_rate_dims) == 1:
-        base_dim = next(iter(non_rate_dims))
-        out_unit = reg.base(base_dim)
+    if len(non_rate_dim_entries) == 1:
+        _, _, single_u = non_rate_dim_entries[0]
+        assert single_u is not None
+        out_unit = reg.lookup(single_u).name
         for (raw_v, raw_u), dim in zip(pairs, dims):
             assert raw_v is not None
             if reg.is_rate_or_ratio_dimension(dim) and raw_u:
                 factor = reg.rate_factor_to_unitless(raw_u)
                 assert factor is not None
                 res *= raw_v * factor
-            elif dim is not None:
-                bv, _, _ = _convert_to_base_decimal(raw_v, raw_u, reg)
-                res *= bv
             else:
                 res *= raw_v
     elif not any(d is not None for d in dims):
@@ -793,8 +824,9 @@ def _exec_div(
             return OperationOutput(ok=True, value=_decimal_to_json(res), unit="percent", details={"computed_exact": str(res)})
         return OperationOutput(ok=True, value=_decimal_to_json(res), unit=None, details={"computed_exact": str(res)})
     if ndim is not None and ddim is None:
-        res = nb / db
-        return OperationOutput(ok=True, value=_decimal_to_json(res), unit=reg.base(ndim), details={"computed_exact": str(res)})
+        assert n_unit is not None
+        res = n_val / d_val
+        return OperationOutput(ok=True, value=_decimal_to_json(res), unit=reg.lookup(n_unit).name, details={"computed_exact": str(res)})
     res = n_val / d_val
     return OperationOutput(ok=True, value=_decimal_to_json(res), unit=None, details={"computed_exact": str(res)})
 

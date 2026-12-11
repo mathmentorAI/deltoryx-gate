@@ -695,17 +695,17 @@ def test_exec_mul_scales_single_dimension_non_base_units_to_base() -> None:
     n_two = ClaimNode(claim_id="p2", subject="patient", predicate="factor", kind="extraction", value=2, unit=None)
     res1 = mul_op.executor([n_mass, n_two], {}, profile)
     assert res1.ok is True
-    assert res1.unit == "g"
-    assert Decimal(str(res1.value)) == Decimal("10000")
-    assert _values_match(res1.value, res1.unit, 10, "kg", PHYSICAL_UNITS)
+    assert res1.unit == "kg"
+    assert Decimal(str(res1.value)) == Decimal("10")
+    assert _values_match(res1.value, res1.unit, 10000, "g", PHYSICAL_UNITS)
 
     n_w = ClaimNode(claim_id="p3", subject="patient", predicate="delta_w", kind="extraction", value=50, unit="kg")
     n_k = ClaimNode(claim_id="p4", subject="patient", predicate="coef", kind="extraction", value=0.4, unit=None)
     res2 = mul_op.executor([n_k, n_w], {}, profile)
     assert res2.ok is True
-    assert res2.unit == "g"
-    assert Decimal(str(res2.value)) == Decimal("20000")
-    assert _values_match(res2.value, res2.unit, 20, "kg", PHYSICAL_UNITS)
+    assert res2.unit == "kg"
+    assert Decimal(str(res2.value)) == Decimal("20")
+    assert _values_match(res2.value, res2.unit, 20000, "g", PHYSICAL_UNITS)
 
 
 def test_arithmetic_arity_and_proposed_expression_emit_actionable_required_change() -> None:
@@ -1006,8 +1006,9 @@ def test_conclusion_presented_in_target_unit_when_same_dimension() -> None:
 
     profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
     producer = {"component": "test", "version": "1"}
-    docs = {"protocol": "Base 50 kg plus 2.3 kg times 13."}
-    p1 = {"claim_id": "p1", "kind": "literal", "document_id": "protocol", "quote": "Base 50 kg", "entity": "protocol", "event": "Base", "predicate": "base_weight", "value": 50, "unit": "kg"}
+    docs = {"protocol": "Base 50000 g and 50 kg plus 2.3 kg times 13."}
+    p1_g = {"claim_id": "p1", "kind": "literal", "document_id": "protocol", "quote": "Base 50000 g", "entity": "protocol", "event": "Base", "predicate": "base_weight", "value": 50000, "unit": "g"}
+    p1_kg = {"claim_id": "p1", "kind": "literal", "document_id": "protocol", "quote": "and 50 kg", "entity": "protocol", "event": "and", "predicate": "base_weight", "value": 50, "unit": "kg"}
     p2 = {"claim_id": "p2", "kind": "literal", "document_id": "protocol", "quote": "plus 2.3 kg", "entity": "protocol", "event": "plus", "predicate": "slope", "value": 2.3, "unit": "kg"}
     p3 = {"claim_id": "p3", "kind": "literal", "document_id": "protocol", "quote": "times 13", "entity": "protocol", "event": "times", "predicate": "delta", "value": 13, "unit": None}
     s1 = step("mul", premises=["p2", "p3"], cid="c1", output={"subject": "patient", "predicate": "inc", "revision": "source", "scope": {}, "conditions": []})
@@ -1020,16 +1021,25 @@ def test_conclusion_presented_in_target_unit_when_same_dimension() -> None:
         ctx,
         producer,
     )
-    prem = build_premises([p1, p2, p3], ctx, task, profile, producer)
-    plan = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c2", "steps": [s1, s2], "missing_premises": []}]}, task, prem, producer)
-    ver = verify_derivation(ctx, task, prem, plan, profile=profile)
-    row = goal_row(ver)
-    assert row["derivation_status"] == "valid"
-    assert row["formal_comparison"] == "contradicted"
-    assert row["conclusion"]["value"] == 79.9
-    assert row["conclusion"]["unit"] == "kg"
-    assert row["conclusion"]["base_value"] == 79900
-    assert row["conclusion"]["base_unit"] == "g"
+    prem_mixed = build_premises([p1_g, p2, p3], ctx, task, profile, producer)
+    plan_mixed = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c2", "steps": [s1, s2], "missing_premises": []}]}, task, prem_mixed, producer)
+    ver_mixed = verify_derivation(ctx, task, prem_mixed, plan_mixed, profile=profile)
+    row_mixed = goal_row(ver_mixed)
+    assert row_mixed["derivation_status"] == "valid"
+    assert row_mixed["formal_comparison"] == "contradicted"
+    assert row_mixed["conclusion"]["value"] == 79.9
+    assert row_mixed["conclusion"]["unit"] == "kg"
+    assert row_mixed["conclusion"]["base_value"] == 79900
+    assert row_mixed["conclusion"]["base_unit"] == "g"
+
+    prem_same = build_premises([p1_kg, p2, p3], ctx, task, profile, producer)
+    plan_same = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c2", "steps": [s1, s2], "missing_premises": []}]}, task, prem_same, producer)
+    ver_same = verify_derivation(ctx, task, prem_same, plan_same, profile=profile)
+    row_same = goal_row(ver_same)
+    assert row_same["derivation_status"] == "valid"
+    assert row_same["formal_comparison"] == "contradicted"
+    assert row_same["conclusion"]["value"] == 79.9
+    assert row_same["conclusion"]["unit"] == "kg"
 
 
 def test_is_present_refutes_false_absence_claim_at_grade_a() -> None:
@@ -1396,3 +1406,221 @@ def test_orchestrator_grants_one_format_retry_preserving_semantic_feedback() -> 
     )
     assert zero_retry_model.calls == 1
     assert res_zero.trace["calls"] == 1
+
+
+def test_arithmetic_preserves_operand_units_and_finer_mixed_unit() -> None:
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.justification import ClaimNode
+    from claimlayer.v4.operations import build_default_operation_catalog
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    cat = build_default_operation_catalog()
+    prof = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+
+    r_sub_yrs = cat.execute("sub", [ClaimNode("a", value=140, unit="years"), ClaimNode("b", value=55, unit="years")], {}, prof)
+    assert r_sub_yrs.ok and r_sub_yrs.value == 85 and r_sub_yrs.unit == "years"
+
+    r_sub_alb = cat.execute("sub", [ClaimNode("a", value=4.0, unit="g/dL"), ClaimNode("b", value=3.1, unit="g/dL")], {}, prof)
+    assert r_sub_alb.ok and r_sub_alb.value == 0.9 and r_sub_alb.unit == "g/dL"
+
+    r_add_mix = cat.execute("add", [ClaimNode("a", value=5, unit="ft"), ClaimNode("b", value=2, unit="in")], {}, prof)
+    assert r_add_mix.ok and r_add_mix.value == 62 and r_add_mix.unit == "in"
+
+    r_mul = cat.execute("mul", [ClaimNode("a", value=2.3, unit="kg"), ClaimNode("b", value=13)], {}, prof)
+    assert r_mul.ok and r_mul.value == 29.9 and r_mul.unit == "kg"
+
+    r_div = cat.execute("div", [ClaimNode("a", value=10, unit="kg"), ClaimNode("b", value=2)], {}, prof)
+    assert r_div.ok and r_div.value == 5 and r_div.unit == "kg"
+
+
+def test_mul_two_same_dimension_operands_does_not_claim_linear_unit() -> None:
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.justification import ClaimNode
+    from claimlayer.v4.operations import build_default_operation_catalog
+    from claimlayer.v4.plan_synthesis import capture_plan
+    from claimlayer.v4.premise_builder import build_premises
+    from claimlayer.v4.task_interpretation import capture_task
+    from claimlayer.v4.verification_core import verify_derivation
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    cat = build_default_operation_catalog()
+    prof = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    out = cat.execute("mul", [ClaimNode("a", value=5, unit="ft"), ClaimNode("b", value=12, unit="in")], {}, prof)
+    assert out.ok and out.unit is None and out.value == 60
+
+    producer = {"component": "test", "version": "1"}
+    ctx = build_context({"doc": "Box is 5 ft by 12 in."}, "Raw product is 60.")
+    task = capture_task({"goals": [{"goal_id": "g1", "original_quote": "Raw product is 60.", "subject": "Box", "predicate": "raw_prod", "value": 60, "unit": None}]}, ctx, producer)
+    prem = build_premises(
+        [
+            {"claim_id": "p1", "kind": "literal", "document_id": "doc", "quote": "Box is 5 ft", "entity": "Box", "event": "is", "predicate": "w", "value": 5, "unit": "ft"},
+            {"claim_id": "p2", "kind": "literal", "document_id": "doc", "quote": "by 12 in.", "entity": "Box", "event": "by", "predicate": "h", "value": 12, "unit": "in"},
+        ],
+        ctx,
+        task,
+        prof,
+        producer,
+    )
+    st = step("mul", premises=["p1", "p2"], cid="c1", output={"subject": "Box", "predicate": "raw_prod", "revision": "source", "scope": {}, "conditions": []})
+    plan = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [st], "missing_premises": []}]}, task, prem, producer)
+    ver = verify_derivation(ctx, task, prem, plan, profile=prof)
+    row = goal_row(ver)
+    assert row["derivation_status"] == "valid"
+    assert row["formal_comparison"] == "satisfied"
+
+
+def test_proposed_operation_input_units_and_unit_mismatch_guard() -> None:
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.justification import ClaimNode
+    from claimlayer.v4.operations import DEFAULT_OPERATION_CATALOG, build_default_operation_catalog
+    from claimlayer.v4.reconstruction import parse_proposed_operations, proposed_operation_specs
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    prof = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+
+    # 1. Without input_units: subtracting m and in raises PROPOSED_EXPRESSION_UNIT_MISMATCH
+    ops_no_iu, defs_no = parse_proposed_operations(
+        [{
+            "name": "excess_height",
+            "inputs": ["h", "thr"],
+            "output_type": "number",
+            "expression": {"op": "sub", "args": [{"input": "h"}, {"input": "thr"}]},
+        }],
+        core_catalog=DEFAULT_OPERATION_CATALOG,
+        registry=PHYSICAL_UNITS,
+    )
+    assert defs_no == []
+    cat_no = build_default_operation_catalog().extend(proposed_operation_specs(ops_no_iu))
+    res_bad = cat_no.execute("excess_height", [ClaimNode("h", value=1.5748, unit="m"), ClaimNode("t", value=60, unit="in")], {}, prof)
+    assert not res_bad.ok
+    assert res_bad.error_code.startswith("PROPOSED_EXPRESSION_UNIT_MISMATCH")
+
+    # 2. With input_units: 1.5748 m converts cleanly to 62 in, returning 2
+    ops_iu, defs_iu = parse_proposed_operations(
+        [{
+            "name": "excess_height_in",
+            "inputs": ["h", "thr"],
+            "input_units": {"h": "in", "thr": "in"},
+            "output_type": "number",
+            "output_unit": "in",
+            "expression": {"op": "sub", "args": [{"input": "h"}, {"input": "thr"}]},
+        }],
+        core_catalog=DEFAULT_OPERATION_CATALOG,
+        registry=PHYSICAL_UNITS,
+    )
+    assert defs_iu == []
+    cat_iu = build_default_operation_catalog().extend(proposed_operation_specs(ops_iu))
+    res_ok = cat_iu.execute("excess_height_in", [ClaimNode("h", value=1.5748, unit="m"), ClaimNode("t", value=60, unit="in")], {}, prof)
+    assert res_ok.ok and res_ok.value == 2 and res_ok.unit == "in"
+
+    # 3. Scale-invariant comparison and same-dimension division inside proposed_operations
+    ops_cmp, defs_cmp = parse_proposed_operations(
+        [
+            {"name": "taller_than", "inputs": ["h", "thr"], "output_type": "boolean", "expression": {"op": "gt", "args": [{"input": "h"}, {"input": "thr"}]}},
+            {"name": "height_ratio", "inputs": ["h", "thr"], "output_type": "number", "expression": {"op": "div", "args": [{"input": "h"}, {"input": "thr"}]}},
+        ],
+        core_catalog=DEFAULT_OPERATION_CATALOG,
+        registry=PHYSICAL_UNITS,
+    )
+    assert defs_cmp == []
+    cat_cmp = build_default_operation_catalog().extend(proposed_operation_specs(ops_cmp))
+    res_gt = cat_cmp.execute("taller_than", [ClaimNode("h", value=188, unit="cm"), ClaimNode("t", value=60, unit="in")], {}, prof)
+    assert res_gt.ok and res_gt.value is True
+    res_div = cat_cmp.execute("height_ratio", [ClaimNode("h", value=188, unit="cm"), ClaimNode("t", value=1, unit="in")], {}, prof)
+    assert res_div.ok and abs(res_div.value - (188 / 2.54)) < 1e-6
+
+
+def test_proposed_operation_supports_bounded_let_in() -> None:
+    from claimlayer.v4.operations import DEFAULT_OPERATION_CATALOG
+    from claimlayer.v4.reconstruction import evaluate_expression, parse_proposed_operations
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    ops, defects = parse_proposed_operations(
+        [{
+            "name": "ibw_plus_ten",
+            "inputs": ["h"],
+            "output_type": "number",
+            "expression": {
+                "let": {
+                    "ibw": {
+                        "op": "add",
+                        "args": [
+                            {"const": 45.5},
+                            {"op": "mul", "args": [{"const": 2.3}, {"op": "sub", "args": [{"input": "h"}, {"const": 60}]}]},
+                        ],
+                    }
+                },
+                "in": {"op": "add", "args": [{"var": "ibw"}, {"const": 10}]},
+            },
+        }],
+        core_catalog=DEFAULT_OPERATION_CATALOG,
+        registry=PHYSICAL_UNITS,
+    )
+    assert defects == []
+    assert evaluate_expression(ops[0].expression, {"h": 70}) == 78.5
+
+
+def test_capture_plan_assigns_missing_step_ids_while_rejecting_explicit_duplicates() -> None:
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.plan_synthesis import capture_plan
+    from claimlayer.v4.premise_builder import build_premises
+    from claimlayer.v4.task_interpretation import capture_task
+    from claimlayer.v4.verification_core import verify_derivation
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    producer = {"component": "test", "version": "1"}
+    ctx = build_context({"doc": "Height is 160 cm."}, "Height is 160 cm.")
+    task = capture_task({"goals": [{"goal_id": "g1", "original_quote": "Height is 160 cm.", "subject": "doc", "predicate": "height", "value": 160, "unit": "cm"}]}, ctx, producer)
+    prem = build_premises(
+        [{"claim_id": "p1", "kind": "literal", "document_id": "doc", "quote": "Height is 160 cm.", "entity": "doc", "event": "Height", "predicate": "height", "value": 160, "unit": "cm"}],
+        ctx,
+        task,
+        profile,
+        producer,
+    )
+
+    plan_auto = capture_plan(
+        {
+            "plans": [{
+                "goal_id": "g1",
+                "conclusion_id": "c1",
+                "missing_premises": [],
+                "steps": [{
+                    "operation": "identity",
+                    "premises": ["p1"],
+                    "conclusion_id": "c1",
+                    "parameters": {},
+                    "output": {"subject": "doc", "predicate": "height", "revision": "source", "scope": {}, "conditions": []},
+                }],
+            }]
+        },
+        task,
+        prem,
+        producer,
+    )
+    assert plan_auto.payload["goals"][0]["steps"][0]["step_id"] == "s1"
+    ver_ok = verify_derivation(ctx, task, prem, plan_auto, profile=profile)
+    assert ver_ok.payload["derivation_status"] == "valid"
+
+    plan_dup = capture_plan(
+        {
+            "plans": [{
+                "goal_id": "g1",
+                "conclusion_id": "c2",
+                "missing_premises": [],
+                "steps": [
+                    {"step_id": "s1", "operation": "identity", "premises": ["p1"], "conclusion_id": "c1", "parameters": {}, "output": {"subject": "doc", "predicate": "height", "revision": "source", "scope": {}, "conditions": []}},
+                    {"step_id": "s1", "operation": "identity", "premises": ["c1"], "conclusion_id": "c2", "parameters": {}, "output": {"subject": "doc", "predicate": "height", "revision": "source", "scope": {}, "conditions": []}},
+                ],
+            }]
+        },
+        task,
+        prem,
+        producer,
+    )
+    ver_dup = verify_derivation(ctx, task, prem, plan_dup, profile=profile)
+    assert ver_dup.payload["derivation_status"] == "invalid"
+    assert any(i.get("code") == "INVALID_GRAPH" for i in ver_dup.payload["goals"][0]["issues"])

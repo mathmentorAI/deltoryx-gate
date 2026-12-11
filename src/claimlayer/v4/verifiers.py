@@ -394,9 +394,9 @@ class ArithmeticVerifier:
                 )
         elif op in {"mul", "prod", "rate_spread_impact", "annual_interest_diff", "interest_impact", "coupon_impact"}:
             expected_base = Decimal(1)
-            raw_dim_set = {d for d in dims if d is not None and not registry.is_rate_or_ratio_dimension(d)}
-            if len(raw_dim_set) == 1:
-                expected_dim = next(iter(raw_dim_set))
+            non_rate_dim_operands = [d for d in dims if d is not None and not registry.is_rate_or_ratio_dimension(d)]
+            if len(non_rate_dim_operands) == 1:
+                expected_dim = non_rate_dim_operands[0]
                 # Multiply single dimensional quantity (base-scaled) by unitless scalars or rate/spread factors.
                 for (raw_v, raw_u), dim in zip(pairs, dims):
                     assert raw_v is not None

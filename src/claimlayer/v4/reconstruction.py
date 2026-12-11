@@ -162,7 +162,7 @@ def validate_expression(expr: Any, inputs: Sequence[str]) -> int:
     """Structural validation; returns node count. Raises ExpressionError."""
     count = 0
 
-    def walk(node: Any, depth: int) -> None:
+    def walk(node: Any, depth: int, scope: set[str]) -> None:
         nonlocal count
         count += 1
         if count > MAX_EXPR_NODES:
@@ -173,7 +173,7 @@ def validate_expression(expr: Any, inputs: Sequence[str]) -> int:
             raise ExpressionError(f"node must be a non-empty object: {node!r}")
         keys = set(node)
         if keys == {"input"}:
-            if node["input"] not in inputs:
+            if node["input"] not in scope:
                 raise ExpressionError(f"unknown input {node['input']!r}")
             return
         if keys == {"const"} or keys == {"const", "unit"}:
@@ -184,6 +184,18 @@ def validate_expression(expr: Any, inputs: Sequence[str]) -> int:
                 u = node["unit"]
                 if u is not None and (not isinstance(u, str) or not (1 <= len(u.strip()) <= 64)):
                     raise ExpressionError("const unit must be a short string or null")
+            return
+        if keys == {"let", "in"}:
+            bindings = node["let"]
+            if not isinstance(bindings, Mapping) or not (1 <= len(bindings) <= 32):
+                raise ExpressionError("let bindings must be a non-empty object with at most 32 bindings")
+            inner_scope = set(scope)
+            for var_name, val_expr in bindings.items():
+                if not isinstance(var_name, str) or not _INPUT_RE.match(var_name):
+                    raise ExpressionError(f"invalid let binding name {var_name!r}")
+                walk(val_expr, depth + 1, inner_scope)
+                inner_scope.add(var_name)
+            walk(node["in"], depth + 1, inner_scope)
             return
         if keys == {"op", "args"}:
             op = node["op"]
@@ -197,52 +209,107 @@ def validate_expression(expr: Any, inputs: Sequence[str]) -> int:
             if (isinstance(ar, int) and len(args) != ar) or (ar == "2+" and len(args) < 2) or (ar == "1-2" and not (1 <= len(args) <= 2)):
                 raise ExpressionError(f"wrong arity for {op}")
             for a in args:
-                walk(a, depth + 1)
+                walk(a, depth + 1, scope)
             return
         raise ExpressionError(f"unknown node shape {sorted(keys)}")
 
-    walk(expr, 0)
+    walk(expr, 0, set(inputs))
     return count
 
 
-def evaluate_expression(expr: Mapping[str, Any], env: Mapping[str, Any]) -> Any:
+def _lookup_unit_opt(unit_label: str | None, registry: UnitRegistry | None):
+    if not unit_label or registry is None:
+        return None
+    try:
+        return registry.lookup(str(unit_label))
+    except UnmappedProposal as exc:
+        raise ExpressionError(f"unknown unit {unit_label!r}") from exc
+
+
+def evaluate_expression(
+    expr: Mapping[str, Any],
+    env: Mapping[str, Any],
+    *,
+    units_env: Mapping[str, str | None] | None = None,
+    unit_registry: UnitRegistry | None = None,
+) -> Any:
     """Interpret a validated expression over input values. Pure; no I/O; bounded."""
 
-    def ev(node: Mapping[str, Any]) -> Any:
+    def ev(node: Mapping[str, Any], cur_env: Mapping[str, Any], cur_units: Mapping[str, str | None]) -> tuple[Any, str | None]:
         if "input" in node:
-            return env[node["input"]]
+            k = node["input"]
+            return cur_env[k], cur_units.get(k)
         if "const" in node:
-            return node["const"]
+            u = node.get("unit")
+            if u is not None and unit_registry is not None:
+                u = _lookup_unit_opt(u, unit_registry).name
+            return node["const"], u
+        if "let" in node:
+            next_env = dict(cur_env)
+            next_units = dict(cur_units)
+            for k, vexpr in node["let"].items():
+                vval, vu = ev(vexpr, next_env, next_units)
+                next_env[k] = vval
+                next_units[k] = vu
+            return ev(node["in"], next_env, next_units)
         op, args = node["op"], node["args"]
         if op == "if":
-            return ev(args[1]) if _bool(ev(args[0])) else ev(args[2])
+            cond_v, _ = ev(args[0], cur_env, cur_units)
+            return ev(args[1], cur_env, cur_units) if _bool(cond_v) else ev(args[2], cur_env, cur_units)
         if op == "and":
-            return all(_bool(ev(a)) for a in args)
+            return all(_bool(ev(a, cur_env, cur_units)[0]) for a in args), None
         if op == "or":
-            return any(_bool(ev(a)) for a in args)
-        vals = [ev(a) for a in args]
-        if op == "add":
-            return sum((_num(v) for v in vals), Decimal(0))
-        if op == "sub":
-            return _num(vals[0]) - _num(vals[1])
+            return any(_bool(ev(a, cur_env, cur_units)[0]) for a in args), None
+        pairs = [ev(a, cur_env, cur_units) for a in args]
+        vals = [p[0] for p in pairs]
+        units_list = [p[1] for p in pairs]
+
+        if op in ("add", "sub", "min", "max"):
+            out_u: str | None = None
+            if unit_registry is not None:
+                resolved = [_lookup_unit_opt(u, unit_registry) for u in units_list if u is not None]
+                if resolved:
+                    names = [uo.name for uo in resolved]
+                    if len(set(names)) > 1:
+                        raise ExpressionError(
+                            f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: operands of '{op}' have differing units "
+                            f"({names}); declare input_units or convert inputs with unit_conversion"
+                        )
+                    if len(resolved) == len(pairs):
+                        out_u = names[0]
+            if op == "add":
+                return sum((_num(v) for v in vals), Decimal(0)), out_u
+            if op == "sub":
+                return _num(vals[0]) - _num(vals[1]), out_u
+            if op == "min":
+                return min(_num(v) for v in vals), out_u
+            return max(_num(v) for v in vals), out_u
+
         if op == "mul":
             r = Decimal(1)
             for v in vals:
                 r *= _num(v)
-            return r
+            return r, None
+
         if op == "div":
             d = _num(vals[1])
             if d == 0:
                 raise ExpressionError("division by zero")
-            return _num(vals[0]) / d
+            if unit_registry is not None and units_list[0] is not None and units_list[1] is not None:
+                u0 = _lookup_unit_opt(units_list[0], unit_registry)
+                u1 = _lookup_unit_opt(units_list[1], unit_registry)
+                assert u0 is not None and u1 is not None
+                if u0.dimension == u1.dimension:
+                    num_b = _num(vals[0]) * Decimal(u0.factor)
+                    den_b = d * Decimal(u1.factor)
+                    return num_b / den_b, None
+            return _num(vals[0]) / d, None
+
         if op == "neg":
-            return -_num(vals[0])
+            return -_num(vals[0]), units_list[0]
         if op == "abs":
-            return abs(_num(vals[0]))
-        if op == "min":
-            return min(_num(v) for v in vals)
-        if op == "max":
-            return max(_num(v) for v in vals)
+            return abs(_num(vals[0])), units_list[0]
+
         if op in ("eq", "ne"):
             a, b = vals
             if isinstance(a, bool) or isinstance(b, bool):
@@ -250,37 +317,61 @@ def evaluate_expression(expr: Mapping[str, Any], env: Mapping[str, Any]) -> Any:
             elif isinstance(a, str) and isinstance(b, str):
                 same = label_key(a) == label_key(b)
             else:
-                same = _num(a) == _num(b)
-            return same if op == "eq" else not same
+                da, db = _num(a), _num(b)
+                if unit_registry is not None and units_list[0] is not None and units_list[1] is not None:
+                    u0 = _lookup_unit_opt(units_list[0], unit_registry)
+                    u1 = _lookup_unit_opt(units_list[1], unit_registry)
+                    assert u0 is not None and u1 is not None
+                    if u0.dimension != u1.dimension:
+                        raise ExpressionError(
+                            f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: incompatible units '{u0.name}' and '{u1.name}' in '{op}'"
+                        )
+                    da = da * Decimal(u0.factor)
+                    db = db * Decimal(u1.factor)
+                tol = Decimal("1e-9") * max(Decimal(1), abs(da), abs(db))
+                same = abs(da - db) <= tol
+            return (same if op == "eq" else not same), None
+
         if op in ("lt", "le", "gt", "ge"):
-            a, b = _num(vals[0]), _num(vals[1])
-            return {"lt": a < b, "le": a <= b, "gt": a > b, "ge": a >= b}[op]
+            da, db = _num(vals[0]), _num(vals[1])
+            if unit_registry is not None and units_list[0] is not None and units_list[1] is not None:
+                u0 = _lookup_unit_opt(units_list[0], unit_registry)
+                u1 = _lookup_unit_opt(units_list[1], unit_registry)
+                assert u0 is not None and u1 is not None
+                if u0.dimension != u1.dimension:
+                    raise ExpressionError(
+                        f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: incompatible units '{u0.name}' and '{u1.name}' in '{op}'"
+                    )
+                da = da * Decimal(u0.factor)
+                db = db * Decimal(u1.factor)
+            return {"lt": da < db, "le": da <= db, "gt": da > db, "ge": da >= db}[op], None
+
         if op == "not":
-            return not _bool(vals[0])
+            return not _bool(vals[0]), None
         if op == "contains":
-            return label_key(_text(vals[1])) in label_key(_text(vals[0]))
+            return label_key(_text(vals[1])) in label_key(_text(vals[0])), None
         if op == "starts_with":
-            return label_key(_text(vals[0])).startswith(label_key(_text(vals[1])))
+            return label_key(_text(vals[0])).startswith(label_key(_text(vals[1]))), None
         if op == "length":
-            return len(_text(vals[0]))
+            return len(_text(vals[0])), None
         if op == "lower":
-            return _text(vals[0]).lower()
+            return _text(vals[0]).lower(), None
         if op == "round":
             x = _num(vals[0])
             if len(vals) == 1:
-                return x.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                return x.quantize(Decimal("1"), rounding=ROUND_HALF_UP), units_list[0]
             nd_dec = _num(vals[1])
             if nd_dec != nd_dec.to_integral_value() or abs(int(nd_dec)) > 12:
                 raise ExpressionError("round decimals must be an integer in [-12, 12]")
             quant = Decimal(10) ** (-int(nd_dec))
-            return x.quantize(quant, rounding=ROUND_HALF_UP)
+            return x.quantize(quant, rounding=ROUND_HALF_UP), units_list[0]
         if op == "floor":
-            return _num(vals[0]).to_integral_value(rounding=ROUND_FLOOR)
+            return _num(vals[0]).to_integral_value(rounding=ROUND_FLOOR), units_list[0]
         if op == "ceil":
-            return _num(vals[0]).to_integral_value(rounding=ROUND_CEILING)
+            return _num(vals[0]).to_integral_value(rounding=ROUND_CEILING), units_list[0]
         raise ExpressionError(f"primitive not allowed: {op!r}")
 
-    return _out(ev(expr))
+    return _out(ev(expr, env, dict(units_env or {}))[0])
 
 
 # ---------------------------------------------------------------------------
@@ -331,6 +422,14 @@ def _normalize_expression(node: Any) -> Any:
     if keys == {"input"}:
         clean_in = _normalize_input_name(node["input"])
         return {"input": clean_in if clean_in is not None else node["input"]}
+    if keys == {"var"} and isinstance(node["var"], str):
+        clean_in = _normalize_input_name(node["var"])
+        return {"input": clean_in if clean_in is not None else node["var"]}
+    if keys == {"let", "in"} and isinstance(node["let"], Mapping):
+        return {
+            "let": {str(k): _normalize_expression_arg(v) for k, v in node["let"].items()},
+            "in": _normalize_expression_arg(node["in"]),
+        }
     if "op" in node and "args" in node and keys - {"op", "args"} <= _EXTRA_DESC_OP_KEYS:
         extra_valid = all(
             node[k] is None or isinstance(node[k], (str, int, float, bool))
@@ -364,15 +463,24 @@ class ProposedOperation:
     output_unit: str | None
     grade: str  # 'C' (executable) or 'D' (model-asserted)
     node_count: int = 0
+    input_units: tuple[str | None, ...] = ()
 
     def describe(self) -> dict[str, Any]:
-        return {
+        defn: dict[str, Any] = {
+            "name": self.name, "inputs": list(self.inputs), "expression": self.expression,
+            "output_unit": self.output_unit,
+        }
+        if self.input_units:
+            defn["input_units"] = list(self.input_units)
+        out = {
             "name": self.name, "description": self.description, "inputs": list(self.inputs),
             "expression": self.expression, "output_type": self.output_type, "output_unit": self.output_unit,
             "grade": self.grade, "grade_label": GRADE_LABELS[self.grade],
-            "definition_digest": digest({"name": self.name, "inputs": list(self.inputs), "expression": self.expression,
-                                         "output_unit": self.output_unit}),
+            "definition_digest": digest(defn),
         }
+        if self.input_units:
+            out["input_units"] = list(self.input_units)
+        return out
 
 
 def parse_proposed_operations(
@@ -417,6 +525,47 @@ def parse_proposed_operations(
             })
             continue
         inputs = norm_inputs
+        raw_iu = po.get("input_units")
+        norm_iu: tuple[str | None, ...] = ()
+        if raw_iu is not None:
+            if isinstance(raw_iu, list):
+                if len(raw_iu) != len(inputs):
+                    defects.append({
+                        "code": "INVALID_PROPOSED_OPERATION_INPUT_UNITS",
+                        "message": f"'{name}': input_units list length ({len(raw_iu)}) must match inputs ({len(inputs)}).",
+                    })
+                    continue
+                iu_items = list(raw_iu)
+            elif isinstance(raw_iu, Mapping):
+                unknown_iu_keys = sorted(set(str(k) for k in raw_iu) - set(inputs))
+                if unknown_iu_keys:
+                    defects.append({
+                        "code": "INVALID_PROPOSED_OPERATION_INPUT_UNITS",
+                        "message": f"'{name}': input_units references unknown inputs {unknown_iu_keys}.",
+                    })
+                    continue
+                iu_items = [raw_iu.get(inp) for inp in inputs]
+            else:
+                defects.append({
+                    "code": "INVALID_PROPOSED_OPERATION_INPUT_UNITS",
+                    "message": f"'{name}': input_units must be null, a list aligned with inputs, or an object keyed by input name.",
+                })
+                continue
+            bad_iu_unit: str | None = None
+            canon_iu: list[str | None] = []
+            for item_u in iu_items:
+                if item_u in (None, ""):
+                    canon_iu.append(None)
+                else:
+                    try:
+                        canon_iu.append(registry.lookup(str(item_u)).name)
+                    except UnmappedProposal:
+                        bad_iu_unit = str(item_u)
+                        break
+            if bad_iu_unit is not None:
+                defects.append({"code": "UNKNOWN_UNIT:" + bad_iu_unit, "message": f"'{name}': input_units entry {bad_iu_unit!r} not declared."})
+                continue
+            norm_iu = tuple(canon_iu)
         unit = po.get("output_unit")
         if unit not in (None, "", "inherit"):
             try:
@@ -436,7 +585,7 @@ def parse_proposed_operations(
                     "message": f"'{name}': {exc}",
                     "required_change": (
                         'Expression nodes MUST use ONLY {"input":"<name>"}, {"const":<scalar|null>}, '
-                        'or {"op":"<primitive>","args":[<expr>,...]} — never shorthand like {"add":[...]}.'
+                        '{"op":"<primitive>","args":[<expr>,...]}, or {"let":{var:expr,...},"in":expr}.'
                     ),
                 })
                 continue
@@ -447,7 +596,7 @@ def parse_proposed_operations(
             name=name, description=str(po.get("description") or "")[:1000], inputs=tuple(inputs),
             expression=dict(expr) if isinstance(expr, Mapping) else None,
             output_type=norm_ot, output_unit=(None if unit in (None, "") else str(unit)),
-            grade="C" if expr is not None else "D", node_count=node_count,
+            grade="C" if expr is not None else "D", node_count=node_count, input_units=norm_iu,
         ))
     return ops, defects
 
@@ -465,10 +614,51 @@ def _make_executor(op: ProposedOperation):
             )
         if len(premises) != len(op.inputs):
             return OperationOutput(ok=False, error_code=f"PROPOSED_OPERATION_ARITY:{op.name}", error_kind="formal_error")
-        env = {name: p.value for name, p in zip(op.inputs, premises)}
+        reg = profile.effective_unit_registry()
+        env: dict[str, Any] = {}
+        units_env: dict[str, str | None] = {}
+        if op.input_units:
+            for name, p, req_u in zip(op.inputs, premises, op.input_units):
+                if req_u is None:
+                    env[name] = p.value
+                    units_env[name] = p.unit
+                    continue
+                tgt_u = reg.lookup(req_u)
+                if p.unit is None:
+                    env[name] = p.value
+                    units_env[name] = tgt_u.name
+                    continue
+                src_u = reg.lookup(p.unit)
+                if src_u.dimension != tgt_u.dimension:
+                    return OperationOutput(
+                        ok=False,
+                        error_code=f"PROPOSED_OPERATION_INPUT_UNIT_MISMATCH:{op.name}",
+                        error_kind="formal_error",
+                        details={"input": name, "actual_unit": p.unit, "expected_unit": tgt_u.name},
+                    )
+                if src_u.name == tgt_u.name:
+                    env[name] = p.value
+                else:
+                    try:
+                        conv = _num(p.value) * Decimal(src_u.factor) / Decimal(tgt_u.factor)
+                    except ExpressionError as exc:
+                        return OperationOutput(ok=False, error_code=f"PROPOSED_EXPRESSION_ERROR:{exc}", error_kind="formal_error")
+                    env[name] = _out(conv)
+                units_env[name] = tgt_u.name
+        else:
+            env = {name: p.value for name, p in zip(op.inputs, premises)}
+            units_env = {name: p.unit for name, p in zip(op.inputs, premises)}
         try:
-            value = evaluate_expression(op.expression, env)
+            value = evaluate_expression(op.expression, env, units_env=units_env, unit_registry=reg)
         except ExpressionError as exc:
+            msg = str(exc)
+            if "UNIT_MISMATCH_IN_PROPOSED_EXPRESSION" in msg:
+                return OperationOutput(
+                    ok=False,
+                    error_code=f"PROPOSED_EXPRESSION_UNIT_MISMATCH:{op.name}",
+                    error_kind="formal_error",
+                    details={"detail": msg},
+                )
             return OperationOutput(ok=False, error_code=f"PROPOSED_EXPRESSION_ERROR:{exc}", error_kind="formal_error")
         if value is None:
             return OperationOutput(

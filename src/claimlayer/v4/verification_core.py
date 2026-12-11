@@ -247,6 +247,12 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                     'each source constant as a literal premise or define a proposed_operation whose expression uses ONLY '
                     '{"input":"<name>"}, {"const":<number>}, and {"op":"<primitive>","args":[...]}.'
                 )
+            elif str(out.error_code).startswith(('PROPOSED_EXPRESSION_UNIT_MISMATCH','PROPOSED_OPERATION_INPUT_UNIT_MISMATCH')):
+                extra['required_change']=(
+                    'Inputs passed to a proposed_operation have incompatible or mismatched units. Either declare '
+                    '"input_units" on the proposed_operation (mapping each input name to its expected unit) or convert '
+                    'each operand first with unit_conversion so add/sub/min/max operands share the same unit.'
+                )
             bad(str(out.error_code),f'Cannot execute {op}',**extra)
             row['derivation_status']='incomplete' if out.error_kind=='missing_input' else 'invalid'
             row['formal_comparison']='undetermined' if out.error_kind=='missing_input' else 'not_evaluated';return

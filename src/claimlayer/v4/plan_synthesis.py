@@ -829,12 +829,41 @@ def _validate_goal_plans(plans: Any, goal_ids: set[str]) -> None:
             raise ContractError('INVALID_MISSING_PREMISES', 'missing_premises must be a list', 'planning')
 
 
+def _assign_missing_step_ids(plans: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for plan in plans:
+        p_copy = dict(plan)
+        steps = plan.get('steps') or []
+        used = {
+            str(st['step_id']).strip()
+            for st in steps
+            if isinstance(st, Mapping) and isinstance(st.get('step_id'), str) and st['step_id'].strip()
+        }
+        new_steps: list[dict[str, Any]] = []
+        counter = 1
+        for st in steps:
+            s_copy = dict(st)
+            sid = s_copy.get('step_id')
+            if not isinstance(sid, str) or not sid.strip():
+                while f's{counter}' in used:
+                    counter += 1
+                gen = f's{counter}'
+                counter += 1
+                used.add(gen)
+                s_copy['step_id'] = gen
+            new_steps.append(s_copy)
+        p_copy['steps'] = new_steps
+        normalized.append(p_copy)
+    return normalized
+
+
 def capture_plan(raw: Mapping[str, Any], task: TaskSpec, premises: Any, producer: Mapping[str, Any]) -> DerivationPlan:
     plans = raw.get('plans')
     _validate_goal_plans(plans, {g['goal_id'] for g in task.payload['goals']})
+    norm_plans = _assign_missing_step_ids(plans)
     return DerivationPlan.create(
         dict(
-            goals=plans,
+            goals=norm_plans,
             proposed_operations=raw.get('proposed_operations', []),
             assumptions=raw.get('assumptions', []),
             semantic_responsibility='model',

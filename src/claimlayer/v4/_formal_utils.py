@@ -242,7 +242,7 @@ def _topological_steps(
         remaining = next_remaining
     return ordered, []
 
-UNIT_PROFILE_CHOICES = ("auto", "standard", "es")
+UNIT_PROFILE_CHOICES = ("auto", "standard", "es", "physical")
 
 _ES_MARKERS = frozenset(
     "el la los las del que y es fue era son hoy ayer mañana días dias antes después despues "
@@ -274,7 +274,7 @@ def detect_text_language(*texts: str) -> str:
     return "und"
 
 def resolve_unit_profile(unit_profile: str, claim: str, source_texts: Sequence[str]) -> tuple[str, UnitRegistry]:
-    """Map 'auto' | 'standard' | 'es' to a named registry from UNIT_PROFILES."""
+    """Map 'auto' | 'standard' | 'es' | 'physical' to a named registry from UNIT_PROFILES."""
     if unit_profile not in UNIT_PROFILE_CHOICES:
         raise ValueError(f"unit_profile must be one of {UNIT_PROFILE_CHOICES}, got {unit_profile!r}")
     name = unit_profile

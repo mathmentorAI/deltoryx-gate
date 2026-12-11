@@ -856,15 +856,34 @@ def verify_premise_grounding(
         ev_tokens = set(_content_tokens(event_label))
         if ev_tokens:
             block_header_tokens = _preceding_block_header_tokens(doc.text, start)
+            val_preceding_label_tokens: set[str] = set()
+            for idx, cl in enumerate(quote_clauses):
+                if cl in val_clause_set and idx > 0:
+                    prev_cl = quote_clauses[idx - 1].strip()
+                    if (
+                        prev_cl
+                        and len(prev_cl.split()) <= 6
+                        and not _extract_clause_numbers(prev_cl)
+                        and not _extract_typed_v4_quantity_spans(prev_cl, unit_registry)[0]
+                        and not _extract_clause_weekdays(prev_cl)
+                        and normalize_date_token(prev_cl) is None
+                    ):
+                        val_preceding_label_tokens.update(_all_word_tokens(prev_cl))
             ev_in_val = ev_tokens <= val_clause_tokens
-            ev_in_header = bool(block_header_tokens) and (ev_tokens <= (val_clause_tokens | block_header_tokens))
+            ev_in_block_header = bool(block_header_tokens) and (ev_tokens <= (val_clause_tokens | block_header_tokens))
+            inline_support = span_heading_tokens | val_preceding_label_tokens
+            ev_in_inline = bool(inline_support) and (
+                ev_tokens <= (val_clause_tokens | block_header_tokens | inline_support)
+            )
             ev_in_corpus = ev_tokens <= all_doc_tokens
             is_pure_meta = ev_tokens <= _DEICTIC_OR_META_TOKENS
             is_generic_role = ev_tokens <= _GENERIC_ANCHOR_OR_ROLE_LABELS
             if ev_in_val:
                 checks_passed.append("event_same_clause_correspondence")
-            elif ev_in_header:
+            elif ev_in_block_header:
                 checks_passed.append("event_block_header_correspondence")
+            elif ev_in_inline:
+                checks_passed.append("event_inline_header_or_label_correspondence")
             elif not is_pure_meta and ev_in_corpus:
                 defects.append(
                     FidelityFinding(

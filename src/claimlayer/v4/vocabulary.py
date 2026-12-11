@@ -343,10 +343,50 @@ SPANISH_UNIT_ALIASES: dict[str, tuple[str, ...]] = {
 }
 SPANISH_UNITS = STANDARD_UNITS.with_aliases(SPANISH_UNIT_ALIASES)
 
+# Opt-in physical/SI + clinical measurement unit profile. Extends STANDARD_UNITS without
+# mutating STANDARD_UNITS or changing its fingerprint.
+PHYSICAL_UNITS = STANDARD_UNITS.extend([
+    # Mass (base: g)
+    Unit('g', 'mass_g', '1', ('gram', 'grams')),
+    Unit('mg', 'mass_g', '0.001', ('milligram', 'milligrams')),
+    Unit('mcg', 'mass_g', '0.000001', ('ug', 'µg', 'microgram', 'micrograms')),
+    Unit('kg', 'mass_g', '1000', ('kilogram', 'kilograms', 'kgs')),
+    Unit('lb', 'mass_g', '453.59237', ('lbs', 'pound', 'pounds')),
+    Unit('oz', 'mass_g', '28.349523125', ('ounce', 'ounces')),
+    # Length (base: m)
+    Unit('m', 'length_m', '1', ('meter', 'meters', 'metre', 'metres')),
+    Unit('cm', 'length_m', '0.01', ('centimeter', 'centimeters')),
+    Unit('mm', 'length_m', '0.001', ('millimeter', 'millimeters')),
+    Unit('in', 'length_m', '0.0254', ('inch', 'inches')),
+    Unit('ft', 'length_m', '0.3048', ('foot', 'feet')),
+    # Volume (base: L)
+    Unit('L', 'volume_l', '1', ('liter', 'liters', 'litre', 'litres')),
+    Unit('dL', 'volume_l', '0.1', ('deciliter', 'deciliters')),
+    Unit('mL', 'volume_l', '0.001', ('milliliter', 'milliliters')),
+    # Pressure & clinical laboratory/physical rates
+    Unit('mmHg', 'pressure_mmhg', '1', ('mm hg',)),
+    Unit('mEq/L', 'molar_conc_meq_l', '1', ('mmol/L',)),
+    Unit('mg/dL', 'mass_conc_mg_dl', '1', ('mg/100mL',)),
+    Unit('g/dL', 'mass_conc_mg_dl', '1000', ()),
+    Unit('g/L', 'mass_conc_mg_dl', '100', ()),
+    Unit('mg/L', 'mass_conc_mg_dl', '0.1', ()),
+    Unit('kg/m2', 'bmi', '1', ('kg/m²', 'kg/m^2', 'kg per m2', 'kg per m^2')),
+    Unit('mL/min', 'flow_rate_ml_min', '1', ()),
+    Unit('mL/min/1.73m2', 'indexed_flow_rate_ml_min_bsa', '1', ('mL/min/1.73 m2', 'mL/min/1.73 m^2')),
+    Unit('mL/hr', 'flow_rate_ml_hr', '1', ('mL/h',)),
+    Unit('mOsm/kg', 'osmolality', '1', ('mOsm/L',)),
+    Unit('bpm', 'heart_rate', '1', ('beats/min', '/min', 'beats per minute')),
+    Unit('seconds', 'duration_seconds', '1', ('s', 'sec', 'second')),
+    Unit('ms', 'duration_seconds', '0.001', ('msec', 'millisecond', 'milliseconds')),
+    Unit('points', 'score_points', '1', ('point', 'pts', 'score')),
+    Unit('MME/day', 'mme_rate', '1', ('MME',)),
+])
+
 # Named, explicit unit profiles. Callers select one by name; nothing mutates STANDARD_UNITS.
 UNIT_PROFILES: dict[str, UnitRegistry] = {
     'standard': STANDARD_UNITS,
     'es': SPANISH_UNITS,
+    'physical': PHYSICAL_UNITS,
 }
 
 

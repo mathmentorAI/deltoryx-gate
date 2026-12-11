@@ -200,8 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     p_vc.add_argument("--reasoning-effort", choices=("low", "medium", "high"), default=None,
                       help="Optional reasoning effort budget for reasoning models")
     p_vc.add_argument("--as-of", default=None, help="Optional explicit reference date")
-    p_vc.add_argument("--unit-profile", choices=("auto", "standard", "es"), default="auto",
-                      help="Unit-label profile: 'auto' picks 'es' for Spanish text, else 'standard'")
+    p_vc.add_argument("--unit-profile", choices=("auto", "standard", "es", "physical"), default="auto",
+                      help="Unit-label profile: 'auto' picks 'es' for Spanish text else 'standard'; 'physical' adds SI/clinical units")
 
     p_vc.add_argument("--max-tokens", type=int, default=DEFAULT_PLANNER_MAX_TOKENS, help="Planner output token budget")
     p_vc.add_argument("--repair-model", default=None, help="Optional escalated model ID for repair retries")

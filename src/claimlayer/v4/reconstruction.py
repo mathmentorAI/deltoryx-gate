@@ -173,10 +173,14 @@ def validate_expression(expr: Any, inputs: Sequence[str]) -> int:
             if node["input"] not in inputs:
                 raise ExpressionError(f"unknown input {node['input']!r}")
             return
-        if keys == {"const"}:
+        if keys == {"const"} or keys == {"const", "unit"}:
             c = node["const"]
             if c is not None and (not isinstance(c, (bool, int, float, str)) or (isinstance(c, str) and len(c) > MAX_STR_LEN)):
                 raise ExpressionError("const must be a scalar or null")
+            if "unit" in node:
+                u = node["unit"]
+                if u is not None and (not isinstance(u, str) or not (1 <= len(u.strip()) <= 64)):
+                    raise ExpressionError("const unit must be a short string or null")
             return
         if keys == {"op", "args"}:
             op = node["op"]
@@ -269,7 +273,56 @@ def evaluate_expression(expr: Mapping[str, Any], env: Mapping[str, Any]) -> Any:
 
 _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,63}$")
 _INPUT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+_TYPED_INPUT_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_]{0,63}):[A-Za-z][A-Za-z0-9_]{0,31}$")
+_LEADING_SLASH_INPUT_RE = re.compile(r"^/([A-Za-z][A-Za-z0-9_]{0,63})$")
+_EXTRA_DESC_OP_KEYS = frozenset({"output", "description", "unit"})
 PROPOSED_FAMILY = "explicit_logic"
+
+
+def _normalize_input_name(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if _INPUT_RE.match(s):
+        return s
+    sm = _LEADING_SLASH_INPUT_RE.match(s)
+    if sm:
+        s = sm.group(1)
+        if _INPUT_RE.match(s):
+            return s
+    tm = _TYPED_INPUT_RE.match(s.lstrip("/"))
+    if tm and (not s.startswith("/") or "/" not in s[1:]):
+        return tm.group(1)
+    return None
+
+
+def _normalize_expression(node: Any) -> Any:
+    """Normalize benign planner surface variants (e.g. '/x' inputs, op='const', descriptive op keys)."""
+    if not isinstance(node, Mapping):
+        return node
+    keys = set(node)
+    if node.get("op") == "const" and "value" in node and keys <= {"op", "value", "unit"}:
+        out: dict[str, Any] = {"const": node["value"]}
+        if "unit" in node:
+            out["unit"] = node["unit"]
+        return out
+    if keys == {"input"}:
+        clean_in = _normalize_input_name(node["input"])
+        return {"input": clean_in if clean_in is not None else node["input"]}
+    if "op" in node and "args" in node and keys - {"op", "args"} <= _EXTRA_DESC_OP_KEYS:
+        extra_valid = all(
+            node[k] is None or isinstance(node[k], (str, int, float, bool))
+            for k in (keys - {"op", "args"})
+        )
+        if extra_valid and isinstance(node["args"], list):
+            return {
+                "op": node["op"],
+                "args": [_normalize_expression(a) for a in node["args"]],
+            }
+    return {
+        k: ([_normalize_expression(a) for a in v] if isinstance(v, list) else (_normalize_expression(v) if isinstance(v, Mapping) else v))
+        for k, v in node.items()
+    }
 
 
 @dataclass(frozen=True)
@@ -318,10 +371,23 @@ def parse_proposed_operations(
         if core_catalog.has(name) or name in seen:
             defects.append({"code": "PROPOSED_OPERATION_SHADOWS_EXISTING", "message": f"'{name}' already exists; core operations cannot be redefined."})
             continue
-        inputs = po.get("inputs") or []
-        if not isinstance(inputs, list) or not all(isinstance(i, str) and _INPUT_RE.match(i) for i in inputs) or len(set(inputs)) != len(inputs):
-            defects.append({"code": "INVALID_PROPOSED_OPERATION_INPUTS", "message": f"'{name}': inputs must be distinct identifiers."})
+        raw_inputs = po.get("inputs") or []
+        norm_inputs: list[str] = []
+        valid_inputs = isinstance(raw_inputs, list)
+        if valid_inputs:
+            for item in raw_inputs:
+                clean_item = _normalize_input_name(item)
+                if clean_item is None:
+                    valid_inputs = False
+                    break
+                norm_inputs.append(clean_item)
+        if not valid_inputs or len(set(norm_inputs)) != len(norm_inputs):
+            defects.append({
+                "code": "INVALID_PROPOSED_OPERATION_INPUTS",
+                "message": f"'{name}': inputs must be distinct plain identifiers like ['x', 'y'] (without ':type' suffixes).",
+            })
             continue
+        inputs = norm_inputs
         unit = po.get("output_unit")
         if unit not in (None, "", "inherit"):
             try:
@@ -329,7 +395,8 @@ def parse_proposed_operations(
             except UnmappedProposal:
                 defects.append({"code": "UNKNOWN_UNIT:" + str(unit), "message": f"'{name}': output_unit {unit!r} not declared."})
                 continue
-        expr = po.get("expression")
+        raw_expr = po.get("expression")
+        expr = _normalize_expression(raw_expr) if raw_expr is not None else None
         node_count = 0
         if expr is not None:
             try:

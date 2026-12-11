@@ -129,7 +129,9 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     elif capacity_limit:
         disposition='ESCALATE';escalation_category='capacity_limit';reasons.append('CAPACITY_LIMIT_EXCEEDED')
     elif vp['derivation_status']=='incomplete':
-        if vp.get('source_issues'):
+        has_missing_premises = any(bool(g.get('missing_premises')) for g in goals)
+        has_goal_issues = any(bool(g.get('issues')) for g in goals) or bool(vp.get('issues'))
+        if vp.get('source_issues') or (has_goal_issues and not has_missing_premises):
             disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
         else:
             disposition='ESCALATE';escalation_category='insufficient_evidence';reasons.append('INSUFFICIENT_EVIDENCE_IN_CORPUS')

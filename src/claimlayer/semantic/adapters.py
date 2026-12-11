@@ -151,7 +151,7 @@ class OpenAICompatibleModel:
                 return {'output': parsed, 'usage': raw.get('usage', {}),
                         'response_model': raw.get('model'), 'provider_response': raw,
                         'transport_attempts': attempts + [{'attempt': attempt + 1, 'status': 'success'}]}
-            except (HTTPError, URLError, TimeoutError) as exc:
+            except (HTTPError, URLError, TimeoutError, ConnectionError) as exc:
                 diagnostic = {'attempt': attempt + 1, 'error_type': type(exc).__name__, 'timeout_seconds': self.timeout}
                 if isinstance(exc, HTTPError):
                     diagnostic['http_status'] = exc.code

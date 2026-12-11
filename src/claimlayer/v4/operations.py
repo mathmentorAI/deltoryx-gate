@@ -642,7 +642,7 @@ def _exec_additive(
         return OperationOutput(
             ok=False,
             error_code="SUBTRACTION_REQUIRES_AT_LEAST_TWO_OPERANDS" if op == "sub" else "ADDITION_REQUIRES_AT_LEAST_TWO_OPERANDS",
-            error_kind="missing_input",
+            error_kind="formal_error",
         )
     reg = profile.effective_unit_registry()
     converted: list[Decimal] = []
@@ -654,7 +654,7 @@ def _exec_additive(
             return OperationOutput(
                 ok=False,
                 error_code="NON_NUMERIC_ARITHMETIC_OPERAND",
-                error_kind="missing_input",
+                error_kind="formal_error",
                 details={"claim_id": p.claim_id, "value": p.value},
             )
         try:
@@ -713,11 +713,11 @@ def _exec_mul(
     profile: DomainProfile,
 ) -> OperationOutput:
     if len(premises) < 2:
-        return OperationOutput(ok=False, error_code="MULTIPLICATION_REQUIRES_AT_LEAST_TWO_OPERANDS", error_kind="missing_input")
+        return OperationOutput(ok=False, error_code="MULTIPLICATION_REQUIRES_AT_LEAST_TWO_OPERANDS", error_kind="formal_error")
     reg = profile.effective_unit_registry()
     pairs = [_extract_quantity_pair(p) for p in premises]
     if any(v is None for v, _ in pairs):
-        return OperationOutput(ok=False, error_code="NON_NUMERIC_ARITHMETIC_OPERAND", error_kind="missing_input")
+        return OperationOutput(ok=False, error_code="NON_NUMERIC_ARITHMETIC_OPERAND", error_kind="formal_error")
 
     dims: list[str | None] = []
     for _, u in pairs:
@@ -774,11 +774,11 @@ def _exec_div(
     profile: DomainProfile,
 ) -> OperationOutput:
     if len(premises) != 2:
-        return OperationOutput(ok=False, error_code="DIVISION_REQUIRES_TWO_OPERANDS", error_kind="missing_input")
+        return OperationOutput(ok=False, error_code="DIVISION_REQUIRES_TWO_OPERANDS", error_kind="formal_error")
     reg = profile.effective_unit_registry()
     (n_val, n_unit), (d_val, d_unit) = _extract_quantity_pair(premises[0]), _extract_quantity_pair(premises[1])
     if n_val is None or d_val is None:
-        return OperationOutput(ok=False, error_code="NON_NUMERIC_ARITHMETIC_OPERAND", error_kind="missing_input")
+        return OperationOutput(ok=False, error_code="NON_NUMERIC_ARITHMETIC_OPERAND", error_kind="formal_error")
     if d_val == 0:
         return OperationOutput(ok=False, error_code="DIVISION_BY_ZERO", error_kind="formal_error")
     try:
@@ -806,11 +806,11 @@ def _exec_pct(
     profile: DomainProfile,
 ) -> OperationOutput:
     if len(premises) != 2:
-        return OperationOutput(ok=False, error_code="PERCENTAGE_REQUIRES_BASE_AND_RATE", error_kind="missing_input")
+        return OperationOutput(ok=False, error_code="PERCENTAGE_REQUIRES_BASE_AND_RATE", error_kind="formal_error")
     reg = profile.effective_unit_registry()
     (base_v, base_u), (rate_v, rate_u) = _extract_quantity_pair(premises[0]), _extract_quantity_pair(premises[1])
     if base_v is None or rate_v is None:
-        return OperationOutput(ok=False, error_code="NON_NUMERIC_ARITHMETIC_OPERAND", error_kind="missing_input")
+        return OperationOutput(ok=False, error_code="NON_NUMERIC_ARITHMETIC_OPERAND", error_kind="formal_error")
     try:
         conv_base, base_dim, base_unit = _convert_to_base_decimal(base_v, base_u, reg)
         if rate_u:

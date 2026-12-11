@@ -18,7 +18,7 @@ The reliability of a conclusion is its weakest link (premises and steps it depen
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 import re
 from typing import Any, Mapping, Sequence
 
@@ -116,6 +116,9 @@ EXPRESSION_PRIMITIVES: dict[str, dict[str, Any]] = {
     "starts_with": {"arity": 2, "doc": "texto a empieza por b"},
     "length": {"arity": 1, "doc": "longitud de un texto"},
     "lower": {"arity": 1, "doc": "texto en minúsculas"},
+    "round": {"arity": "1-2", "doc": "redondeo numérico (1 arg entero, 2 args decimales)"},
+    "floor": {"arity": 1, "doc": "entero inferior"},
+    "ceil": {"arity": 1, "doc": "entero superior"},
 }
 
 
@@ -191,7 +194,7 @@ def validate_expression(expr: Any, inputs: Sequence[str]) -> int:
             if not isinstance(args, list):
                 raise ExpressionError("args must be a list")
             ar = spec["arity"]
-            if (isinstance(ar, int) and len(args) != ar) or (ar == "2+" and len(args) < 2):
+            if (isinstance(ar, int) and len(args) != ar) or (ar == "2+" and len(args) < 2) or (ar == "1-2" and not (1 <= len(args) <= 2)):
                 raise ExpressionError(f"wrong arity for {op}")
             for a in args:
                 walk(a, depth + 1)
@@ -262,6 +265,19 @@ def evaluate_expression(expr: Mapping[str, Any], env: Mapping[str, Any]) -> Any:
             return len(_text(vals[0]))
         if op == "lower":
             return _text(vals[0]).lower()
+        if op == "round":
+            x = _num(vals[0])
+            if len(vals) == 1:
+                return x.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            nd_dec = _num(vals[1])
+            if nd_dec != nd_dec.to_integral_value() or abs(int(nd_dec)) > 12:
+                raise ExpressionError("round decimals must be an integer in [-12, 12]")
+            quant = Decimal(10) ** (-int(nd_dec))
+            return x.quantize(quant, rounding=ROUND_HALF_UP)
+        if op == "floor":
+            return _num(vals[0]).to_integral_value(rounding=ROUND_FLOOR)
+        if op == "ceil":
+            return _num(vals[0]).to_integral_value(rounding=ROUND_CEILING)
         raise ExpressionError(f"primitive not allowed: {op!r}")
 
     return _out(ev(expr))

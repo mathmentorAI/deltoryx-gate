@@ -917,6 +917,25 @@ def _exec_identity(
     )
 
 
+def _exec_is_present(
+    premises: Sequence[ClaimNode],
+    parameters: Mapping[str, Any],
+    profile: DomainProfile,
+) -> OperationOutput:
+    if len(premises) < 1:
+        return OperationOutput(ok=False, error_code="MISSING_PRESENCE_PREMISE", error_kind="missing_input")
+    if len(premises) > 1:
+        return OperationOutput(ok=False, error_code="TOO_MANY_PREMISES_FOR_IS_PRESENT", error_kind="formal_error")
+    p = premises[0]
+    present = p.value is not None and (not isinstance(p.value, str) or p.value.strip() != "")
+    return OperationOutput(
+        ok=True,
+        value=bool(present),
+        unit=None,
+        details={"source_claim_id": p.claim_id, "present": bool(present)},
+    )
+
+
 def _exec_rule_application(
     premises: Sequence[ClaimNode],
     parameters: Mapping[str, Any],
@@ -1270,6 +1289,16 @@ def build_default_operation_catalog() -> OperationCatalog:
                 inputs=({"role": "premise", "type": "any", "required": True},),
                 output_type="any",
                 executor=_exec_identity,
+            ),
+            OperationSpec(
+                name="is_present",
+                version="1.0.0",
+                family="explicit_logic",
+                description="Return true when a source-grounded premise provides a non-empty value (use to refute false missing-evidence claims at grade A instead of interpreted booleans).",
+                inputs=({"role": "grounded_premise", "type": "any", "required": True},),
+                output_type="boolean",
+                aliases=("exists", "has_value"),
+                executor=_exec_is_present,
             ),
             OperationSpec(
                 name="rule_application",

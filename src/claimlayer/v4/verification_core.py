@@ -1,6 +1,7 @@
 """Layer 5: check source bindings and execute structured goals. No LLM or original claim input."""
 from __future__ import annotations
 from dataclasses import asdict
+from decimal import Decimal
 import time
 from typing import Any, Mapping
 from ..semantic.models import EvidenceRef, canonical
@@ -15,7 +16,7 @@ from ._formal_utils import (
     _value_kind,
     _values_match,
 )
-from .operations import DEFAULT_OPERATION_CATALOG, OperationCatalog
+from .operations import DEFAULT_OPERATION_CATALOG, OperationCatalog, _decimal_to_json
 from .justification import ClaimNode, InferenceStep, JustificationGraph, VerificationObligation
 from .evaluation import evaluate_response, VerificationBudget
 from .verifiers import DEFAULT_VERIFIER_REGISTRY, VerifierRegistry, VerifierResult
@@ -454,4 +455,19 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         profile.effective_unit_registry(),
         allow_annualized_currency=has_annual_rate_input,
     ) and conc.polarity==goal['polarity']
+    if conc.unit is not None and goal['unit'] is not None and _value_kind(conc.value)=='number':
+        try:
+            conc_u=registry.lookup(conc.unit)
+            goal_u=registry.lookup(goal['unit'])
+            if conc_u.dimension==goal_u.dimension and conc_u.name!=goal_u.name:
+                target_dec=Decimal(str(conc.value))*Decimal(conc_u.factor)/Decimal(goal_u.factor)
+                row['conclusion']={
+                    **row['conclusion'],
+                    'value': _decimal_to_json(target_dec),
+                    'unit': goal_u.name,
+                    'base_value': conc.value,
+                    'base_unit': conc.unit,
+                }
+        except Exception:
+            pass
     row.update(derivation_status='valid',formal_comparison='satisfied' if matched else 'contradicted')

@@ -2127,6 +2127,34 @@ class ExplicitLogicVerifier:
             return self._verify_waterfall_priority(obligation, context, params)
         if context.step.operation.lower() == "identity" and not (context.step.rule_id or params.get("rule_id")):
             return self._verify_identity(obligation, context)
+        if context.step.operation.lower() in {"is_present", "exists", "has_value"} and not (
+            context.step.rule_id or params.get("rule_id")
+        ):
+            if len(context.premises) != 1:
+                return VerifierResult(
+                    obligation_id=obligation.obligation_id,
+                    step_id=context.step.step_id,
+                    family=self.family,
+                    status="unknown",
+                    guarantee_kind=self.guarantee_kind,
+                    reasons=("IS_PRESENT_REQUIRES_ONE_PREMISE",),
+                    verifier_id=self.verifier_id,
+                    verifier_version=self.version,
+                )
+            prem = context.premises[0]
+            present = prem.value is not None and (not isinstance(prem.value, str) or prem.value.strip() != "")
+            conc_ok = isinstance(context.conclusion.value, bool) and (context.conclusion.value is bool(present))
+            return VerifierResult(
+                obligation_id=obligation.obligation_id,
+                step_id=context.step.step_id,
+                family=self.family,
+                status="verified" if conc_ok else "refuted",
+                guarantee_kind=self.guarantee_kind,
+                evidence={"premise_id": prem.claim_id, "present": bool(present), "proposed": context.conclusion.value},
+                reasons=("PRESENCE_VERIFIED" if conc_ok else "PRESENCE_MISMATCH",),
+                verifier_id=self.verifier_id,
+                verifier_version=self.version,
+            )
         rule_id = context.step.rule_id or params.get("rule_id")
         rule_version = context.step.rule_version or params.get("rule_version")
         if not rule_id:

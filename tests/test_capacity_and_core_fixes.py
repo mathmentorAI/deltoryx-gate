@@ -938,3 +938,160 @@ def test_capture_task_rejects_hallucinated_numeric_goal_value() -> None:
             producer,
         )
         assert task_ok.payload["goals"][0]["value"] == val_ok
+
+
+def test_mandatory_age_obligation_not_triggered_by_scalar_age_input_in_non_temporal_formula() -> None:
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.plan_synthesis import capture_plan
+    from claimlayer.v4.premise_builder import build_premises
+    from claimlayer.v4.task_interpretation import capture_task
+    from claimlayer.v4.verification_core import verify_derivation
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    producer = {"component": "test", "version": "1"}
+    docs = {"note": "A 42-year-old patient has score factor 2.53 mL/min."}
+    p1 = {
+        "claim_id": "p1",
+        "kind": "literal",
+        "document_id": "note",
+        "quote": "A 42-year-old patient",
+        "entity": "patient",
+        "event": "42-year-old",
+        "predicate": "age",
+        "value": 42,
+        "unit": None,
+    }
+    p2 = {
+        "claim_id": "p2",
+        "kind": "literal",
+        "document_id": "note",
+        "quote": "factor 2.53 mL/min",
+        "entity": "patient",
+        "event": "factor",
+        "predicate": "factor",
+        "value": 2.53,
+        "unit": "mL/min",
+    }
+    st = step(
+        "mul",
+        premises=["p1", "p2"],
+        output={"subject": "patient", "predicate": "clearance_score", "revision": "source", "scope": {}, "conditions": []},
+    )
+    claim = "Clearance score is 106.26 mL/min."
+    ctx = build_context(docs, claim)
+    task = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": claim, "subject": "patient", "predicate": "clearance_score", "value": 106.26, "unit": "mL/min"}]},
+        ctx,
+        producer,
+    )
+    prem = build_premises([p1, p2], ctx, task, profile, producer)
+    plan = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [st], "missing_premises": []}]}, task, prem, producer)
+    ver = verify_derivation(ctx, task, prem, plan, profile=profile)
+    row = goal_row(ver)
+    assert row["derivation_status"] == "valid"
+    assert row["formal_comparison"] == "satisfied"
+    assert not any("MISSING_OR_UNPARSEABLE_DATES" in str(m) for m in row["missing_premises"])
+
+
+def test_conclusion_presented_in_target_unit_when_same_dimension() -> None:
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.plan_synthesis import capture_plan
+    from claimlayer.v4.premise_builder import build_premises
+    from claimlayer.v4.task_interpretation import capture_task
+    from claimlayer.v4.verification_core import verify_derivation
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    producer = {"component": "test", "version": "1"}
+    docs = {"protocol": "Base 50 kg plus 2.3 kg times 13."}
+    p1 = {"claim_id": "p1", "kind": "literal", "document_id": "protocol", "quote": "Base 50 kg", "entity": "protocol", "event": "Base", "predicate": "base_weight", "value": 50, "unit": "kg"}
+    p2 = {"claim_id": "p2", "kind": "literal", "document_id": "protocol", "quote": "plus 2.3 kg", "entity": "protocol", "event": "plus", "predicate": "slope", "value": 2.3, "unit": "kg"}
+    p3 = {"claim_id": "p3", "kind": "literal", "document_id": "protocol", "quote": "times 13", "entity": "protocol", "event": "times", "predicate": "delta", "value": 13, "unit": None}
+    s1 = step("mul", premises=["p2", "p3"], cid="c1", output={"subject": "patient", "predicate": "inc", "revision": "source", "scope": {}, "conditions": []})
+    s2 = step("add", premises=["p1", "c1"], cid="c2", output={"subject": "patient", "predicate": "ideal_body_weight", "revision": "source", "scope": {}, "conditions": []})
+
+    claim = "Ideal Body Weight is 90.15 kg."
+    ctx = build_context(docs, claim)
+    task = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": claim, "subject": "patient", "predicate": "ideal_body_weight", "value": 90.15, "unit": "kg"}]},
+        ctx,
+        producer,
+    )
+    prem = build_premises([p1, p2, p3], ctx, task, profile, producer)
+    plan = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c2", "steps": [s1, s2], "missing_premises": []}]}, task, prem, producer)
+    ver = verify_derivation(ctx, task, prem, plan, profile=profile)
+    row = goal_row(ver)
+    assert row["derivation_status"] == "valid"
+    assert row["formal_comparison"] == "contradicted"
+    assert row["conclusion"]["value"] == 79.9
+    assert row["conclusion"]["unit"] == "kg"
+    assert row["conclusion"]["base_value"] == 79900
+    assert row["conclusion"]["base_unit"] == "g"
+
+
+def test_is_present_refutes_false_absence_claim_at_grade_a() -> None:
+    from claimlayer.v4.context import build_context
+    from claimlayer.v4.domain_profile import DomainProfile
+    from claimlayer.v4.plan_synthesis import capture_plan
+    from claimlayer.v4.premise_builder import build_premises
+    from claimlayer.v4.task_interpretation import capture_task
+    from claimlayer.v4.verification_core import verify_derivation
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    producer = {"component": "test", "version": "1"}
+    docs = {"note": "Patient height is 188 cm."}
+    p1 = {"claim_id": "p1", "kind": "literal", "document_id": "note", "quote": "height is 188 cm", "entity": "Patient", "event": "height", "predicate": "height", "value": 188, "unit": "cm"}
+    st = step("is_present", premises=["p1"], cid="c1", output={"subject": "note", "predicate": "height_provided", "revision": "source", "scope": {}, "conditions": []})
+    claim = "Height is not provided."
+    ctx = build_context(docs, claim)
+    task = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": claim, "subject": "note", "predicate": "height_provided", "value": False, "unit": None}]},
+        ctx,
+        producer,
+    )
+    prem = build_premises([p1], ctx, task, profile, producer)
+    plan = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [st], "missing_premises": []}]}, task, prem, producer)
+    ver = verify_derivation(ctx, task, prem, plan, profile=profile)
+    row = goal_row(ver)
+    assert row["derivation_status"] == "valid"
+    assert row["formal_comparison"] == "contradicted"
+    assert row["reliability"]["grade"] == "A"
+    assert row["conclusion"]["value"] is True
+
+
+def test_expression_primitives_round_floor_ceil() -> None:
+    from claimlayer.v4.operations import build_default_operation_catalog
+    from claimlayer.v4.reconstruction import evaluate_expression, parse_proposed_operations
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    ops, defects = parse_proposed_operations(
+        [
+            {"name": "round_2", "inputs": ["x"], "output_type": "number", "expression": {"op": "round", "args": [{"input": "x"}, {"const": 2}]}},
+            {"name": "round_int", "inputs": ["x"], "output_type": "number", "expression": {"op": "round", "args": [{"input": "x"}]}},
+            {"name": "fl", "inputs": ["x"], "output_type": "number", "expression": {"op": "floor", "args": [{"input": "x"}]}},
+            {"name": "ce", "inputs": ["x"], "output_type": "number", "expression": {"op": "ceil", "args": [{"input": "x"}]}},
+        ],
+        core_catalog=build_default_operation_catalog(),
+        registry=PHYSICAL_UNITS,
+    )
+    assert defects == []
+    by_name = {op.name: op.expression for op in ops}
+    assert evaluate_expression(by_name["round_2"], {"x": 3.14159}) == 3.14
+    assert evaluate_expression(by_name["round_int"], {"x": 2.5}) == 3
+    assert evaluate_expression(by_name["fl"], {"x": 2.9}) == 2
+    assert evaluate_expression(by_name["ce"], {"x": 2.1}) == 3
+
+
+def test_claim_verifier_reuses_model_for_decomposed_repair_synthesis_mode() -> None:
+    from claimlayer.v4 import ClaimVerifier, build_derivation_planner_model
+
+    m = build_derivation_planner_model("test-key")
+    cv = ClaimVerifier(model=m, synthesis_mode="single", repair_synthesis_mode="decomposed")
+    assert cv.planner.synthesis_mode == "single"
+    assert cv.repair_planner is not None
+    assert cv.repair_planner.model is m
+    assert cv.repair_planner.synthesis_mode == "decomposed"

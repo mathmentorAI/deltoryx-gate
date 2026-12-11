@@ -123,6 +123,9 @@ DEFAULT_OPERATION_FAMILIES: dict[str, tuple[str, ...]] = {
     "explicit_logic": ("explicit_logic",),
     "modus_ponens": ("explicit_logic",),
     "identity": ("explicit_logic",),
+    "is_present": ("explicit_logic",),
+    "exists": ("explicit_logic",),
+    "has_value": ("explicit_logic",),
     "relation_composition": ("relations",),
     "relations": ("relations",),
     "authority_precedence": ("document_authority",),
@@ -910,18 +913,29 @@ def infer_conclusion_semantic_domain(
     has_temporal_op = any(
         label_key(st.operation).replace(" ", "_") in _TEMPORAL_OPS for st in inc_steps
     )
-    has_temporal_pred = conc_pred_key in _TEMPORAL_PREDICATES or any(
-        label_key(n.predicate).replace(" ", "_") in _TEMPORAL_PREDICATES for n in anc_nodes
-    )
     has_date_premises = any(
         _is_date_string(n.value) or bool(n.valid_from) or bool(n.valid_until)
         for n in anc_nodes
     )
+    conc_has_duration_unit = bool(conc.unit and label_key(conc.unit) in _DURATION_COMPUTABLE_UNITS)
+    conc_has_non_temporal_unit = bool(conc.unit and not conc_has_duration_unit)
     has_duration_unit = bool(
-        (conc.unit and label_key(conc.unit) in _DURATION_COMPUTABLE_UNITS)
+        conc_has_duration_unit
         or any(n.unit and label_key(n.unit) in _DURATION_COMPUTABLE_UNITS for n in anc_nodes)
     )
     has_temporal_question = bool(_AGE_DURATION_TEXT_RE.search(q_text) or _AGE_DURATION_TEXT_RE.search(c_text))
+    conc_is_temporal_pred = conc_pred_key in _TEMPORAL_PREDICATES
+    anc_has_temporal_pred = any(
+        label_key(n.predicate).replace(" ", "_") in _TEMPORAL_PREDICATES for n in anc_nodes
+    )
+    has_temporal_pred = bool(
+        conc_is_temporal_pred
+        or (
+            anc_has_temporal_pred
+            and not conc_has_non_temporal_unit
+            and (conc_has_duration_unit or generic_label or has_date_premises or has_temporal_question)
+        )
+    )
     has_temporal_params = any(
         any(k in st.parameters for k in ("start_date", "birth_date", "reference_date", "end_date", "anchor_age", "anchor_date"))
         for st in inc_steps

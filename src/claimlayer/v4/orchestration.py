@@ -49,12 +49,25 @@ class ClaimVerifier:
         self.planner=planner if planner is not None else ClaimDerivationPlanner(
             model=model,count_definitions=self.count_definitions,
             structured_output=structured_output,synthesis_mode=synthesis_mode)
-        self.repair_planner=repair_planner if repair_planner is not None else (
-            ClaimDerivationPlanner(
-                model=repair_model,count_definitions=self.count_definitions,
-                structured_output=structured_output,
-                synthesis_mode=repair_synthesis_mode or synthesis_mode)
-            if repair_model is not None else None)
+        eff_repair_model = (
+            repair_model
+            if repair_model is not None
+            else (model if (repair_synthesis_mode and repair_synthesis_mode != synthesis_mode) else None)
+        )
+        self.repair_planner = (
+            repair_planner
+            if repair_planner is not None
+            else (
+                ClaimDerivationPlanner(
+                    model=eff_repair_model,
+                    count_definitions=self.count_definitions,
+                    structured_output=structured_output,
+                    synthesis_mode=repair_synthesis_mode or synthesis_mode,
+                )
+                if eff_repair_model is not None
+                else None
+            )
+        )
         self.allow_fresh_task_on_escalation=allow_fresh_task_on_escalation
         self.enforce_capacity=bool(enforce_capacity)
         self.catalog,self.domain_profile,self.verifier_registry=catalog,domain_profile,verifier_registry

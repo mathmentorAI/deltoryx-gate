@@ -38,9 +38,9 @@ GRADE_LABELS: dict[str, str] = {
 GRADE_GUARANTEES: dict[str, str] = {
     "A": "Texto fuente comprobado y operaciones del núcleo de Deltoryx.",
     "B": "Regla declarada y versionada por la aplicación.",
-    "C": "Composición propuesta por Nemotron, interpretada y re-ejecutada por Deltoryx.",
-    "D": "Resultado afirmado por Nemotron mediante una operación propuesta que Deltoryx no puede ejecutar.",
-    "E": "Valor de premisa asignado por la interpretación de Nemotron; la cita existe pero no fija ese valor.",
+    "C": "Composición propuesta por el modelo, interpretada y re-ejecutada por Deltoryx.",
+    "D": "Resultado afirmado por el modelo mediante una operación propuesta que Deltoryx no puede ejecutar.",
+    "E": "El valor o la unidad depende de la interpretación del modelo.",
 }
 
 
@@ -182,6 +182,8 @@ def validate_expression(expr: Any, inputs: Sequence[str]) -> int:
                 raise ExpressionError("const must be a scalar or null")
             if "unit" in node:
                 u = node["unit"]
+                if u is not None and (isinstance(c, bool) or not isinstance(c, (int, float))):
+                    raise ExpressionError("Dimensional constants require numeric values")
                 if u is not None and (not isinstance(u, str) or not (1 <= len(u.strip()) <= 64)):
                     raise ExpressionError("const unit must be a short string or null")
             return
@@ -266,7 +268,7 @@ def evaluate_expression(
         units_list = [p[1] for p in pairs]
 
         if op in ("eq", "ne", "lt", "le", "gt", "ge") and ((units_list[0] is None) != (units_list[1] is None)):
-            raise ExpressionError("UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: comparison requires aligned units")
+            raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {op} operands {args!r} have units {units_list!r}"[:700])
         if op in ("add", "sub", "min", "max"):
             out_u: str | None = None
             if unit_registry is not None:
@@ -276,7 +278,7 @@ def evaluate_expression(
                     if len(set(names)) > 1 or len(resolved) != len(pairs):
                         raise ExpressionError(
                             f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: operands of '{op}' have differing units "
-                            f"({names}); declare input_units or convert inputs with unit_conversion"
+                            f"{units_list!r} in {args!r}"[:700]
                         )
                     if len(resolved) == len(pairs):
                         out_u = names[0]

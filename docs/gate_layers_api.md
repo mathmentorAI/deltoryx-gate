@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-16`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-17`.
 
 ## Python Usage
 
@@ -196,3 +196,7 @@ SQLite persistence (`CLAIMLAYER_AUDIT_DB`, default `.build/gate_audit.db`) store
 ### Planner 16 receipt additions
 
 Inspect `premises.payload.admitted[].value_provenance` and `unit_provenance`, `decision.payload.unit_interpretations` and, on incremental repairs, `trace.attempts[].merged_proposal`. The unmodified provider proposal remains in `raw_proposal`. See [the architecture](gate_layers_architecture.md#planner-16-evidence-and-repair-contract) for semantics.
+
+### Planner 17 receipts
+
+A shared trailing unit has `unit_provenance=shared`, its cited `shared_unit_span` and a `unit_shared_by_model` assumption. Expression patches use the existing `proposed_operations` array. Failed parsing preserves usage and response model when available in provider diagnostics.

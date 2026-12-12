@@ -911,14 +911,14 @@ def _exec_unit_conversion(
     profile: DomainProfile,
 ) -> OperationOutput:
     if len(premises) != 1:
-        return OperationOutput(ok=False, error_code="UNIT_CONVERSION_REQUIRES_ONE_PREMISE", error_kind="missing_input")
+        return OperationOutput(ok=False, error_code="UNIT_CONVERSION_REQUIRES_ONE_PREMISE", error_kind="formal_error")
     target_unit = parameters.get("target_unit")
     if not target_unit:
-        return OperationOutput(ok=False, error_code="MISSING_TARGET_UNIT", error_kind="missing_input")
+        return OperationOutput(ok=False, error_code="MISSING_TARGET_UNIT", error_kind="formal_error")
     reg = profile.effective_unit_registry()
     val, src_unit = _extract_quantity_pair(premises[0])
     if val is None or not src_unit:
-        return OperationOutput(ok=False, error_code="UNIT_CONVERSION_MISSING_SOURCE_QUANTITY", error_kind="missing_input")
+        return OperationOutput(ok=False, error_code="UNIT_CONVERSION_MISSING_SOURCE_QUANTITY", error_kind="formal_error")
     try:
         src_u = reg.lookup(src_unit)
         tgt_u = reg.lookup(str(target_unit))

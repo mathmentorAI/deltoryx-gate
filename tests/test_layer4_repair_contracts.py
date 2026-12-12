@@ -59,9 +59,9 @@ def test_coverage_is_excluded_only_from_outgoing_repair_feedback():
 
 def test_current_prompt_has_a_new_version_and_recorded_content():
     # The unchanged-v4 phase remains identified in its historical audit, not as a runtime option.
-    assert DERIVATION_PLANNER_PROMPT_VERSION == 'gate-layers-planner-16'
+    assert DERIVATION_PLANNER_PROMPT_VERSION == 'gate-layers-planner-17'
     assert hashlib.sha256(DERIVATION_PLANNER_PROMPT.encode()).hexdigest() == (
-        '317c7976c1ac38bc932c3a1b7ba4a9d48e60468f2c1bf167d7b0791fb4148e47'
+        '1f049f423fd6e5450692fe50daf8bf761541403bfb6f4d8dd858ced04886af02'
     )
 
 

@@ -228,7 +228,9 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         out=catalog.execute(op,pn,params,profile)
         if not out.ok:
             extra=dict(step_id=sid,details=out.details)
-            if out.error_code=='UNDECLARED_COMPOUND_UNIT':
+            if out.error_code=='MISSING_TARGET_UNIT':
+                extra['required_change']='Set parameters.target_unit to a named compatible unit. For a scalar magnitude divide by one quantity of the desired unit instead. Preserve the source unit.'
+            elif out.error_code=='UNDECLARED_COMPOUND_UNIT':
                 extra['required_change']='Use unit_conversion for conversions. For a compound formula declare an expression with its explicit output_unit.'
             elif str(out.error_code)=='ARITHMETIC_INCOMPATIBLE_UNIT_DIMENSIONS':
                 extra['required_change']=(
@@ -251,9 +253,10 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                 )
             elif str(out.error_code).startswith(('PROPOSED_EXPRESSION_UNIT_MISMATCH','PROPOSED_OPERATION_INPUT_UNIT_MISMATCH')):
                 extra['required_change']=(
-                    'Inputs passed to a proposed_operation have incompatible or mismatched units. Either declare '
-                    '"input_units" on the proposed_operation (mapping each input name to its expected unit) or convert '
-                    'each operand first with unit_conversion so add/sub/min/max operands share the same unit.'
+                    'Repair the indicated expression in proposed_operations. Keep all grounded premise units. '
+                    'For an additive constant supply {"const":7,"unit":"m"} using the appropriate value and unit. '
+                    'For a scalar magnitude divide by {"const":1,"unit":"m"} in the required dimension. '
+                    'Convert between compatible units before adding. Never relabel a scalar with output_unit.'
                 )
             bad(str(out.error_code),f'Cannot execute {op}',**extra)
             row['derivation_status']='incomplete' if out.error_kind=='missing_input' else 'invalid'
@@ -369,6 +372,8 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         elif node in records:leaves.add(node)
     row['assumptions'].extend(f'unit_inferred_by_model:{pid}:{records[pid]["unit"]}'
                               for pid in sorted(leaves) if records[pid].get('unit_provenance')=='inferred')
+    row['assumptions'].extend(f'unit_shared_by_model:{pid}:{records[pid]["unit"]}'
+                              for pid in sorted(leaves) if records[pid].get('unit_provenance')=='shared')
     diff_sides=[set((records[p].get('diff_binding') or {}).get('sides',[])) for p in leaves if records[p].get('diff_binding')]
     mode=goal['revision']
     if mode in ('head','added','change') and diff_sides:

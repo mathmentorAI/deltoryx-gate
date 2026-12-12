@@ -290,7 +290,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                  presentation=('Formal result for the model-structured goals and explicit premises; original-language interpretation is not certified by the core'
                                + (f"; parts of the claim not covered by any goal: {[sp['text'] for sp in coverage.get('uncovered_spans',[])]}" if coverage.get('uncovered_spans') else '')))
     interpretations = sorted({item for g in vp.get('goals', []) for item in g.get('assumptions', [])
-                              if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'compound_unit_interpreted_by_model:'))})
+                              if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'unit_shared_by_model:', 'compound_unit_interpreted_by_model:'))})
     payload['unit_interpretations'] = interpretations
     if interpretations:
         payload['human_summary'] += " Unidades interpretadas por el modelo: " + ", ".join(interpretations) + "."

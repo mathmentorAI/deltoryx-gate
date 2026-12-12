@@ -1,12 +1,14 @@
 """Layer 3: semantic premises with independently checkable source binding."""
 from __future__ import annotations
 from dataclasses import asdict
+from decimal import Decimal
+import re
 from typing import Any, Mapping
 from ..semantic.models import EvidenceRef, SourceDocument
 from .contracts import ContextBundle, TaskSpec, PremiseSet, ContractError, problem
 from .context import documents
 from .diff_evidence import parse_unified_diff, verify_diff_presence, diff_premise_metadata, find_revision_pair
-from .premise_grounding import verify_premise_grounding
+from .premise_grounding import verify_premise_grounding, _quantity_spans
 from .reconstruction import premise_fidelity
 
 
@@ -20,6 +22,7 @@ class PremiseBindingError(ValueError):
 # Actionable repair guidance per finding code (layer 3 -> layer 4 feedback). Generic text loses the
 # reason and made repairs repeat the same defect in the 23-nov run.
 REPAIR_GUIDANCE={
+    'INVALID_SHARED_UNIT_SPAN':'Use null unless the cited text contains the exact pair and trailing unit. Only the earlier value can share the trailing unit.',
     'DIRECTION_SIGN_MISMATCH':'Offsets toward the past (before, earlier, ago, antes, hace) must be NEGATIVE numbers with direction="before"; toward the future POSITIVE with direction="after".',
     'EVENT_VALUE_MISMATCH':'Check the referenced event against the competing source clause.',
     'ENTITY_VALUE_CLAUSE_MISMATCH':'Check which entity owns this value in the cited source.',
@@ -61,6 +64,24 @@ def _reference(raw,doc):
         if start<0:raise ValueError('QUOTE_NOT_FOUND_IN_SOURCE')
     if not quote:raise ValueError('EMPTY_SOURCE_REFERENCE')
     return EvidenceRef(doc.document_id,doc.revision,start,end,quote)
+
+
+def _shared_unit_reference(span, quote, value, unit, registry):
+    """Check a model-selected group and trailing unit, without certifying semantic scope."""
+    if (not isinstance(span, str) or not span or quote.count(span) != 1
+            or type(value) not in (int, float)):
+        return False
+    start = quote.index(span)
+    if start and (quote[start-1].isdigit() or quote[start-1] in ".+-"):
+        return False
+    for _, _, (lo, hi), name, _ in _quantity_spans(quote, registry):
+        if name != unit or hi != start + len(span) or lo <= start:
+            continue
+        prefix = quote[start:lo]
+        numbers = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)\s*(?:[/,;–]|to|and|y)\s*", prefix)
+        if numbers and Decimal(numbers[1]) == Decimal(str(value)):
+            return True
+    return False
 
 
 def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], registry: Any) -> dict[str,Any]:
@@ -117,13 +138,20 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     if type(raw.get('polarity',1)) is not int or raw.get('polarity',1) not in (1,-1):raise ValueError('INVALID_PREMISE_POLARITY')
     origin=next((c[5:] for c in checks if c in ('unit_explicit','unit_converted','unit_inferred')),
                 'inferred' if unit else 'none')
-    return dict(value_provenance='interpreted' if not fixed else 'converted' if origin=='converted' else 'literal',
+    shared = raw.get('shared_unit_span')
+    if shared is not None:
+        if kind != 'literal' or origin != 'inferred' or not _shared_unit_reference(
+                shared, ref.quote, value, unit, registry):
+            raise ValueError('INVALID_SHARED_UNIT_SPAN')
+        origin = 'shared'
+        checks.append('shared_unit_span_bound')
+    return dict(shared_unit_span=shared, value_provenance='interpreted' if not fixed else 'converted' if origin=='converted' else 'literal',
                 unit_provenance=origin,claim_id=pid,kind=kind,entity=subject,predicate=predicate,value=value,unit=unit,
                 polarity=raw.get('polarity',1),conditions=conditions,scope=scope,
                 revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=asdict(ref),
                 checks_passed=list(dict.fromkeys(checks)),value_fixed_by_source=fixed,
                 semantic_origin='source_procedure' if kind in ('quote','diff_presence') else 'model',
-                grade='A' if fixed and origin!='inferred' else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
+                grade='A' if fixed and origin not in ('inferred','shared') else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
                 event=raw.get('event',''),direction=raw.get('direction'),anchor_reference=raw.get('anchor_reference'))
 
 

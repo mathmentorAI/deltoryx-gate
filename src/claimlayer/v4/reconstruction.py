@@ -590,6 +590,10 @@ def parse_proposed_operations(
         if expr is not None:
             try:
                 node_count = validate_expression(expr, inputs)
+                from .proof_search import expression_dependencies
+                used = expression_dependencies(expr, inputs)
+                if not used or used != set(inputs):
+                    raise ExpressionError("Use source inputs in the result. Remove unused inputs or constant-only conclusions.")
             except ExpressionError as exc:
                 defects.append({
                     "code": "INVALID_PROPOSED_EXPRESSION",

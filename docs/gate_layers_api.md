@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-17`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-18`.
 
 ## Python Usage
 
@@ -200,3 +200,7 @@ Inspect `premises.payload.admitted[].value_provenance` and `unit_provenance`, `d
 ### Planner 17 receipts
 
 A shared trailing unit has `unit_provenance=shared`, its cited `shared_unit_span` and a `unit_shared_by_model` assumption. Expression patches use the existing `proposed_operations` array. Failed parsing preserves usage and response model when available in provider diagnostics.
+
+### Planner 18 goal receipts
+
+Read verification.payload.goals[].proof for the root, backward_edges, operand_leaves, rule_leaves, unresolved references, hypotheses, declared assumptions, forward_steps and open_obligations when reconstruction was reached. Resolve leaf IDs through evidence_checks. The per-goal proof_verdict is supported, refuted, conditional_supported, conditional_refuted, undetermined for open evidence or unverified for a proof failure. The original formal_comparison and grade retain their existing meanings. The decision lists proof_verdicts and never treats hypotheses as discharged. Inspect escalation_category when no goals were obtained.

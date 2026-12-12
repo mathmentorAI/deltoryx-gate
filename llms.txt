@@ -1,6 +1,6 @@
 # Deltoryx Gate
 
-> Deterministic six-layer claim verification library (`deltoryx-gate` 4.0.0, public contract `gate-layers-1`, active planner prompt `gate-layers-planner-17`). A BYOK OpenAI-compatible LLM interprets the claim and proposes grounded premises and derivations; Deltoryx deterministically verifies source citations, dimensions, operations, and formal `[0, 1]` bounds, defaulting to `INFORM` (`authorized=false`).
+> Deterministic six-layer claim verification library (`deltoryx-gate` 4.0.0, public contract `gate-layers-1`, active planner prompt `gate-layers-planner-18`). A BYOK OpenAI-compatible LLM interprets the claim and proposes grounded premises and derivations; Deltoryx deterministically verifies source citations, dimensions, operations, and formal `[0, 1]` bounds, defaulting to `INFORM` (`authorized=false`).
 
 ## Core Invariants
 

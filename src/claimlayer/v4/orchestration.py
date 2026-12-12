@@ -246,7 +246,9 @@ class ClaimVerifier:
                                           stage='interpretation',detected_by='task_capture',repair_owner='interpretation',
                                           uncovered_spans=[sp['text'] for sp in cov['uncovered_spans']],
                                           required_change='Represent these parts as goals (reinterpretation=true) or state why they are out of scope in ambiguities'))
-                repairable_incomplete=vp['derivation_status']=='incomplete' and bool(premises.payload.get('rejected') or vp.get('source_issues'))
+                repairable_incomplete=vp['derivation_status']=='incomplete' and bool(
+                    premises.payload.get('rejected') or vp.get('source_issues')
+                    or any(g.get('proof_verdict')=='unverified' for g in vp['goals']))
                 needs_repair=vp['derivation_status']=='invalid' or repairable_incomplete
                 event.update(status='rejected' if needs_repair else 'completed',
                              issues=issues,verification=verification.to_dict(),artifacts=dict(

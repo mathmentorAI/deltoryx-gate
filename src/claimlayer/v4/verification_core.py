@@ -23,7 +23,9 @@ from .verifiers import DEFAULT_VERIFIER_REGISTRY, VerifierRegistry, VerifierResu
 from .reconstruction import parse_proposed_operations, proposed_operation_specs, step_grade, weakest
 from .confidence import compute_verification_confidence, goal_confidence_interval
 
-CORE_VERSION='verification-core-2'
+from .proof_search import backward_slice, proof_verdict
+
+CORE_VERSION='verification-core-3'
 
 
 class _CatalogVerifier:
@@ -133,21 +135,37 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
         gp=goal_plans.get(goal['goal_id'])
         if issues:
             row['derivation_status']='invalid';results.append(row);continue
-        if gp is not None:
-            by_conclusion={str(st.get('conclusion_id')):st for st in gp.get('steps',[])}
-            needed=set();stack=[str(gp.get('conclusion_id'))]
-            while stack:
-                node=stack.pop()
-                if node in needed:continue
-                needed.add(node)
-                if node in by_conclusion:stack.extend(str(x) for x in by_conclusion[node].get('premises',[]))
-            relevant=[issue for pid,issue in source_issues.items() if pid in needed]
+        try:
+            proof = backward_slice(gp or {}, records)
+            row['proof'] = proof
+            proof['hypotheses'] = goal.get('conditions', [])
+            proof['declared_assumptions'] = plan.payload.get('assumptions', [])
+            proof['rule_interpretation'] = 'model_proposed'
+            proof['forward_steps'] = []
+            needed = set(proof['operand_leaves'] + proof['rule_leaves'])
+            relevant = [issue for pid, issue in source_issues.items() if pid in needed]
             if relevant:
-                row.update(derivation_status='invalid',issues=relevant)
-                results.append(row);continue
+                row.update(derivation_status='invalid', issues=relevant)
+                results.append(row)
+                continue
+            if proof['root'] is not None and proof['disconnected_steps']:
+                row['issues'].append(bad('DISCONNECTED_PROOF', 'Remove steps outside the goal dependency graph',
+                                         step_ids=proof['disconnected_steps']))
+                row['derivation_status']='invalid'
+                results.append(row)
+                continue
+        except (ValueError,TypeError,KeyError) as exc:
+            row.update(derivation_status='invalid', issues=[bad('INVALID_PROOF_GRAPH', str(exc))])
+            results.append(row)
+            continue
         if gp is None or gp.get('conclusion_id') is None:
-            row.update(derivation_status='incomplete',formal_comparison='undetermined',
-                       missing_premises=(gp or {}).get('missing_premises',[]) or [dict(role='derivation',description='The model did not establish a derivation for this goal')])
+            missing=(gp or {}).get('missing_premises',[])
+            if not missing:
+                row.update(derivation_status='invalid',issues=[bad('MISSING_GOAL_JUSTIFICATION',
+                    'Supply the goal derivation or identify the specific missing evidence in missing_premises.',
+                    goal_id=goal['goal_id'])])
+            else:
+                row.update(derivation_status='incomplete',formal_comparison='undetermined',missing_premises=missing)
             results.append(row);continue
         row['missing_premises']=gp.get('missing_premises',[])
         try:
@@ -157,6 +175,10 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
             row.update(derivation_status='invalid',formal_comparison='not_evaluated')
         results.append(row)
     for row in results:
+        row['proof_verdict'] = proof_verdict(row)
+        if 'proof' in row:
+            row['proof']['forward_steps'] = [s['step_id'] for s in row['verified_steps']]
+            row['proof']['open_obligations'] = row['missing_premises']
         row['confidence_interval'] = goal_confidence_interval(row)
     ci, empirical_ci, calibrated_prob, cal_status = compute_verification_confidence(
         results,
@@ -203,6 +225,18 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         sem[pid]=r['revision_mode'];grades[pid]=r['grade']
     for st in ordered:
         sid=st['step_id'];op=str(st.get('operation') or '');spec=catalog.get(op)
+        if spec is not None and spec.name in proposed:
+            op=spec.name
+        refs=st.get('rule_sources',[])
+        if (op in proposed and proposed[op].grade=='C' and not refs) or any(
+                ref in st.get('premises',[]) or ref not in records or records[ref]['kind']!='quote' or records[ref]['polarity']!=1
+                or records[ref]['conditions'] or records[ref]['scope']
+                or not records[ref]['evidence']['quote'].strip() for ref in refs):
+            bad('INVALID_RULE_SOURCES','An expression needs independent, unconditional source citations.',
+                step_id=sid, field='rule_sources',
+                required_change='Cite the source rule with kind=quote and put its claim_id in step.rule_sources, separate from operands. Use a full plan for new IDs. If unavailable, declare the missing rule.')
+            row['derivation_status']='invalid'
+            return
         if op in proposed and proposed[op].grade=='D':
             row['missing_premises'].append(dict(role='unexecuted_model_assertion',description=f'{sid}: model assertion without executable definition'))
             row.update(derivation_status='incomplete',formal_comparison='undetermined');return
@@ -312,7 +346,12 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             output={**output,'predicate':measured_predicate,'subject':pn[0].subject,'scope':measured_scope}
             if out.details.get('truncated') or out.details.get('convention_sensitive'):
                 row['missing_premises'].append(dict(role='count_scope_or_convention',description='Source is truncated or newline convention is ambiguous'))
-        if not output.get('subject') or not output.get('predicate'):raise ValueError('MISSING_STEP_OUTPUT_TYPE')
+        if not output.get('subject') or not output.get('predicate'):
+            bad('MISSING_STEP_PROPOSITION','Missing subject or predicate on step.output',step_id=sid,
+                field='output',required_change='Replace this step with a complete output object including subject, predicate, revision, scope and conditions. Leave operation.output_type unchanged.',
+                goal_signature={k:goal[k] for k in ('subject','predicate','revision','scope','conditions')})
+            row['derivation_status']='invalid'
+            return
         inherited={canonical(c) for p in pn for c in p.conditions}
         conditions=_norm_conditions(output.get('conditions',[]))
         if not inherited <= {canonical(c) for c in conditions}:raise ValueError('DROPPED_REQUIRED_CONDITION')
@@ -331,7 +370,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         graph_steps.append(InferenceStep(sid,tuple(pids),cid,spec.name,rule_id=st.get('rule_id'),
                                          rule_version=st.get('rule_version'),parameters=params,obligations=(ob,),
                                          assumptions=nodes[cid].assumptions))
-        row['verified_steps'].append(dict(step_id=sid,operation=spec.name,operation_version=spec.version,premises=pids,
+        row['verified_steps'].append(dict(step_id=sid,operation=spec.name,operation_version=spec.version,premises=pids,rule_sources=refs,
                                           conclusion_id=cid,recomputed_value=out.value,recomputed_unit=out.unit,
                                           details=out.details,output={**output,'revision':sem[cid]},grade=grades[cid],
                                           semantic_mapping='preserved' if spec.name=='identity' else 'source_measurement' if spec.name=='count_lines' else 'model_proposed',
@@ -362,14 +401,9 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             required_change='Align the final step output fields with the goal signature, or set reinterpretation=true to revise the goal')
         row['derivation_status']='invalid';return
     # Revision compatibility is checked from actual source diff sides, not model labels.
-    by_conclusion={str(s['conclusion_id']):s for s in ordered}
-    leaves=set();visited=set();stack=[cid]
-    while stack:
-        node=stack.pop()
-        if node in visited:continue
-        visited.add(node)
-        if node in by_conclusion:stack.extend(by_conclusion[node].get('premises',[]))
-        elif node in records:leaves.add(node)
+    proof=row['proof']
+    leaves=set(proof['operand_leaves'] + proof['rule_leaves'])
+    visited=leaves | {edge['conclusion_id'] for edge in proof['backward_edges']}
     row['assumptions'].extend(f'unit_inferred_by_model:{pid}:{records[pid]["unit"]}'
                               for pid in sorted(leaves) if records[pid].get('unit_provenance')=='inferred')
     row['assumptions'].extend(f'unit_shared_by_model:{pid}:{records[pid]["unit"]}'

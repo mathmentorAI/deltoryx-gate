@@ -225,7 +225,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     elif vp['derivation_status']=='incomplete':
         has_missing_premises = any(bool(g.get('missing_premises')) for g in goals)
         has_goal_issues = any(bool(g.get('issues')) for g in goals) or bool(vp.get('issues'))
-        if vp.get('source_issues') or (has_goal_issues and not has_missing_premises):
+        if (vp.get('source_issues') or (has_goal_issues and not has_missing_premises)
+                or any(g.get('proof_verdict')=='unverified' for g in goals)):
             disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
         else:
             disposition='ESCALATE';escalation_category='insufficient_evidence';reasons.append('INSUFFICIENT_EVIDENCE_IN_CORPUS')
@@ -255,6 +256,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         if not goals or any(g['formal_comparison']!='satisfied' for g in goals):non_conf_reasons.append('ACTION_REQUIRES_ALL_GOALS_SATISFIED')
         if any(not g.get('reliability') or not grade_at_least(g['reliability']['grade'],action_policy.pass_min_grade) for g in goals):
             non_conf_reasons.append('EXECUTION_GRADE_BELOW_POLICY')
+        if any(g.get('target',{}).get('conditions') for g in goals):
+            non_conf_reasons.append('CONDITIONAL_PROOF_REQUIRES_DISCHARGE')
         if action_policy.require_full_claim_coverage and not coverage.get('complete',False):
             non_conf_reasons.append('CLAIM_COVERAGE_INCOMPLETE')
         if active_iv is not None:
@@ -291,6 +294,10 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                                + (f"; parts of the claim not covered by any goal: {[sp['text'] for sp in coverage.get('uncovered_spans',[])]}" if coverage.get('uncovered_spans') else '')))
     interpretations = sorted({item for g in vp.get('goals', []) for item in g.get('assumptions', [])
                               if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'unit_shared_by_model:', 'compound_unit_interpreted_by_model:'))})
+    payload['proof_verdicts'] = [
+        dict(goal_id=g['goal_id'], verdict=g.get('proof_verdict','unverified'),
+             hypotheses=g.get('target',{}).get('conditions', [])) for g in goals
+    ]
     payload['unit_interpretations'] = interpretations
     if interpretations:
         payload['human_summary'] += " Unidades interpretadas por el modelo: " + ", ".join(interpretations) + "."

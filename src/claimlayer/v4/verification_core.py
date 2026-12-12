@@ -228,7 +228,9 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         out=catalog.execute(op,pn,params,profile)
         if not out.ok:
             extra=dict(step_id=sid,details=out.details)
-            if str(out.error_code)=='ARITHMETIC_INCOMPATIBLE_UNIT_DIMENSIONS':
+            if out.error_code=='UNDECLARED_COMPOUND_UNIT':
+                extra['required_change']='Use unit_conversion for conversions. For a compound formula declare an expression with its explicit output_unit.'
+            elif str(out.error_code)=='ARITHMETIC_INCOMPATIBLE_UNIT_DIMENSIONS':
                 extra['required_change']=(
                     'Operands have incompatible unit dimensions. If the sources genuinely use incommensurable units '
                     '(e.g., calendar_days vs business_days) without a declared conversion policy, keep your admitted '
@@ -268,8 +270,18 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             bad('UNSUPPORTED_PROPOSED_OUTPUT_TYPE',declared_type,step_id=sid)
             row['derivation_status']='invalid';return
         output=dict(st.get('output') or {})
+        if st.get('output') is None and spec.name in {'add','sub','mul','div','unit_conversion','date_offset'}:
+            # The model's conclusion edge supplies semantics, never the asserted value.
+            if any(p.scope for p in pn) or any(sem[p]!='source' for p in pids):
+                raise ValueError('QUALIFIED_INPUT_REQUIRES_EXPLICIT_OUTPUT')
+            final=st['conclusion_id']==gp.get('conclusion_id')
+            output=dict(subject=goal['subject'] if final else st['conclusion_id'],
+                        predicate=goal['predicate'] if final else spec.name,
+                        conditions=[c for p in pn for c in p.conditions],revision='source',scope={})
         if spec.name=='identity':
             source=pn[0]
+            if output.get('revision',sem[pids[0]])!=sem[pids[0]]:
+                raise ValueError('IDENTITY_CHANGES_REVISION')
             expected=dict(subject=source.subject,predicate=source.predicate,scope=source.scope,conditions=list(source.conditions))
             if any(k in output and canonical(output[k])!=canonical(v) for k,v in expected.items()):
                 bad('IDENTITY_CHANGES_PROPOSITION',
@@ -309,6 +321,8 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                              assumptions=tuple(out.assumptions)+tuple(st.get('assumptions',[])))
         sem[cid]=output.get('revision',goal['revision'])
         grade='B' if definition is not None else step_grade(spec.name,proposed)
+        if op in proposed and out.details.get('unit_interpreted'):
+            grade='E'
         grades[cid]=weakest([grade,*[grades[p] for p in pids]])
         ob=VerificationObligation(f'{sid}::{spec.family}',spec.family,description=f'Check {spec.name}',parameters=params)
         graph_steps.append(InferenceStep(sid,tuple(pids),cid,spec.name,rule_id=st.get('rule_id'),
@@ -316,7 +330,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                                          assumptions=nodes[cid].assumptions))
         row['verified_steps'].append(dict(step_id=sid,operation=spec.name,operation_version=spec.version,premises=pids,
                                           conclusion_id=cid,recomputed_value=out.value,recomputed_unit=out.unit,
-                                          details=out.details,output={**output,'revision':sem[cid]},grade=grade,
+                                          details=out.details,output={**output,'revision':sem[cid]},grade=grades[cid],
                                           semantic_mapping='preserved' if spec.name=='identity' else 'source_measurement' if spec.name=='count_lines' else 'model_proposed',
                                           model_proposed_value=st.get('proposed_value'),
                                           model_disagreed=st.get('proposed_value') is not None and not _values_match(out.value,out.unit,st['proposed_value'],st.get('proposed_unit'),profile.effective_unit_registry())))
@@ -353,6 +367,8 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         visited.add(node)
         if node in by_conclusion:stack.extend(by_conclusion[node].get('premises',[]))
         elif node in records:leaves.add(node)
+    row['assumptions'].extend(f'unit_inferred_by_model:{pid}:{records[pid]["unit"]}'
+                              for pid in sorted(leaves) if records[pid].get('unit_provenance')=='inferred')
     diff_sides=[set((records[p].get('diff_binding') or {}).get('sides',[])) for p in leaves if records[p].get('diff_binding')]
     mode=goal['revision']
     if mode in ('head','added','change') and diff_sides:

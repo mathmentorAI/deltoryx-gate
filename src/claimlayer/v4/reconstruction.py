@@ -232,6 +232,7 @@ def evaluate_expression(
     *,
     units_env: Mapping[str, str | None] | None = None,
     unit_registry: UnitRegistry | None = None,
+    return_unit: bool = False,
 ) -> Any:
     """Interpret a validated expression over input values. Pure; no I/O; bounded."""
 
@@ -264,13 +265,15 @@ def evaluate_expression(
         vals = [p[0] for p in pairs]
         units_list = [p[1] for p in pairs]
 
+        if op in ("eq", "ne", "lt", "le", "gt", "ge") and ((units_list[0] is None) != (units_list[1] is None)):
+            raise ExpressionError("UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: comparison requires aligned units")
         if op in ("add", "sub", "min", "max"):
             out_u: str | None = None
             if unit_registry is not None:
                 resolved = [_lookup_unit_opt(u, unit_registry) for u in units_list if u is not None]
                 if resolved:
                     names = [uo.name for uo in resolved]
-                    if len(set(names)) > 1:
+                    if len(set(names)) > 1 or len(resolved) != len(pairs):
                         raise ExpressionError(
                             f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: operands of '{op}' have differing units "
                             f"({names}); declare input_units or convert inputs with unit_conversion"
@@ -289,12 +292,15 @@ def evaluate_expression(
             r = Decimal(1)
             for v in vals:
                 r *= _num(v)
-            return r, None
+            typed = [u for u in units_list if u is not None]
+            return r, (typed[0] if len(typed) == 1 else "__compound__" if typed else None)
 
         if op == "div":
             d = _num(vals[1])
             if d == 0:
                 raise ExpressionError("division by zero")
+            if "__compound__" in units_list:
+                return _num(vals[0]) / d, "__compound__"
             if unit_registry is not None and units_list[0] is not None and units_list[1] is not None:
                 u0 = _lookup_unit_opt(units_list[0], unit_registry)
                 u1 = _lookup_unit_opt(units_list[1], unit_registry)
@@ -303,7 +309,7 @@ def evaluate_expression(
                     num_b = _num(vals[0]) * Decimal(u0.factor)
                     den_b = d * Decimal(u1.factor)
                     return num_b / den_b, None
-            return _num(vals[0]) / d, None
+            return _num(vals[0]) / d, units_list[0] if units_list[1] is None else "__compound__"
 
         if op == "neg":
             return -_num(vals[0]), units_list[0]
@@ -360,6 +366,8 @@ def evaluate_expression(
             x = _num(vals[0])
             if len(vals) == 1:
                 return x.quantize(Decimal("1"), rounding=ROUND_HALF_UP), units_list[0]
+            if units_list[1] is not None:
+                raise ExpressionError("UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: round precision must be unitless")
             nd_dec = _num(vals[1])
             if nd_dec != nd_dec.to_integral_value() or abs(int(nd_dec)) > 12:
                 raise ExpressionError("round decimals must be an integer in [-12, 12]")
@@ -371,7 +379,8 @@ def evaluate_expression(
             return _num(vals[0]).to_integral_value(rounding=ROUND_CEILING), units_list[0]
         raise ExpressionError(f"primitive not allowed: {op!r}")
 
-    return _out(ev(expr, env, dict(units_env or {}))[0])
+    result, result_unit = ev(expr, env, dict(units_env or {}))
+    return (_out(result), result_unit) if return_unit else _out(result)
 
 
 # ---------------------------------------------------------------------------
@@ -569,7 +578,7 @@ def parse_proposed_operations(
         unit = po.get("output_unit")
         if unit not in (None, "", "inherit"):
             try:
-                registry.lookup(str(unit))
+                unit = registry.lookup(str(unit)).name
             except UnmappedProposal:
                 defects.append({"code": "UNKNOWN_UNIT:" + str(unit), "message": f"'{name}': output_unit {unit!r} not declared."})
                 continue
@@ -625,9 +634,8 @@ def _make_executor(op: ProposedOperation):
                     continue
                 tgt_u = reg.lookup(req_u)
                 if p.unit is None:
-                    env[name] = p.value
-                    units_env[name] = tgt_u.name
-                    continue
+                    return OperationOutput(ok=False, error_code=f"PROPOSED_OPERATION_INPUT_UNIT_MISMATCH:{op.name}",
+                                           error_kind="formal_error", details={"input": name, "expected_unit": tgt_u.name})
                 src_u = reg.lookup(p.unit)
                 if src_u.dimension != tgt_u.dimension:
                     return OperationOutput(
@@ -649,7 +657,7 @@ def _make_executor(op: ProposedOperation):
             env = {name: p.value for name, p in zip(op.inputs, premises)}
             units_env = {name: p.unit for name, p in zip(op.inputs, premises)}
         try:
-            value = evaluate_expression(op.expression, env, units_env=units_env, unit_registry=reg)
+            value, inferred = evaluate_expression(op.expression, env, units_env=units_env, unit_registry=reg, return_unit=True)
         except ExpressionError as exc:
             msg = str(exc)
             if "UNIT_MISMATCH_IN_PROPOSED_EXPRESSION" in msg:
@@ -670,9 +678,17 @@ def _make_executor(op: ProposedOperation):
         if unit == "inherit":
             units = {p.unit for p in premises}
             unit = units.pop() if len(units) == 1 else None
+        compound = inferred == "__compound__"
+        if (compound and (not unit or op.output_unit == "inherit")) or (not compound and inferred != unit):
+            return OperationOutput(ok=False, error_code=f"PROPOSED_EXPRESSION_UNIT_MISMATCH:{op.name}",
+                                   error_kind="formal_error", details={"computed": inferred, "declared": unit})
+        assumptions = [f"model_composed_operation:{op.name}"]
+        if compound:
+            assumptions.append(f"compound_unit_interpreted_by_model:{unit}")
         return OperationOutput(ok=True, value=value, unit=unit,
-                               details={"proposed_operation": op.name, "grade": "C", "inputs": env},
-                               assumptions=(f"model_composed_operation:{op.name}",))
+                               details={"proposed_operation": op.name, "grade": "E" if compound else "C",
+                                        "inputs": env, "unit_interpreted": compound},
+                               assumptions=tuple(assumptions))
     return _exec
 
 

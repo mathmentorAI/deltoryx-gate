@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-12`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-16`.
 
 ## Python Usage
 
@@ -192,3 +192,7 @@ Supported environment variables:
 From the platform repository, live evaluation scripts invoke real providers (`scripts/evaluate_gate_layers.py --suite all|ocr|temporal` and `scripts/live_claims_api_check.py`).
 
 SQLite persistence (`CLAIMLAYER_AUDIT_DB`, default `.build/gate_audit.db`) stores exclusively `gate-layers-1` receipts in `gate_receipts`. Inspection routes: `GET /api/v1/v4/receipts`, `GET /api/v1/v4/receipts/{receipt_id}`, `GET /api/v1/v4/telemetry`, and `GET /health`. Receipts store submitted sources and raw planner responses; credentials and authorization headers are never persisted.
+
+### Planner 16 receipt additions
+
+Inspect `premises.payload.admitted[].value_provenance` and `unit_provenance`, `decision.payload.unit_interpretations` and, on incremental repairs, `trace.attempts[].merged_proposal`. The unmodified provider proposal remains in `raw_proposal`. See [the architecture](gate_layers_architecture.md#planner-16-evidence-and-repair-contract) for semantics.

@@ -318,7 +318,7 @@ def _extract_typed_v4_quantity_details(
         for raw_label in (u.name, *u.aliases):
             for candidate in (raw_label, raw_label.replace("_", " ")):
                 key = candidate.strip()
-                if len(key) >= 2 and key.lower() not in seen_labels:
+                if key and key.lower() not in seen_labels:
                     seen_labels.add(key.lower())
                     labels_by_len.append(key)
     labels_by_len.sort(key=lambda s: (-len(s), s.lower()))
@@ -341,10 +341,6 @@ def _extract_typed_v4_quantity_details(
                 continue
             num_tok = m.group("num").replace(",", "")
             lbl_tok = re.sub(r"\s+", " ", m.group("unit").strip())
-            # Require whitespace or hyphen before purely alphabetic multi-char labels
-            raw_between = text[m.end("num") : m.start("unit")]
-            if lbl_tok[0].isalpha() and len(lbl_tok) > 1 and not raw_between:
-                continue
             lookup_lbl = lbl_tok if label_key(lbl_tok) in units._labels else lbl_tok.replace(" ", "_")
             if label_key(lookup_lbl) not in units._labels:
                 continue

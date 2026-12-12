@@ -9,7 +9,7 @@ from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
 from .task_interpretation import capture_task
 from .premise_builder import build_premises
-from .plan_synthesis import ClaimDerivationPlanner, DEFAULT_PLANNER_MAX_RETRIES, capture_plan
+from .plan_synthesis import ClaimDerivationPlanner, DEFAULT_PLANNER_MAX_RETRIES, capture_plan, merge_repair
 from .verification_core import verify_derivation, CORE_VERSION
 from .confidence import vacuous_confidence_interval
 from .decision_policy import decide, _validate_threshold
@@ -155,6 +155,7 @@ class ClaimVerifier:
                 )
                 return GateResult(bundle, None, None, None, verification, decision, canonical(pre_trace))
         traces=[];task=premises=plan=None;feedback=None;verification=None;infrastructure=False
+        repair_base=None
         semantic_attempts=0;format_retries_used=0
         max_format_retries=1 if self.max_retries>0 else 0
         attempt=0
@@ -163,12 +164,18 @@ class ClaimVerifier:
             escalated=attempt>1 and self.repair_planner is not None
             fresh_escalation=bool(escalated and self.allow_fresh_task_on_escalation)
             active_planner=self.repair_planner if escalated else self.planner
+            repair_input=_repair_feedback(feedback)
+            allow_patch=(repair_base is not None and not fresh_escalation
+                         and isinstance(active_planner, ClaimDerivationPlanner)
+                         and active_planner.synthesis_mode=='single')
+            if allow_patch:
+                repair_input=dict(issues=repair_input,previous_proposal=repair_base)
             call=active_planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
-                                     repair_feedback=_repair_feedback(feedback),
+                                     repair_feedback=repair_input,
                                      frozen_task=None if fresh_escalation else task)
             producer={**dict(active_planner.identity),'attempt':attempt}
             event=dict(attempt=attempt,producer=producer,usage=dict(call.usage),planning_latency_ms=round(call.latency_ms,3),
-                       raw_proposal=call.proposal,provider_response=call.provider_response,
+                       response_model=call.raw_model,raw_proposal=call.proposal,provider_response=call.provider_response,
                        input_context_digest=bundle.content_digest,issues=[],status='received')
             if not call.ok or call.proposal is None:
                 infrastructure=call.error_kind=='provider_error'
@@ -194,6 +201,11 @@ class ClaimVerifier:
             semantic_attempts+=1
             raw=call.proposal
             try:
+                if raw.get('patch') is True:
+                    if not allow_patch:
+                        raise ValueError('NO_REPAIR_BASE')
+                    raw=merge_repair(repair_base,raw)
+                    event['merged_proposal']=raw
                 raw_task = raw.get('task')
                 eff_unit_reg = profile.effective_unit_registry()
                 if task is not None and raw.get('reinterpretation') is not True and not fresh_escalation:
@@ -220,6 +232,7 @@ class ClaimVerifier:
                         task = candidate; premises = plan = verification = None
                     elif task is None:
                         task = candidate
+                repair_base=None
                 premises=build_premises(raw.get('premises'),bundle,task,profile,producer)
                 plan=capture_plan(raw,task,premises,producer)
                 verification=verify_derivation(bundle,task,premises,plan,profile=profile,catalog=self.catalog,
@@ -240,6 +253,7 @@ class ClaimVerifier:
                                  task=task.to_dict(),premises=premises.to_dict(),plan=plan.to_dict()))
                 traces.append(event);feedback=issues
                 if not needs_repair:break
+                repair_base={**raw,'plans':plan.payload['goals'],'task':None,'reinterpretation':False}
             except (ContractError,ValueError,TypeError,KeyError,IndexError) as exc:
                 issue=exc.to_dict() if isinstance(exc,ContractError) else problem('MALFORMED_PROPOSAL',str(exc),stage='planning',detected_by='layer_contracts',repair_owner='planning')
                 event.update(status='rejected',issues=[issue]);traces.append(event);feedback=[issue]

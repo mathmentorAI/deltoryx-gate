@@ -95,6 +95,8 @@ def _extract_contradiction_witnesses(vp: Mapping[str, Any]) -> list[dict[str, An
                 "grade": rec.get("grade"),
                 "value": rec.get("value"),
                 "unit": rec.get("unit"),
+                "unit_provenance": rec.get("unit_provenance"),
+                "value_provenance": rec.get("value_provenance"),
                 "entity": rec.get("entity"),
                 "predicate": rec.get("predicate"),
                 "document_id": ev.get("document_id"),
@@ -191,7 +193,7 @@ def _build_human_summary(
                 if len(snippets) >= 2:
                     break
             if snippets:
-                return f"{base} Evidencia verificada: {'; '.join(snippets)}."
+                return f"{base} Premisas citadas: {'; '.join(snippets)}."
             return base
         if goals and all(g.get("formal_comparison") == "satisfied" for g in goals):
             return "Verificación formal completada: todas las metas formales quedaron satisfechas por las fuentes."
@@ -287,6 +289,11 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                                      uncovered_spans=[sp['text'] for sp in coverage.get('uncovered_spans',[])]) if coverage else None,
                  presentation=('Formal result for the model-structured goals and explicit premises; original-language interpretation is not certified by the core'
                                + (f"; parts of the claim not covered by any goal: {[sp['text'] for sp in coverage.get('uncovered_spans',[])]}" if coverage.get('uncovered_spans') else '')))
+    interpretations = sorted({item for g in vp.get('goals', []) for item in g.get('assumptions', [])
+                              if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'compound_unit_interpreted_by_model:'))})
+    payload['unit_interpretations'] = interpretations
+    if interpretations:
+        payload['human_summary'] += " Unidades interpretadas por el modelo: " + ", ".join(interpretations) + "."
     return DecisionReceipt.create(payload,producer=dict(component='decision_policy',version='policy-3'),
                                    parents=[context,verification]+([task] if task else []))
 

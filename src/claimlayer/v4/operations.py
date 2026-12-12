@@ -765,6 +765,9 @@ def _exec_mul(
     ]
     out_unit: str | None = None
     res = Decimal(1)
+    if len(non_rate_dim_entries) > 1:
+        return OperationOutput(ok=False, error_code="UNDECLARED_COMPOUND_UNIT", error_kind="formal_error",
+                               details={"dimensions": dims})
     if len(non_rate_dim_entries) == 1:
         _, _, single_u = non_rate_dim_entries[0]
         assert single_u is not None
@@ -827,6 +830,9 @@ def _exec_div(
         assert n_unit is not None
         res = n_val / d_val
         return OperationOutput(ok=True, value=_decimal_to_json(res), unit=reg.lookup(n_unit).name, details={"computed_exact": str(res)})
+    if ddim is not None:
+        return OperationOutput(ok=False, error_code="UNDECLARED_COMPOUND_UNIT", error_kind="formal_error",
+                               details={"dimensions": [ndim, ddim]})
     res = n_val / d_val
     return OperationOutput(ok=True, value=_decimal_to_json(res), unit=None, details={"computed_exact": str(res)})
 

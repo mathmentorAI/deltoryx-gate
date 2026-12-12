@@ -1,10 +1,5 @@
-"""Deterministic premise-to-evidence correspondence and anti-co-occurrence checks for v4.
-
-Validates that every extracted premise proposed by an LLM planner genuinely corresponds
-to an authentic corpus source span (document, revision, verbatim span, clause boundary,
-value, unit, sign/direction, entity, event/attribute, and explicit relative anchor)
-without relying on mere lexical co-occurrence in a wide quote or trusting self-citation
-to the user claim or system clock.
+"""Check references, local quantity spans and competing bindings.
+The model owns semantic labels and inferred units.
 """
 from __future__ import annotations
 
@@ -18,9 +13,7 @@ from ..semantic.models import EvidenceRef, SourceDocument
 from .fidelity import (
     FidelityFinding,
     _date_marker_present,
-    _extract_standalone_decimal_spans_untyped,
     _extract_typed_v4_quantity_details,
-    _extract_typed_v4_quantity_spans,
     base_quantities_equivalent,
     check_clause_boundary_completeness,
     enclosing_sentence,
@@ -63,22 +56,6 @@ _FUNCTION_STOPWORDS: frozenset[str] = frozenset({
     "is", "are", "was", "were", "be", "been", "being", "has", "have", "had",
 })
 
-_DEICTIC_OR_META_TOKENS: frozenset[str] = frozenset({
-    "anchor", "ancla", "reference", "referencia", "offset", "desplazamiento", "delta",
-    "day", "days", "dia", "dias", "weekday", "date", "fecha", "period", "periodo",
-    "actual", "current", "present", "presente",
-    "speaker", "narrator", "narrador", "yo",
-    "enunciado", "statement", "hecho", "fact", "ocurrencia", "occurrence",
-    "evento", "event", "value", "valor", "amount", "importe", "cantidad", "quantity",
-    "number", "numero", "result", "resultado",
-})
-
-_CONTESTABLE_ROLE_TOKENS: frozenset[str] = frozenset({
-    "hoy", "today", "cita", "appointment", "meeting", "reunion", "acuerdo", "agreement",
-})
-
-_GENERIC_ANCHOR_OR_ROLE_LABELS: frozenset[str] = _DEICTIC_OR_META_TOKENS | _CONTESTABLE_ROLE_TOKENS
-
 _ANAPHORIC_ANCHOR_TOKENS: frozenset[str] = frozenset({
     "eso", "ello", "esto", "aquello", "entonces", "that", "it", "this", "then",
 })
@@ -104,18 +81,6 @@ _CARDINAL_WORDS: dict[str, int] = {
 
 _UNIT_ARTICLE_ONE_RE = re.compile(
     r"\b(?:un|una)\s+(?:dia|dias|semana|semanas|mes|meses|ano|anos|hora|horas)\b",
-    re.IGNORECASE,
-)
-
-_BACKWARD_DIR_RE = re.compile(
-    r"\b(?:antes|atras|previo|previa|anterior(?:mente)?|hace|menos|disminuy\w*|reduc\w*|baj\w*|descuento|rest\w*|"
-    r"before|earlier|ago|prior|previous(?:ly)?|minus|less|decreas\w*|drop\w*|subtract\w*)\b",
-    re.IGNORECASE,
-)
-
-_FORWARD_DIR_RE = re.compile(
-    r"\b(?:despues|posterior(?:mente)?|siguiente|adelante|luego|mas\s+tarde|aument\w*|subi\w*|increment\w*|sum\w*|"
-    r"after|later|following|subsequent(?:ly)?|plus|more|increas\w*|rose|risen|added)\b",
     re.IGNORECASE,
 )
 
@@ -301,41 +266,24 @@ def _extract_explicit_anchor_phrase(clause_text: str) -> dict[str, Any] | None:
     return None
 
 
-def _is_material_named_entity(entity: str, all_doc_tokens: set[str]) -> bool:
-    raw = (entity or "").strip()
-    if not raw:
-        return False
-    tokens = _content_tokens(raw)
-    if not tokens:
-        return False
-    tok_set = set(tokens)
-    if tok_set <= _DEICTIC_OR_META_TOKENS:
-        return False
-    if tok_set <= _GENERIC_ANCHOR_OR_ROLE_LABELS:
-        # Generic role/event words like 'hoy' or 'cita' are material whenever the corpus explicitly names them
-        return bool(tok_set & all_doc_tokens)
-    return True
-
-
-def _has_competing_capitalized_entity(
-    clause_text: str,
-    expected_tokens: set[str],
-) -> bool:
-    """Return True if *clause_text* names a capitalized entity/proper noun disjoint from *expected_tokens*."""
-    tokens_raw = re.findall(r"\b[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9_-]{2,}\b", clause_text)
-    if not tokens_raw:
-        return False
-    for idx, tok in enumerate(tokens_raw):
-        ftok = _fold_accents(tok).casefold()
-        if ftok in expected_tokens or ftok in _FUNCTION_STOPWORDS or ftok in _GENERIC_ANCHOR_OR_ROLE_LABELS:
+def _quantity_spans(text: str, registry: UnitRegistry):
+    """Include cardinal words immediately followed by registered unit tokens."""
+    details, occupied = _extract_typed_v4_quantity_details(text, registry)
+    words = list(re.finditer(r"[^\W\d_]+", text))
+    for first, second in zip(words, words[1:]):
+        number = _CARDINAL_WORDS.get(_fold_accents(first.group()).casefold())
+        if number is None or not text[first.end():second.start()].isspace():
             continue
-        # Ignore common sentence-initial labels/currency codes
-        if ftok in {"usd", "eur", "gbp", "hoy", "today", "gasto", "presupuesto", "multa", "proyecto", "budget", "expense"}:
+        if any(lo < second.end() and hi > first.start() for lo, hi in occupied):
             continue
-        if normalize_weekday(ftok) is not None:
+        try:
+            unit = registry.lookup(second.group())
+        except UnmappedProposal:
             continue
-        return True
-    return False
+        factor = Decimal(unit.factor)
+        details.append((Decimal(number)*factor, registry.base(unit.dimension),
+                        (first.start(), second.end()), unit.name, factor))
+    return details
 
 
 def _find_matching_clauses_for_value(
@@ -343,6 +291,8 @@ def _find_matching_clauses_for_value(
     value: Any,
     unit: str | None,
     unit_registry: UnitRegistry,
+    provenance: list[str] | None = None,
+    direction: str | None = None,
 ) -> tuple[list[str], str | None]:
     """Locate the elementary clause(s) within *clauses* supporting *value* and check value/unit presence."""
     # 1. Weekday value
@@ -377,112 +327,70 @@ def _find_matching_clauses_for_value(
         # Validate unit in UnitRegistry first if supplied
         target_dim: str | None = None
         target_base_val: Decimal | None = None
-        target_base_unit: str | None = None
         if unit:
             try:
                 u_obj = unit_registry.lookup(unit)
                 target_dim = u_obj.dimension
                 target_base_val = abs_target * Decimal(u_obj.factor)
-                target_base_unit = unit_registry.base(target_dim)
             except UnmappedProposal:
                 return [], f"UNKNOWN_UNIT:{unit}"
 
         matched_clauses: list[str] = []
+        sign_mismatch_seen = False
         unit_mismatch_seen = False
         for cl in clauses:
             cl_nums = _extract_clause_numbers(cl)
             raw_match = any(abs(n) == abs_target for n, _ in cl_nums)
-            typed_details, _ = _extract_typed_v4_quantity_details(cl, unit_registry)
+            typed_details = _quantity_spans(cl, unit_registry)
 
-            if unit is None:
-                if raw_match:
-                    matched_clauses.append(cl)
-                    continue
-                rate_unitless_match = False
-                for mag, base_u, _, _, _ in typed_details:
-                    rate_fac = unit_registry.rate_factor_to_unitless(base_u)
-                    if rate_fac is not None:
-                        unitless = abs(mag) * rate_fac
-                        tol = Decimal("1e-9") * max(Decimal(1), unitless, abs_target)
-                        if abs(unitless - abs_target) <= tol:
-                            rate_unitless_match = True
-                            break
-                if rate_unitless_match:
-                    matched_clauses.append(cl)
-                continue
-
-            # Unit declared: require compatible unit or dimension in the clause!
-            assert target_dim is not None and target_base_val is not None
-            u_obj = unit_registry.lookup(unit)
-            target_factor = Decimal(u_obj.factor)
-            exact_typed_match = any(
-                unit_registry.lookup(base_u).dimension == target_dim
-                and base_quantities_equivalent(
-                    abs(mag),
-                    target_base_val,
-                    raw_target_dec=abs_target,
-                    target_unit_factor=target_factor,
-                    same_unit=(src_u == u_obj.name),
+            # Only a span containing this magnitude can constrain its unit.
+            # Ignore standalone labels and unrelated quantities in the same clause.
+            bound = [
+                detail for detail in typed_details
+                if detail[3] != "__compound__" and any(
+                    abs(number) == abs_target
+                    for number, _ in _extract_clause_numbers(cl[slice(*detail[2])])
                 )
-                for mag, base_u, _, src_u, _ in typed_details
-            )
-            if exact_typed_match:
-                matched_clauses.append(cl)
-                continue
-
-            # Also check explicit unit aliases / tokens in clause alongside exact raw_match (e.g. 'días', 'EUR', 'USD')
-            cl_folded = _fold_accents(cl).casefold()
-            unit_terms = {_fold_accents(lbl).casefold() for lbl in (u_obj.name, *u_obj.aliases)}
-            has_declared_unit_token = any(
-                (re.search(r"(?<![a-z0-9])" + re.escape(ut) + r"(?![a-z0-9])", cl_folded) is not None)
-                if ut.replace(" ", "").isalnum()
-                else (ut in cl_folded)
-                for ut in unit_terms if ut
-            )
-            if raw_match and has_declared_unit_token:
-                matched_clauses.append(cl)
-                continue
-
-            # Check if the raw magnitude appears in this clause with a CONFLICTING unit!
-            if raw_match and typed_details:
-                if any(unit_registry.lookup(base_u).dimension != target_dim for _, base_u, _, _, _ in typed_details):
+            ]
+            if unit is None:
+                if bound:
                     unit_mismatch_seen = True
-                    continue
-                if any(
-                    unit_registry.lookup(base_u).dimension == target_dim
-                    and not base_quantities_equivalent(
-                        abs(mag),
-                        target_base_val,
-                        raw_target_dec=abs_target,
-                        target_unit_factor=target_factor,
-                        same_unit=(src_u == u_obj.name),
-                    )
-                    for mag, base_u, _, src_u, _ in typed_details
-                ):
-                    unit_mismatch_seen = True
-                    continue
-            if raw_match and not typed_details:
-                # Check if clause explicitly names a foreign unit word (e.g. 'semanas' when premise claims 'calendar_days')
-                other_unit_hit = False
-                for other_u in unit_registry._units.values():
-                    if other_u.name == u_obj.name:
-                        continue
-                    for al in (other_u.name, *other_u.aliases):
-                        al_f = _fold_accents(al).casefold()
-                        if len(al_f) >= 2 and re.search(r"(?<![a-z0-9])" + re.escape(al_f) + r"(?![a-z0-9])", cl_folded):
-                            other_unit_hit = True
-                            break
-                    if other_unit_hit:
-                        break
-                if other_unit_hit:
-                    unit_mismatch_seen = True
-                else:
+                elif raw_match:
                     matched_clauses.append(cl)
+                continue
+
+            equivalent = [
+                (src, mag) for mag, base, _, src, _ in typed_details
+                if unit_registry.lookup(base).dimension == target_dim
+                and base_quantities_equivalent(
+                    abs(mag), target_base_val, raw_target_dec=abs_target,
+                    target_unit_factor=Decimal(u_obj.factor), same_unit=(src == u_obj.name),
+                )
+            ]
+            if equivalent:
+                # Compare signs in base units even when the numeric magnitudes differ.
+                equivalent = [src for src, mag in equivalent
+                              if mag == 0 or (mag < 0) == (num_dec < 0)
+                              or (mag > 0 and num_dec < 0 and _negative_direction(direction))]
+                if not equivalent:
+                    sign_mismatch_seen = True
+                    continue
+                if provenance is not None:
+                    provenance.append("explicit" if u_obj.name in equivalent else "converted")
+                matched_clauses.append(cl)
+            elif bound:
+                unit_mismatch_seen = True
+            elif raw_match:
+                if provenance is not None:
+                    provenance.append("inferred")
+                matched_clauses.append(cl)
 
         if matched_clauses:
             return matched_clauses, None
+        if sign_mismatch_seen:
+            return [], "DIRECTION_SIGN_MISMATCH"
         if unit_mismatch_seen:
-            return [], "UNIT_MISMATCH_WITH_EVIDENCE"
+            return [], "UNIT_MISMATCH_WITH_EVIDENCE" if unit else "EXPLICIT_UNIT_DROPPED"
         return [], "VALUE_NOT_IN_EVIDENCE"
 
     # 4. Boolean or generic text value
@@ -500,11 +408,15 @@ def _find_matching_clauses_for_value(
     return matched, None
 
 
+def _negative_direction(direction: str | None) -> bool:
+    return _fold_accents(str(direction or "").strip()).casefold() in {
+        "before", "antes", "backward", "atras", "minus", "menos", "decrease", "disminucion"
+    }
+
+
 def _check_direction_and_sign(
     value: Any,
     direction: str | None,
-    unit: str | None,
-    predicate: str,
     val_clauses: Sequence[str],
 ) -> str | None:
     """Verify sign/direction consistency against the matched evidence clause(s)."""
@@ -518,40 +430,23 @@ def _check_direction_and_sign(
             num_dec = None
 
     dir_norm = _fold_accents(str(direction or "").strip()).casefold()
-    neg_dirs = {"before", "antes", "backward", "atras", "minus", "menos", "decrease", "disminucion"}
     pos_dirs = {"after", "despues", "forward", "adelante", "plus", "mas", "increase", "aumento"}
 
     if num_dec is not None:
-        if dir_norm in neg_dirs and num_dec > 0:
+        if _negative_direction(direction) and num_dec > 0:
             return "DIRECTION_SIGN_MISMATCH"
         if dir_norm in pos_dirs and num_dec < 0:
             return "DIRECTION_SIGN_MISMATCH"
 
-    joined = _fold_accents(" ".join(val_clauses)).casefold()
-    has_back = bool(_BACKWARD_DIR_RE.search(joined))
-    has_fwd = bool(_FORWARD_DIR_RE.search(joined))
-    has_minus_token = bool(re.search(r"(?:^|[\s:(])-\s*\d", joined))
-
-    is_shift_or_signed = bool(
-        dir_norm in (neg_dirs | pos_dirs)
-        or (unit and label_key(unit) in {"calendar_days", "days", "day", "weeks", "week", "dia", "dias", "día", "días", "semana", "semanas"})
-        or any(tok in label_key(predicate) for tok in ("offset", "shift", "delta", "desplazamiento", "diferencia"))
-    )
-
-    if has_back and not has_fwd:
-        if dir_norm in pos_dirs:
+    # A model-declared direction may turn a positive duration into an offset.
+    # An explicit negative number cannot silently become a positive one.
+    if num_dec is not None and num_dec != 0:
+        signs = {n < 0 for clause in val_clauses for n, _ in _extract_clause_numbers(clause)
+                 if abs(n) == abs(num_dec)}
+        if signs == {True} and num_dec > 0:
             return "DIRECTION_SIGN_MISMATCH"
-        if num_dec is not None and num_dec > 0 and is_shift_or_signed:
+        if signs == {False} and num_dec < 0 and not _negative_direction(direction):
             return "DIRECTION_SIGN_MISMATCH"
-
-    if has_fwd and not has_back:
-        if dir_norm in neg_dirs:
-            return "DIRECTION_SIGN_MISMATCH"
-        if num_dec is not None and num_dec < 0:
-            return "DIRECTION_SIGN_MISMATCH"
-
-    if num_dec is not None and num_dec < 0 and not has_back and not has_minus_token:
-        return "DIRECTION_SIGN_MISMATCH"
 
     return None
 
@@ -672,7 +567,10 @@ def verify_premise_grounding(
             ),
         )
 
-    span = _locate_span_in_doc(doc.text, quote)
+    offset = raw_premise.get("_reference_start")
+    span = ((offset, offset + len(quote), quote)
+            if isinstance(offset, int) and offset >= 0 and doc.text.startswith(quote, offset)
+            else _locate_span_in_doc(doc.text, quote))
     if span is None:
         return PremiseGroundingResult(
             claim_id=cid,
@@ -757,7 +655,26 @@ def verify_premise_grounding(
     if not quote_clauses:
         quote_clauses = [exact_slice]
 
-    val_clauses, val_err = _find_matching_clauses_for_value(quote_clauses, norm_val, norm_unit, unit_registry)
+    origins: list[str] = []
+    val_clauses, val_err = _find_matching_clauses_for_value(
+        quote_clauses, norm_val, norm_unit, unit_registry, origins, raw_premise.get("direction")
+    )
+    # A short quote must not sever a number from an adjacent unit.
+    if not val_err and isinstance(norm_val, (int, float)) and not isinstance(norm_val, bool):
+        line_start = doc.text.rfind("\n", 0, start) + 1
+        line_end = doc.text.find("\n", end)
+        surrounding = doc.text[line_start:line_end if line_end >= 0 else None]
+        if surrounding != exact_slice:
+            details = _quantity_spans(surrounding, unit_registry)
+            for _, _, (lo, hi), src, _ in details:
+                lo += line_start
+                hi += line_start
+                if src == "__compound__" or not (lo < start < hi or lo < end < hi):
+                    continue
+                overlap = doc.text[max(lo, start):min(hi, end)]
+                if any(abs(n) == abs(Decimal(str(norm_val))) for n, _ in _extract_clause_numbers(overlap)):
+                    val_err = "TRUNCATED_QUANTITY_REFERENCE"
+                    break
     if val_err is not None:
         defects.append(
             FidelityFinding(
@@ -769,12 +686,14 @@ def verify_premise_grounding(
         )
         val_clauses = list(quote_clauses)
     else:
-        checks_passed.append("value_and_unit_correspondence")
+        checks_passed.append("value_correspondence")
+        if origins:
+            origin = "inferred" if "inferred" in origins else "converted" if "converted" in origins else "explicit"
+            checks_passed.append("unit_" + origin)
 
     # Sign / direction correspondence against the matched value clause(s)
     direction = raw_premise.get("direction")
-    predicate = str(raw_premise.get("predicate") or "")
-    dir_err = _check_direction_and_sign(norm_val, direction, norm_unit, predicate, val_clauses)
+    dir_err = _check_direction_and_sign(norm_val, direction, val_clauses)
     if dir_err is not None:
         defects.append(
             FidelityFinding(
@@ -789,172 +708,42 @@ def verify_premise_grounding(
         )
     else:
         checks_passed.append("direction_sign_correspondence")
+        if direction:
+            checks_passed.append("direction_interpreted")
 
-    # Build corpus-wide token index to distinguish genuinely absent entities/events from competing-clause swaps
-    all_doc_tokens: set[str] = set()
-    for d_obj in documents.values():
-        all_doc_tokens.update(_content_tokens(d_obj.text))
-    doc_clauses_all = _split_clauses(doc.text)
-    val_clause_tokens: set[str] = set()
-    for vc in val_clauses:
-        val_clause_tokens.update(_all_word_tokens(vc))
-    quote_all_tokens = set(_all_word_tokens(exact_slice))
-    sent_header = sent_text.split(":", 1)[0] if ":" in sent_text else ""
-    sent_header_tokens = set(_all_word_tokens(sent_header))
-
-    # Entity correspondence (anti-co-occurrence across elementary clauses, distinguishing own-span provenance)
-    own_doc_id_tokens = set(_content_tokens(doc.document_id))
-    clean_diff_files = [str(f).strip() for f in (diff_files or ()) if isinstance(f, str) and str(f).strip()]
-    own_diff_file_tokens = set(_content_tokens(clean_diff_files[0])) if len(clean_diff_files) == 1 else set()
-
-    span_heading_tokens: set[str] = set()
-    val_clause_set = set(val_clauses)
-    for cl in quote_clauses:
-        if cl in val_clause_set:
-            break
-        cl_typed, _ = _extract_typed_v4_quantity_spans(cl, unit_registry)
-        is_structural_heading = bool(":" in cl or re.match(r"^\s*(?:#{1,6}\s|section\s+\d)", cl, re.IGNORECASE))
-        if is_structural_heading and not cl_typed and not _extract_clause_weekdays(cl):
-            span_heading_tokens.update(_all_word_tokens(cl))
-    if sent_header and not _extract_typed_v4_quantity_spans(sent_header, unit_registry)[0] and not _extract_clause_weekdays(sent_header):
-        span_heading_tokens.update(sent_header_tokens)
-
-    own_scope_tokens = own_doc_id_tokens | own_diff_file_tokens | span_heading_tokens
-    foreign_doc_tokens: set[str] = set()
-    for other_id in documents:
-        if other_id != doc.document_id:
-            foreign_doc_tokens.update(_content_tokens(other_id))
-    foreign_doc_tokens -= (own_doc_id_tokens | val_clause_tokens | span_heading_tokens | own_diff_file_tokens)
-
-    block_header_tokens = _preceding_block_header_tokens(doc.text, start)
-    entity = str(raw_premise.get("entity") or raw_premise.get("subject") or "").strip()
-    if entity and _is_material_named_entity(entity, all_doc_tokens):
-        ent_tokens = set(_content_tokens(entity))
-        in_val_clause = bool(ent_tokens) and ent_tokens <= val_clause_tokens
-        in_sent_header = bool(ent_tokens) and bool(sent_header_tokens) and ent_tokens <= sent_header_tokens
-        in_doc_header = bool(ent_tokens) and bool(doc_clauses_all) and ent_tokens <= set(_all_word_tokens(doc_clauses_all[0]))
-        in_block_header = bool(ent_tokens) and bool(block_header_tokens) and ent_tokens <= block_header_tokens
-        core_ent_tokens = ent_tokens - own_scope_tokens
-
-        if ent_tokens & foreign_doc_tokens:
-            defects.append(
-                FidelityFinding(
-                    code="ENTITY_VALUE_CLAUSE_MISMATCH",
-                    message=(
-                        f"Entity '{entity}' references another document in the corpus rather than '{doc.document_id}' "
-                        f"stating value {norm_val!r} ({val_clauses!r})."
-                    ),
-                    field="entity",
-                    detail={"entity": entity, "value": norm_val, "matched_clauses": val_clauses},
-                )
-            )
-        elif in_val_clause:
-            checks_passed.append("entity_same_clause_correspondence")
-        elif core_ent_tokens and core_ent_tokens <= val_clause_tokens:
-            checks_passed.append("entity_same_clause_correspondence")
-        elif not core_ent_tokens and bool(ent_tokens & own_scope_tokens):
-            checks_passed.append("entity_scoped_header_correspondence")
-        elif (in_sent_header or in_doc_header) and not _has_competing_capitalized_entity(" ".join(val_clauses), ent_tokens):
-            checks_passed.append("entity_header_correspondence")
-        elif in_block_header and (
-            not _has_competing_capitalized_entity(" ".join(val_clauses), ent_tokens | block_header_tokens)
-            or bool(val_clause_tokens & block_header_tokens)
-        ):
-            checks_passed.append("entity_header_correspondence")
+    # Labels belong to the planner. Reject positive evidence of a swap,
+    # never require its internal role names to occur in the source.
+    own = set(_content_tokens(doc.document_id))
+    for file in diff_files or ():
+        own.update(_content_tokens(file))
+    headers = _preceding_block_header_tokens(doc.text, start)
+    if ":" in sent_text:
+        headers.update(_all_word_tokens(sent_text.split(":", 1)[0]))
+    local = own | headers
+    for clause in val_clauses:
+        local.update(_all_word_tokens(clause))
+    for field in ("entity", "event"):
+        label = str(raw_premise.get(field) or (raw_premise.get("subject") if field == "entity" else "") or "").strip()
+        tokens = set(_content_tokens(label))
+        if not tokens:
+            continue
+        if tokens <= local:
+            checks_passed.append(field + "_source_overlap")
+            continue
+        foreign = field == "entity" and any(
+            (ids := set(_content_tokens(other)) - own) and ids <= tokens and not ids <= local
+            for other in documents if other != doc.document_id
+        )
+        competing = any(tokens <= set(_all_word_tokens(cl)) for cl in _split_clauses(doc.text)
+                        if cl not in val_clauses and any(ch.isdigit() for ch in cl))
+        if foreign or competing:
+            defects.append(FidelityFinding(
+                code="ENTITY_VALUE_CLAUSE_MISMATCH" if field == "entity" else "EVENT_VALUE_MISMATCH",
+                message=f"{field} {label!r} identifies a competing source or quantity clause.",
+                field=field, detail={field: label, "matched_clauses": val_clauses},
+            ))
         else:
-            in_other_quote_clause = bool(ent_tokens) and ent_tokens <= quote_all_tokens
-            in_other_doc_clause = bool(ent_tokens) and ent_tokens <= all_doc_tokens
-            if in_other_quote_clause or in_other_doc_clause:
-                defects.append(
-                    FidelityFinding(
-                        code="ENTITY_VALUE_CLAUSE_MISMATCH",
-                        message=(
-                            f"Entity '{entity}' appears in another clause of the corpus, not in the clause stating "
-                            f"value {norm_val!r} ({val_clauses!r})."
-                        ),
-                        field="entity",
-                        detail={"entity": entity, "value": norm_val, "matched_clauses": val_clauses},
-                    )
-                )
-            else:
-                defects.append(
-                    FidelityFinding(
-                        code="ENTITY_NOT_IN_EVIDENCE",
-                        message=f"Material entity '{entity}' is not grounded in the cited evidence clause.",
-                        field="entity",
-                        detail={"entity": entity, "matched_clauses": val_clauses},
-                    )
-                )
-
-    # Event / attribute correspondence (anti-co-occurrence & anchor-event guard)
-    event_label = str(raw_premise.get("event") or "").strip()
-    if event_label:
-        ev_tokens = set(_content_tokens(event_label))
-        if ev_tokens:
-            val_preceding_label_tokens: set[str] = set()
-            for idx, cl in enumerate(quote_clauses):
-                if cl in val_clause_set and idx > 0:
-                    prev_cl = quote_clauses[idx - 1].strip()
-                    if (
-                        prev_cl
-                        and len(prev_cl.split()) <= 6
-                        and not _extract_clause_numbers(prev_cl)
-                        and not _extract_typed_v4_quantity_spans(prev_cl, unit_registry)[0]
-                        and not _extract_clause_weekdays(prev_cl)
-                        and normalize_date_token(prev_cl) is None
-                    ):
-                        val_preceding_label_tokens.update(_all_word_tokens(prev_cl))
-            ev_in_val = ev_tokens <= val_clause_tokens
-            ev_in_block_header = bool(block_header_tokens) and (ev_tokens <= (val_clause_tokens | block_header_tokens))
-            inline_support = span_heading_tokens | val_preceding_label_tokens
-            ev_in_inline = bool(inline_support) and (
-                ev_tokens <= (val_clause_tokens | block_header_tokens | inline_support)
-            )
-            ev_in_corpus = ev_tokens <= all_doc_tokens
-            is_pure_meta = ev_tokens <= _DEICTIC_OR_META_TOKENS
-            is_generic_role = ev_tokens <= _GENERIC_ANCHOR_OR_ROLE_LABELS
-            if ev_in_val:
-                checks_passed.append("event_same_clause_correspondence")
-            elif ev_in_block_header:
-                checks_passed.append("event_block_header_correspondence")
-            elif ev_in_inline:
-                checks_passed.append("event_inline_header_or_label_correspondence")
-            elif not is_pure_meta and ev_in_corpus:
-                defects.append(
-                    FidelityFinding(
-                        code="EVENT_VALUE_MISMATCH",
-                        message=(
-                            f"Event/attribute '{event_label}' belongs to a different clause in the corpus and does not "
-                            f"correspond to matched clause {val_clauses!r}."
-                        ),
-                        field="event",
-                        detail={"event": event_label, "value": norm_val, "matched_clauses": val_clauses},
-                    )
-                )
-            elif w_norm is not None and not is_generic_role:
-                # For weekday/date anchors, a concrete event name absent from the clause (e.g. 'cumpleaños' on 'Hoy es viernes')
-                defects.append(
-                    FidelityFinding(
-                        code="EVENT_VALUE_MISMATCH",
-                        message=(
-                            f"Anchor event '{event_label}' is not evidenced in clause {val_clauses!r} stating '{norm_val}'."
-                        ),
-                        field="event",
-                        detail={"event": event_label, "value": norm_val, "matched_clauses": val_clauses},
-                    )
-                )
-            elif not is_generic_role and any(":" in vc for vc in val_clauses):
-                # Explicit key:value clause whose attribute label conflicts with the stated event
-                defects.append(
-                    FidelityFinding(
-                        code="EVENT_VALUE_MISMATCH",
-                        message=(
-                            f"Event/attribute '{event_label}' does not match labeled clause {val_clauses!r}."
-                        ),
-                        field="event",
-                        detail={"event": event_label, "value": norm_val, "matched_clauses": val_clauses},
-                    )
-                )
+            checks_passed.append(field + "_interpreted")
 
     explicit_anchor = None
     for vc in val_clauses:

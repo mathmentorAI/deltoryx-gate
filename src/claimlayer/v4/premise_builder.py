@@ -21,9 +21,11 @@ class PremiseBindingError(ValueError):
 # reason and made repairs repeat the same defect in the 23-nov run.
 REPAIR_GUIDANCE={
     'DIRECTION_SIGN_MISMATCH':'Offsets toward the past (before, earlier, ago, antes, hace) must be NEGATIVE numbers with direction="before"; toward the future POSITIVE with direction="after".',
-    'EVENT_VALUE_MISMATCH':'event must be words that literally appear in the cited clause, in the source language (do not translate, do not use the attribute name); widen the cited span to the whole clause if needed.',
-    'ENTITY_NOT_IN_EVIDENCE':'entity must be words that literally appear in the cited span.',
-    'ENTITY_VALUE_CLAUSE_MISMATCH':'entity must name the subject of the cited value clause (or its own section heading / cited document_id), never an entity or document name from another clause.',
+    'EVENT_VALUE_MISMATCH':'Check the referenced event against the competing source clause.',
+    'ENTITY_VALUE_CLAUSE_MISMATCH':'Check which entity owns this value in the cited source.',
+    'EXPLICIT_UNIT_DROPPED':'Keep the explicit unit. For conversions use unit_conversion on the original quantity with parameters.target_unit, never a bare multiplier.',
+    'TRUNCATED_QUANTITY_REFERENCE':'Include the entire quantity and its unit in the reference.',
+    'UNIT_MISMATCH_WITH_EVIDENCE':'Keep the cited unit and convert explicitly using unit_conversion.',
     'VALUE_NOT_IN_EVIDENCE':'A literal premise value must match the cited span (verbatim value/date/weekday, or an equivalent declared unit conversion or compound measurement such as "5 ft 3 in" -> 63 in). Never copy a derived or claimed target answer into a literal premise; extract the atomic source inputs and compute the target with plan steps. If the source uses a non-verbatim synonym (e.g. \'woman\' vs \'female\'), either use the exact source wording or set kind=\'interpreted\'. Use kind=interpreted only for an uncomputable model reading.',
     'MISSING_SOURCE_REFERENCE':'Every premise must cite its source. Supply BOTH line_start and line_end as actual 1-based DOCUMENT line numbers (1 and 1 for a one-line source), or for non-diff_presence premises supply a nonempty quote copied exactly from the source. With a line range omit quote. diff_presence requires a line range. If the evidence cannot be located, remove the unreferenced premise and declare the missing evidence in missing_premises; do not change the frozen task.',
     'SOURCE_REVISION_MISMATCH':'Copy the source revision string exactly as given, or omit the revision field.',
@@ -89,12 +91,23 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
         subject=next(iter(dmap.files()),doc.document_id) if dmap is not None else doc.document_id
         predicate='text_span';value=ref.quote;unit=None;fixed=True
     elif kind=='literal':
-        gr=verify_premise_grounding({**raw,'quote':ref.quote,'revision':doc.revision},docs,unit_registry=registry,diff_files=(binding.get('files') if isinstance(binding,Mapping) else None))
+        gr=verify_premise_grounding({**raw,'quote':ref.quote,'revision':doc.revision,'_reference_start':ref.start+len(ref.quote)-len(ref.quote.lstrip())},docs,unit_registry=registry,diff_files=(binding.get('files') if isinstance(binding,Mapping) else None))
         if not gr.grounded:raise PremiseBindingError([dict(code=d.code,message=d.message,detail=d.detail) for d in gr.defects])
         value,unit=gr.normalized_value,gr.normalized_unit
         checks.extend(gr.checks_passed)
         fixed=premise_fidelity(value)=='literal'
-    if not subject or not predicate:raise ValueError('MISSING_PREMISE_SUBJECT_OR_PREDICATE')
+    elif kind=='interpreted' and not isinstance(value,bool):
+        # Changing the label to interpreted cannot bypass explicit source units.
+        gr=verify_premise_grounding({**raw,'quote':ref.quote,'revision':doc.revision,'_reference_start':ref.start+len(ref.quote)-len(ref.quote.lstrip())},docs,unit_registry=registry)
+        conflicts=[dict(code=d.code,message=d.message,detail=d.detail) for d in gr.defects
+                   if d.code in ('EXPLICIT_UNIT_DROPPED','UNIT_MISMATCH_WITH_EVIDENCE','TRUNCATED_QUANTITY_REFERENCE')]
+        if conflicts:raise PremiseBindingError(conflicts)
+        if unit and gr.grounded:
+            unit=gr.normalized_unit
+            checks.extend(c for c in gr.checks_passed if c in ('unit_explicit','unit_converted','unit_inferred'))
+    if not subject:
+        subject=doc.document_id
+    if not predicate:raise ValueError('MISSING_PREMISE_SUBJECT_OR_PREDICATE')
     if unit is not None:registry.lookup(str(unit))
     conditions=raw.get('conditions',[]);scope=raw.get('scope',{})
     if not isinstance(conditions,list) or not isinstance(scope,dict):raise ValueError('INVALID_PREMISE_SCOPE_OR_CONDITIONS')
@@ -102,12 +115,15 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
         # The model cannot attach behavioral conditions to a mechanical span fact.
         conditions=[];scope={}
     if type(raw.get('polarity',1)) is not int or raw.get('polarity',1) not in (1,-1):raise ValueError('INVALID_PREMISE_POLARITY')
-    return dict(claim_id=pid,kind=kind,entity=subject,predicate=predicate,value=value,unit=unit,
+    origin=next((c[5:] for c in checks if c in ('unit_explicit','unit_converted','unit_inferred')),
+                'inferred' if unit else 'none')
+    return dict(value_provenance='interpreted' if not fixed else 'converted' if origin=='converted' else 'literal',
+                unit_provenance=origin,claim_id=pid,kind=kind,entity=subject,predicate=predicate,value=value,unit=unit,
                 polarity=raw.get('polarity',1),conditions=conditions,scope=scope,
                 revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=asdict(ref),
                 checks_passed=list(dict.fromkeys(checks)),value_fixed_by_source=fixed,
                 semantic_origin='source_procedure' if kind in ('quote','diff_presence') else 'model',
-                grade='A' if fixed else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
+                grade='A' if fixed and origin!='inferred' else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
                 event=raw.get('event',''),direction=raw.get('direction'),anchor_reference=raw.get('anchor_reference'))
 
 
@@ -132,4 +148,4 @@ def build_premises(raw: Any, context: ContextBundle, task: TaskSpec, profile: An
                                   findings=findings,
                                   required_change=' '.join(guidance) or 'Repair the cited source reference or premise fields'))
     return PremiseSet.create(dict(proposed=raw,admitted=records,rejected=errors),
-                             producer={**producer,'component':'premises','version':'premises-2'},parents=[context,task])
+                             producer={**producer,'component':'premises','version':'premises-3'},parents=[context,task])

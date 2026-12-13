@@ -145,7 +145,9 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
             raise ValueError('INVALID_SHARED_UNIT_SPAN')
         origin = 'shared'
         checks.append('shared_unit_span_bound')
-    return dict(shared_unit_span=shared, value_provenance='interpreted' if not fixed else 'converted' if origin=='converted' else 'literal',
+    transformation = None if fixed else dict(source_text=ref.quote, interpreted_value=value,
+                                              interpreted_unit=unit, responsibility='model')
+    return dict(semantic_transformation=transformation, shared_unit_span=shared, value_provenance='interpreted' if not fixed else 'converted' if origin=='converted' else 'literal',
                 unit_provenance=origin,claim_id=pid,kind=kind,entity=subject,predicate=predicate,value=value,unit=unit,
                 polarity=raw.get('polarity',1),conditions=conditions,scope=scope,
                 revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=asdict(ref),

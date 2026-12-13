@@ -24,6 +24,7 @@ from .reconstruction import parse_proposed_operations, proposed_operation_specs,
 from .confidence import compute_verification_confidence, goal_confidence_interval
 
 from .proof_search import backward_slice, proof_verdict
+from .obligations import check_condition
 
 CORE_VERSION='verification-core-3'
 
@@ -117,6 +118,10 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
             source_issues[pid]=bad(str(exc),'Source binding failed','premises',claim_id=pid)
     if canonical(list(records.values()))!=canonical(premises.payload.get('admitted',[])):
         issues.append(bad('PREMISE_ARTIFACT_MISMATCH','Stored premise values do not match independent source checks','premises'))
+    if source_issues:
+        issues.append(bad('REJECTED_SOURCE_PREMISES','Repair rejected premises even if omitted from operands.',
+                          'premises',claim_ids=sorted(source_issues),
+                          required_change='Preserve branch selectors. Use verbatim values or mark semantic mappings interpreted.'))
     proposed,op_defects=parse_proposed_operations(plan.payload.get('proposed_operations'),core_catalog=catalog,registry=registry)
     for d in op_defects:
         extra={}
@@ -142,7 +147,10 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
             proof['declared_assumptions'] = plan.payload.get('assumptions', [])
             proof['rule_interpretation'] = 'model_proposed'
             proof['forward_steps'] = []
-            needed = set(proof['operand_leaves'] + proof['rule_leaves'])
+            proof['applicability_checks'] = []
+            proof['source_completeness'] = {s['document']['document_id']:s['metadata']['completeness']
+                                            for s in context.payload['sources']}
+            needed = set(proof['operand_leaves'] + proof['rule_leaves'] + proof['applicability_leaves'])
             relevant = [issue for pid, issue in source_issues.items() if pid in needed]
             if relevant:
                 row.update(derivation_status='invalid', issues=relevant)
@@ -237,6 +245,23 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                 required_change='Cite the source rule with kind=quote and put its claim_id in step.rule_sources, separate from operands. Use a full plan for new IDs. If unavailable, declare the missing rule.')
             row['derivation_status']='invalid'
             return
+        checks = st.get('applicability', [])
+        if (op in proposed and 'applicability' not in st) or (checks and not refs):
+            bad('MISSING_APPLICABILITY_DECLARATION','Declare branch selectors and their rule citation.',
+                step_id=sid, field='applicability', required_change='Supply fact_id/operator/value/unit checks and cite the rule. Use [] only if unconditional or tested inside the expression.')
+            row['derivation_status']='invalid'
+            return
+        for index, condition in enumerate(checks):
+            try:
+                checked=check_condition(condition, records)
+                row['proof']['applicability_checks'].append(dict(step_id=sid, **checked))
+                if not checked['passed']:
+                    raise ValueError('Source fact does not satisfy this rule selector')
+            except ValueError as exc:
+                bad('INVALID_RULE_CONDITION',str(exc),step_id=sid,field=f'applicability[{index}]',
+                    required_change='Check the cited selector, comparison, and branch. Use a missing premise for absent evidence.')
+                row['derivation_status']='invalid'
+                return
         if op in proposed and proposed[op].grade=='D':
             row['missing_premises'].append(dict(role='unexecuted_model_assertion',description=f'{sid}: model assertion without executable definition'))
             row.update(derivation_status='incomplete',formal_comparison='undetermined');return
@@ -307,7 +332,10 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             bad('UNSUPPORTED_PROPOSED_OUTPUT_TYPE',declared_type,step_id=sid)
             row['derivation_status']='invalid';return
         output=dict(st.get('output') or {})
-        if st.get('output') is None and spec.name in {'add','sub','mul','div','unit_conversion','date_offset'}:
+        inherit_goal = (op in proposed and st['conclusion_id']==gp.get('conclusion_id')
+                        and not goal.get('conditions') and not goal.get('scope') and goal['revision']=='source'
+                        and not any(p.conditions for p in pn))
+        if st.get('output') is None and (inherit_goal or spec.name in {'add','sub','mul','div','unit_conversion','date_offset'}):
             # The model's conclusion edge supplies semantics, never the asserted value.
             if any(p.scope for p in pn) or any(sem[p]!='source' for p in pids):
                 raise ValueError('QUALIFIED_INPUT_REQUIRES_EXPLICIT_OUTPUT')
@@ -365,12 +393,12 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         grade='B' if definition is not None else step_grade(spec.name,proposed)
         if op in proposed and out.details.get('unit_interpreted'):
             grade='E'
-        grades[cid]=weakest([grade,*[grades[p] for p in pids]])
+        grades[cid]=weakest([grade,*[grades[p] for p in pids],*[grades[c['fact_id']] for c in checks]])
         ob=VerificationObligation(f'{sid}::{spec.family}',spec.family,description=f'Check {spec.name}',parameters=params)
         graph_steps.append(InferenceStep(sid,tuple(pids),cid,spec.name,rule_id=st.get('rule_id'),
                                          rule_version=st.get('rule_version'),parameters=params,obligations=(ob,),
                                          assumptions=nodes[cid].assumptions))
-        row['verified_steps'].append(dict(step_id=sid,operation=spec.name,operation_version=spec.version,premises=pids,rule_sources=refs,
+        row['verified_steps'].append(dict(step_id=sid,operation=spec.name,operation_version=spec.version,premises=pids,rule_sources=refs,applicability=checks,
                                           conclusion_id=cid,recomputed_value=out.value,recomputed_unit=out.unit,
                                           details=out.details,output={**output,'revision':sem[cid]},grade=grades[cid],
                                           semantic_mapping='preserved' if spec.name=='identity' else 'source_measurement' if spec.name=='count_lines' else 'model_proposed',
@@ -402,7 +430,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         row['derivation_status']='invalid';return
     # Revision compatibility is checked from actual source diff sides, not model labels.
     proof=row['proof']
-    leaves=set(proof['operand_leaves'] + proof['rule_leaves'])
+    leaves=set(proof['operand_leaves'] + proof['rule_leaves'] + proof['applicability_leaves'])
     visited=leaves | {edge['conclusion_id'] for edge in proof['backward_edges']}
     row['assumptions'].extend(f'unit_inferred_by_model:{pid}:{records[pid]["unit"]}'
                               for pid in sorted(leaves) if records[pid].get('unit_provenance')=='inferred')

@@ -7,6 +7,7 @@ from typing import Any
 from ..semantic.models import canonical, digest
 from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
+from .obligations import review_findings
 from .task_interpretation import capture_task
 from .premise_builder import build_premises
 from .plan_synthesis import ClaimDerivationPlanner, DEFAULT_PLANNER_MAX_RETRIES, capture_plan, merge_repair
@@ -156,6 +157,7 @@ class ClaimVerifier:
                 return GateResult(bundle, None, None, None, verification, decision, canonical(pre_trace))
         traces=[];task=premises=plan=None;feedback=None;verification=None;infrastructure=False
         repair_base=None
+        last_failure=None
         semantic_attempts=0;format_retries_used=0
         max_format_retries=1 if self.max_retries>0 else 0
         attempt=0
@@ -168,13 +170,18 @@ class ClaimVerifier:
             allow_patch=(repair_base is not None and not fresh_escalation
                          and isinstance(active_planner, ClaimDerivationPlanner)
                          and active_planner.synthesis_mode=='single')
+            if feedback and last_failure is not None and len(traces)>1:
+                if traces[-1].get('repeated_defect'):
+                    allow_patch=False
+                    repair_input=[*(repair_input or []),dict(code='REPEATED_DEFECT',
+                        required_change='Rebuild the complete proposal. Do not send a patch or repeat the failed representation.')]
             if allow_patch:
                 repair_input=dict(issues=repair_input,previous_proposal=repair_base)
             call=active_planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
                                      repair_feedback=repair_input,
                                      frozen_task=None if fresh_escalation else task)
             producer={**dict(active_planner.identity),'attempt':attempt}
-            event=dict(attempt=attempt,producer=producer,usage=dict(call.usage),planning_latency_ms=round(call.latency_ms,3),
+            event=dict(attempt=attempt,producer=producer,repair_diagnostics=_repair_feedback(feedback),usage=dict(call.usage),planning_latency_ms=round(call.latency_ms,3),
                        response_model=call.raw_model,raw_proposal=call.proposal,provider_response=call.provider_response,
                        input_context_digest=bundle.content_digest,issues=[],status='received')
             if not call.ok or call.proposal is None:
@@ -250,10 +257,54 @@ class ClaimVerifier:
                     premises.payload.get('rejected') or vp.get('source_issues')
                     or any(g.get('proof_verdict')=='unverified' for g in vp['goals']))
                 needs_repair=vp['derivation_status']=='invalid' or repairable_incomplete
+                if not needs_repair and isinstance(active_planner,ClaimDerivationPlanner):
+                    review=active_planner.review(bundle,task,premises,plan)
+                    event['review']=dict(raw_proposal=review.proposal,provider_response=review.provider_response,
+                                         response_model=review.raw_model,usage=review.usage,latency_ms=round(review.latency_ms,3),
+                                         error_kind=review.error_kind)
+                    event['synthesis_usage']=event['usage']
+                    event['usage']={k:int(event['usage'].get(k) or 0)+int(review.usage.get(k) or 0)
+                                    for k in ('prompt_tokens','completion_tokens','total_tokens')}
+                    event['planning_latency_ms']+=round(review.latency_ms,3)
+                    infrastructure=review.error_kind=='provider_error'
+                    try:
+                        findings=review_findings(review.proposal) if review.ok else None
+                    except ValueError:
+                        findings=None
+                    if findings is None:
+                        issues.append(problem(review.error_kind or 'INVALID_SEMANTIC_REVIEW',
+                            review.error_message or 'Malformed review findings',
+                            stage='infrastructure' if infrastructure else 'planning',detected_by='semantic_review',
+                            repair_owner='infrastructure' if infrastructure else 'planning',
+                            required_change='Return a complete proposal for a fresh review.'))
+                    else:
+                        for finding in findings:
+                            issues.append(problem('SEMANTIC_REVIEW_CONCERN',finding['description'],
+                                stage='interpretation',detected_by='semantic_review',repair_owner='planning',
+                                field=finding['field'],required_change=finding['description']))
+                    needs_repair=bool(findings) or findings is None
+                    vp['semantic_review']='failed' if findings is None else 'flagged' if findings else 'no_objection'
+                    vp['review_findings']=findings
+                    verification=VerificationReceipt.create(vp,producer=verification.producer,
+                                                            parents=[bundle,task,premises,plan])
+                if needs_repair and not _repair_feedback(issues):
+                    issues.append(problem('UNRESOLVED_PROOF_OBLIGATION','A proof obligation is still open',
+                        stage='verification',detected_by='orchestration',repair_owner='planning',
+                        open_obligations=[g['missing_premises'] for g in vp['goals']],
+                        required_change='Supply an executable derivation or name the missing source evidence explicitly.'))
+                if needs_repair:
+                    fingerprint=canonical([(i.get('code'),i.get('field'),i.get('step_id'),i.get('claim_id'))
+                                           for i in _repair_feedback(issues)])
+                    event['repeated_defect']=last_failure==fingerprint
+                    last_failure=fingerprint
                 event.update(status='rejected' if needs_repair else 'completed',
                              issues=issues,verification=verification.to_dict(),artifacts=dict(
                                  task=task.to_dict(),premises=premises.to_dict(),plan=plan.to_dict()))
                 traces.append(event);feedback=issues
+                if infrastructure:
+                    event['status']='provider_error'
+                    feedback=[i for i in issues if i['stage']=='infrastructure']
+                    break
                 if not needs_repair:break
                 repair_base={**raw,'plans':plan.payload['goals'],'task':None,'reinterpretation':False}
             except (ContractError,ValueError,TypeError,KeyError,IndexError) as exc:
@@ -289,7 +340,8 @@ class ClaimVerifier:
                    infrastructure_error=feedback[0] if infrastructure and feedback else None,
                    capacity_advisory=cap_advisories,
                    capacity_remediation=format_capacity_remediation(cap_advisories) if cap_advisories else '',
-                   calls=len(traces),retries=max(0,len(traces)-1),attempts=traces,
+                   calls=len(traces)+sum('review' in t for t in traces),
+                   semantic_review_calls=sum('review' in t for t in traces),retries=max(0,len(traces)-1),attempts=traces,
                    unit_profile=label,unit_registry_fingerprint=unit_fp,
                    planning_latency_ms=round(sum(t['planning_latency_ms'] for t in traces),3),
                    verifier_latency_ms=round(sum(t.get('verification',{}).get('payload',{}).get('verifier_latency_ms',0) for t in traces),3),

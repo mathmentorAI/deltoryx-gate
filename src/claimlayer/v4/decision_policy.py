@@ -85,6 +85,9 @@ def _extract_contradiction_witnesses(vp: Mapping[str, Any]) -> list[dict[str, An
                         seen_leaves.add(pid)
                         leaf_ids.append(pid)
 
+        for pid in (g.get('proof') or {}).get('applicability_leaves',[]):
+            if pid in by_id and pid not in leaf_ids:
+                leaf_ids.append(pid)
         grounded_premises: list[dict[str, Any]] = []
         for pid in leaf_ids:
             rec = by_id[pid]
@@ -222,6 +225,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         disposition='ESCALATE';escalation_category='infrastructure_error';reasons.append('PROVIDER_ERROR')
     elif capacity_limit:
         disposition='ESCALATE';escalation_category='capacity_limit';reasons.append('CAPACITY_LIMIT_EXCEEDED')
+    elif vp.get('semantic_review') in ('failed','flagged'):
+        disposition='ESCALATE';escalation_category='planner_defect';reasons.append('SEMANTIC_REVIEW_UNRESOLVED')
     elif vp['derivation_status']=='incomplete':
         has_missing_premises = any(bool(g.get('missing_premises')) for g in goals)
         has_goal_issues = any(bool(g.get('issues')) for g in goals) or bool(vp.get('issues'))
@@ -294,6 +299,9 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                                + (f"; parts of the claim not covered by any goal: {[sp['text'] for sp in coverage.get('uncovered_spans',[])]}" if coverage.get('uncovered_spans') else '')))
     interpretations = sorted({item for g in vp.get('goals', []) for item in g.get('assumptions', [])
                               if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'unit_shared_by_model:', 'compound_unit_interpreted_by_model:'))})
+    payload['semantic_review']=vp.get('semantic_review','not_assessed')
+    payload['claim_assessment']=('review_required' if vp.get('semantic_review') in ('failed','flagged')
+                                 else 'partial' if not coverage.get('complete') else 'all_spans_covered')
     payload['proof_verdicts'] = [
         dict(goal_id=g['goal_id'], verdict=g.get('proof_verdict','unverified'),
              hypotheses=g.get('target',{}).get('conditions', [])) for g in goals

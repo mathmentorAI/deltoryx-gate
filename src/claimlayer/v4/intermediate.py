@@ -137,7 +137,7 @@ def compile_named(raw, context):
         if not isinstance(entry,dict) or 'goal_id' in entry:
             fail('Expected goal object without internal IDs')
         gid = f'g{pos}'
-        goal = {k:v for k,v in entry.items() if k not in ('steps','missing','direct','witness')}
+        goal = {k:v for k,v in entry.items() if k not in ('steps','missing','direct','witness','conversion_rule')}
         goal['goal_id'] = gid
         if len(raw['goals'])==1:
             goal.setdefault('original_quote',context['original_claim'])
@@ -148,10 +148,16 @@ def compile_named(raw, context):
         missing = sequence(entry.get('missing',[]))
         direct = entry.get('direct')
         witness = entry.get('witness')
+        rule = entry.get('conversion_rule')
+        if rule is not None and witness is None:
+            fail('conversion_rule requires a named witness')
         if witness is not None:
             if direct or steps or missing:
                 fail('A witness replaces the entire presence path')
             step_name, step = presence_step(witness, goal, index(raw['facts']))
+            if rule is not None:
+                step['rule_sources'] = [symbol(rule)]
+                step['parameters'] = {'source_equality':True}
             steps = {step_name:step}
         if direct:
             if steps or symbol(direct) not in names:

@@ -9,6 +9,7 @@ from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
 from .repair import validation_state, restore_validated, fills_units, same_frozen_goals
 from .intermediate import compile_named, merge_named
+from .equivalence import certify
 from .continuity import bind_objective, progress, EXTRA_FIELDS
 from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, repair_requirements,
                               extend_registry, public_registry)
@@ -321,6 +322,7 @@ class ClaimVerifier:
                             findings=review_findings({'issues':proposal['issues']},bundle.payload['sources'])
                             if not findings:
                                 vp['unmet_inputs']=unmet_inputs(proposal['unmet_inputs'],bundle.payload['sources'])
+                                certify(vp,plan.payload,profile.effective_unit_registry())
                                 vp['repair_checks']=list(pending)
                                 vp['objective_progress']=progress(continuity,vp,proposal,profile.effective_unit_registry())
                         else:

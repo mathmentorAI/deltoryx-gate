@@ -25,7 +25,7 @@ from .confidence import compute_verification_confidence, goal_confidence_interva
 from .proof_search import backward_slice, proof_verdict
 from .obligations import check_condition, presence_signature
 from .semantic_identity import check_observation, same_property, same_role
-from .quantities import measurement_witness
+from .quantities import measurement_witness, contextual_witness
 from .precision import rational, node_value, compare_display, display, measurement_groups
 
 CORE_VERSION='verification-core-3'
@@ -397,13 +397,19 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                         or any(goal.get(k) != val or output.get(k, val) != val
                                for k, val in signature.items())):
                     raise ValueError('Presence must be the final positive field proposition')
-                row['availability'] = measurement_witness(records[pids[0]], goal.get('requested_unit'), registry)
+                if params.get('source_equality') is True:
+                    if len(refs)!=1 or not same_property(goal,literal):
+                        raise ValueError('A contextual scale needs one quote and a scoped concept')
+                    row['availability'] = contextual_witness(literal,goal.get('requested_unit'),records[refs[0]],registry)
+                    row['assumptions'].append('model_interpreted_scale_applicability')
+                else:
+                    row['availability'] = measurement_witness(literal, goal.get('requested_unit'), registry)
                 if literal.get('semantic_id'):
                     row['availability']['semantic_id'] = literal['semantic_id']
                 output = signature
             except ValueError as exc:
                 bad('INVALID_PRESENCE_SIGNATURE', str(exc), step_id=sid, field='output',
-                    required_change='For a presence goal, declare the same concept, entity and event on the cited literal and goal. Set witness to the literal name, steps=[], unit=null and requested_unit to the desired measurement unit. Leave unobserved evidence open.')
+                    required_change='For a presence goal, declare the same concept, entity and event on the cited literal and goal. Set witness to the literal name, steps=[], unit=null and requested_unit to the desired measurement unit. For distinct dimensions use conversion_rule naming an applicable quote of a single explicit quantity equality. Otherwise leave the missing rule open.')
                 row['derivation_status']='invalid'
                 return
         elif str(output.get('predicate','')).startswith('present:'):
@@ -428,7 +434,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                              assumptions=tuple(out.assumptions)+tuple(st.get('assumptions',[])))
         sem[cid]=output.get('revision',goal['revision'])
         grade='B' if definition is not None else step_grade(spec.name,proposed)
-        if op in proposed and out.details.get('unit_interpreted'):
+        if (op in proposed and out.details.get('unit_interpreted')) or (spec.name=='is_present' and params.get('source_equality') is True):
             grade='E'
         grades[cid]=weakest([grade,*[grades[p] for p in pids],*[grades[c['fact_id']] for c in checks]])
         ob=VerificationObligation(f'{sid}::{spec.family}',spec.family,description=f'Check {spec.name}',parameters=params)

@@ -47,3 +47,45 @@ def measurement_witness(record, requested, registry):
     return dict(evidence, status='present_equivalent' if multiplier == 1 else 'present_convertible',
                 factor=str(multiplier), exact_ratio=str(converted), value=display(converted),
                 unit=registry.lookup(requested).name)
+
+
+def cited_ratio(text, registry):
+    """One explicit equality. Meaning and applicability require semantic review."""
+    from .premise_grounding import _quantity_spans
+    from decimal import localcontext
+    with localcontext() as ctx:
+        ctx.prec = 4096
+        pairs = sorted(_quantity_spans(text,registry),key=lambda p:p[2])
+    if len(pairs)!=2 or text.count('=')!=1 or text[pairs[0][2][1]:pairs[1][2][0]].strip()!='=':
+        raise ValueError('Cite a single explicit quantity equality')
+    before = text[:pairs[0][2][0]].rstrip()
+    if (before.endswith(('+','*','/')) or before.endswith('-') and before!='-'
+            or any(ch in text[pairs[1][2][1]:] for ch in '+-*/0123456789')):
+        raise ValueError('Expected an isolated equality, without offsets')
+    result = [(rational(n)/rational(factor),u) for n,_,_,u,factor in pairs]
+    if min(n for n,_ in result)<=0 or result[0][1]==result[1][1]:
+        raise ValueError('Expected positive scales in distinct units')
+    return result
+
+
+def contextual_witness(record, requested, rule, registry):
+    if (not requested or record.get('unit_provenance') not in ('explicit','shared')
+            or rule['kind']!='quote' or rule['conditions'] or rule['scope'] or rule['polarity']!=1):
+        raise ValueError('A source scale needs an explicit measurement and cited rule')
+    source = registry.lookup(record['unit'])
+    target = registry.lookup(requested)
+    a,b = cited_ratio(rule['evidence']['quote'],registry)
+    if a[1]!=source.name:
+        a,b = b,a
+    if (a[1],b[1])!=(source.name,target.name):
+        raise ValueError('The cited equality must bind the exact source and requested units')
+    ratio = rational(b[0]/a[0])
+    if source.dimension==target.dimension:
+        if ratio!=scale(source.name,target.name,registry):
+            raise ValueError('Cited factor contradicts the unit registry')
+        return measurement_witness(record,requested,registry)
+    converted = rational(rational(record['value'])*ratio)
+    return dict(status='present_convertible',basis='source_equality',rule_id=rule['claim_id'],
+                source_id=record['claim_id'],source_value=record['value'],source_unit=source.name,
+                requested_unit=requested,unit=target.name,exact_ratio=str(converted),
+                factor=str(ratio),value=display(converted),conditional_on='reviewed_rule_scope')

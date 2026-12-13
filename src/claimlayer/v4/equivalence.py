@@ -1,0 +1,223 @@
+"""Bounded symbolic certificates for independently executed answer graphs.
+
+Sparse Laurent polynomials use exact coefficients. Divisors must be nonzero
+monomials. The domain survives cancellation. Opaque operations are compared
+structurally and never simplified by sampling their observed outputs.
+"""
+from collections import Counter
+from functools import reduce
+
+from ..semantic.models import canonical, digest
+from .precision import rational
+from .quantities import scale, cited_ratio
+
+
+def constant(n):
+    n = rational(n)
+    return {(): n} if n else {}
+
+
+def variable(key):
+    return {((key,1),): rational(1)}
+
+
+def combine(a,b,product=False):
+    if len(a)*len(b)>4096:
+        raise ValueError('Symbolic expansion limit')
+    out = {} if product else dict(a)
+    for x, u in (a.items() if product else [((),1)]):
+        for y, v in b.items():
+            powers = Counter(dict(x))
+            powers.update(dict(y))
+            key = tuple(sorted((k,n) for k,n in powers.items() if n))
+            if len(key)>64 or any(abs(n)>128 for _,n in key):
+                raise ValueError('Symbolic degree limit')
+            value = rational(out.get(key,0) + u*v)
+            if value:
+                out[key] = value
+            else:
+                out.pop(key,None)
+            if len(out)>128:
+                raise ValueError('Symbolic term limit')
+    return out
+
+
+def times(a,b):
+    return combine(a,b,True)
+
+
+def inverse(poly, domain):
+    if len(poly)!=1:
+        raise ValueError('Expected a nonzero monomial')
+    (key,n), = poly.items()
+    domain.update(k for k,_ in key)
+    return {tuple((k,-p) for k,p in key):rational(1)/n}
+
+
+def terms(poly):
+    return [[[list(pair) for pair in key],str(n)] for key,n in sorted(poly.items())]
+
+
+def normalize(node, env, registry, domain):
+    if 'input' in node:
+        return env[node['input']]
+    if 'const' in node:
+        u = node.get('unit')
+        return constant(node['const']), registry.lookup(u).name if u else None
+    op = node['op']
+    pairs = [normalize(x,env,registry,domain) for x in node['args']]
+    polys, units = zip(*pairs)
+    if op in ('add','sub','neg'):
+        if len(set(units))!=1 or '__compound__' in units:
+            raise ValueError('Unresolved additive units')
+        if op=='add':
+            return reduce(combine,polys),units[0]
+        neg = times(constant(-1),polys[-1])
+        return (neg if op=='neg' else combine(polys[0],neg)),units[0]
+    if op=='mul':
+        typed = [u for u in units if u]
+        return reduce(times,polys), ('__compound__' if len(typed)>1 else next(iter(typed),None))
+    if op=='div':
+        a,b = units
+        value = times(polys[0],inverse(polys[1],domain))
+        if not b:
+            return value,a
+        if not a or '__compound__' in units:
+            raise ValueError('Unsupported compound quotient')
+        return times(value,constant(scale(a,b,registry))),None
+    raise ValueError('Non-polynomial primitive')
+
+
+def atom(f):
+    ref = f['evidence']
+    return digest([f['semantic_id'] or f['predicate'], f['entity'], f['polarity'],
+                   f['kind'], f['unit'], f['revision_mode'], f['scope'], f['conditions'],
+                   ref['document_id'],ref['revision']])
+
+
+def fixed_scales(goal,facts,registry):
+    """Only explicit definitions corroborated by the registry can be constants."""
+    result = {}
+    for pid in goal['proof']['operand_leaves']:
+        f = facts[pid]
+        if (pid in goal['proof']['applicability_leaves'] or f['kind']!='literal'
+                or not f['value_fixed_by_source'] or f['unit_provenance']!='explicit'
+                or f['scope'] or f['conditions'] or f['polarity']!=1):
+            continue
+        try:
+            a,b = cited_ratio(f['evidence']['quote'],registry)
+            if b[0]/a[0]!=scale(a[1],b[1],registry):
+                continue
+            if (rational(f['value']),f['unit']) in (a,b):
+                result[pid] = dict(source=a[1],target=b[1],factor=str(b[0]/a[0]),
+                                   citation=digest(f['evidence']))
+        except (ValueError,ArithmeticError):
+            continue
+    return result
+
+
+def scale_step(step, factors, facts, rules, registry):
+    # A numeric equality in an observation alone never makes it replaceable.
+    operands = step['premises']
+    fixed = [p for p in operands if p in factors]
+    if len(operands)!=2 or len(fixed)!=1 or step['operation'] not in rules or step['applicability']:
+        return False
+    pid = fixed[0]
+    other = next(p for p in operands if p!=pid)
+    if other not in facts:
+        return False
+    source = facts[other]['unit']
+    target = step['recomputed_unit']
+    if not source or not target or {source,target}!={factors[pid]['source'],factors[pid]['target']}:
+        return False
+    spec = rules[step['operation']]
+    env = {name:(constant(facts[p]['value']) if p==pid else variable('x'),facts[p]['unit'])
+           for name,p in zip(spec['inputs'],operands,strict=True)}
+    domain = set()
+    value,unit = normalize(spec['expression'],env,registry,domain)
+    return not domain and unit==target and value==times(variable('x'),constant(scale(source,target,registry)))
+
+
+def route_expression(node, bindings):
+    if 'input' in node:
+        return {'argument':bindings[node['input']]}
+    if 'const' in node:
+        return node
+    return {'op':node['op'],'args':[route_expression(arg,bindings) for arg in node['args']]}
+
+
+def signature(goal, facts, plan, registry):
+    rules = {op['name']:op for op in plan['proposed_operations']}
+    path = next(p for p in plan['goals'] if p['goal_id']==goal['goal_id'])
+    meta = {s['step_id']:s for s in path['steps']}
+    candidates = fixed_scales(goal,facts,registry)
+    fixed = {pid:c for pid,c in candidates.items() if all(
+        scale_step(s,candidates,facts,rules,registry)
+        for s in goal['verified_steps'] if pid in s['premises'])}
+    env, guards, domain, steps = {}, [], set(), []
+    symbols = set()
+    for pid in goal['proof']['operand_leaves']:
+        f = facts[pid]
+        if pid in fixed:
+            env[pid] = constant(f['value']), f['unit']
+        else:
+            key = atom(f)
+            if key in symbols:
+                raise ValueError('Nonunique operand identity')
+            symbols.add(key)
+            env[pid] = variable(key),f['unit']
+    routes = {key:digest([terms(poly),unit]) for key,(poly,unit) in env.items()}
+    assumptions = list(plan.get('assumptions',[]))
+    for st in goal['verified_steps']:
+        op = st['operation']
+        raw = meta[st['step_id']]
+        assumptions.extend(raw.get('assumptions',[]))
+        for guard in st['applicability']:
+            guards.append(digest([atom(facts[guard['fact_id']]),guard['operator'],guard['value'],guard['unit']]))
+        args = [env[p] for p in st['premises']]
+        unit = st['recomputed_unit']
+        sources = [routes[p] for p in st['premises']]
+        if op in rules:
+            spec = rules[op]
+            if spec.get('input_units') or st['details'].get('unit_interpreted'):
+                raise ValueError('Unresolved unit interpretation')
+            expr = spec['expression']
+            value, inferred = normalize(expr,dict(zip(spec['inputs'],args,strict=True)),registry,domain)
+            if inferred!=unit:
+                raise ValueError('Unresolved result dimension')
+            steps.append(digest([route_expression(expr,dict(zip(spec['inputs'],sources))),unit]))
+        elif op=='unit_conversion' and len(args)==1:
+            value = times(args[0][0],constant(scale(args[0][1],unit,registry)))
+            steps.append(digest([op,sources,args[0][1],unit]))
+        else:
+            # Congruence only, including date_offset and other non-arithmetic nodes.
+            opaque = digest([op,st['operation_version'],raw.get('parameters'),raw.get('rule_id'),
+                             raw.get('rule_version'),unit,
+                             [[terms(poly),u] for poly,u in args]])
+            value = variable(opaque)
+            # Preserve the domain of catalog nodes even if algebra cancels them.
+            symbols.add(opaque)
+            steps.append(digest([opaque,sources]))
+        env[st['conclusion_id']] = value,unit
+        routes[st['conclusion_id']] = steps[-1]
+    value,unit = env[goal['proof']['root']]
+    form = dict(version='exact-expression-1', terms=terms(value), unit=unit,
+                nonzero=sorted(domain), inputs=sorted(symbols), guards=sorted(guards),
+                assumptions=sorted(map(canonical,assumptions)))
+    return dict(form=form, fingerprint=digest(form), route=routes[goal['proof']['root']], registered_scales=fixed)
+
+
+def certify(vp,plan,registry):
+    facts = {f['claim_id']:f for f in vp['evidence_checks']}
+    for g in vp['goals']:
+        if g['derivation_status']!='valid':
+            continue
+        try:
+            g['operation_certificate'] = signature(g,facts,plan,registry)
+        except (KeyError,ValueError,ArithmeticError,TypeError,StopIteration,RecursionError):
+            g['operation_certificate'] = dict(status='outside_supported_fragment')
+
+
+def equivalent(old,new):
+    return bool(old.get('form') and old['form']==new.get('form')
+                and old.get('fingerprint')==new.get('fingerprint')==digest(old['form']))

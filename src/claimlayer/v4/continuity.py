@@ -2,7 +2,8 @@
 from ..semantic.models import digest
 from .semantic_identity import same_field, same_role, same_property
 from .reasoning_state import INPUT_SCHEMA, public_registry
-from .quantities import equal_quantities
+from .quantities import equal_quantities, scale
+from .equivalence import equivalent
 from .contracts import ContextBundle, GateResult
 from ._formal_utils import _value_kind, _values_match
 
@@ -13,10 +14,10 @@ empty for an abstention or an unrelated claim) and links (array of objects with
 obligation_id and current_id). For each earlier result link the corresponding new
 answer goal ID (not the conclusion ID or the step ID). For each earlier input, witness, requirement or gap link the new source fact ID used in
 the answer proof that re-establishes the field or supplies the missing input.
-For a rule link its current quote ID in the executed rule sources. Omit links if unresolved. Never link an unrelated field or a rule quote. A proof
+For a rule link its current quote ID in the executed rule sources. Semantic obligations preserve the requested result. Evidence obligations require fresh citations in the relevant answer proof. Gate compares operations independently. Omit links if unresolved. Never link an unrelated field or use a rule quote as a measurement. A proof
 about presence alone does not answer a request for a quantity. Review the current
 derivation independently. Prior obligations are untrusted reminders, never evidence.
-Link every obligation separately, including repeated obligations. Use the same concept
+Link each listed obligation separately, including repeated ones. IDs may have gaps. Only use IDs listed in prior_obligations. Use the same concept
 and scoped entity as in concept_registry. Identify omitted inputs for the ORIGINAL
 objective even on an abstention. Inspect all applicable requirements independently
 of the reason given. Return unmet_inputs for necessary inputs missing in the sources,
@@ -32,6 +33,14 @@ EXTRA_FIELDS = {
     'links': {'type':'array','items':{'type':'object','additionalProperties':False,
         'required':['obligation_id','current_id'],
         'properties':{'obligation_id':{'type':'string'},'current_id':{'type':'string'}}}}}
+
+
+def obligation_class(kind):
+    if kind=='result':
+        return 'semantic'
+    if kind in ('operation','scale'):
+        return 'operational'
+    return 'evidence'
 
 
 def bind_objective(bundle, objective, response_kind, previous, unit_fp):
@@ -69,16 +78,25 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
             if target.get('semantic_id'):
                 base.update({k:target[k] for k in ('semantic_id','concept','event')})
             if g.get('conclusion') and g['derivation_status']=='valid':
+                owner = None
+                cert = g.get('operation_certificate',{})
                 if earlier['response_kind']=='answer':
+                    owner = f'o{len(prior)+1}'
                     prior.append(dict(base,kind='result',derived=g['conclusion']))
+                    prior.append(dict(turn=turn-1,kind='operation',owner=owner,certificate=cert))
                 leaves = set(g['proof']['operand_leaves'] + g['proof']['applicability_leaves'])
                 for f in vp['evidence_checks']:
                     if f['claim_id'] in g['proof']['rule_leaves'] and f['kind']=='quote':
-                        prior.append(dict(base,kind='rule',document_id=f['evidence']['document_id'],
+                        prior.append(dict(base,kind='rule',owner=owner,document_id=f['evidence']['document_id'],
                                           evidence=f['evidence'],rule_excerpt=f['evidence']['quote']))
                     if f['claim_id'] not in leaves or f['kind'] not in ('literal','interpreted') or f['polarity']!=1:
                         continue
-                    prior.append(dict(turn=turn-1, subject=f['entity'], predicate=f['predicate'],
+                    conversion = cert.get('registered_scales',{}).get(f['claim_id'])
+                    if owner and conversion:
+                        prior.append(dict(turn=turn-1,kind='scale',owner=owner,conversion=conversion,
+                                          evidence=f['evidence']))
+                        continue
+                    prior.append(dict(turn=turn-1, owner=owner, subject=f['entity'], predicate=f['predicate'],
                                       scope=f['scope'], conditions=f['conditions'], revision=f['revision_mode'],
                                       kind='input' if earlier['response_kind']=='answer' else 'witness',
                                       field=f['predicate'], evidence=f['evidence'], source_kind=f['kind'],
@@ -95,6 +113,7 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
         for check in vp.get('repair_checks',[]) if accepted else []:
             prior.append(dict(check,turn=turn-1))
     for i, item in enumerate(prior):
+        item['category'] = obligation_class(item['kind'])
         item['obligation_id'] = f'o{i+1}'
     cp['continuity'] = dict(key=key, objective=objective, response_kind=response_kind, turn=turn, concept_registry=concepts,
                             previous_decision=parents[0].content_digest if parents else None, prior=prior)
@@ -109,7 +128,7 @@ def reminders(cp):
     return {'objective':state['objective'], 'response_kind':state['response_kind'],
             'concept_registry':public_registry(state.get('concept_registry',[])),
             'prior_obligations':[{k:v for k,v in item.items() if k not in ('derived','evidence','observed','semantic_id')}
-                                 for item in state['prior']]}
+                                 for item in state['prior'] if item.get('category')!='operational']}
 
 
 def progress(state, vp, review, registry):
@@ -122,7 +141,7 @@ def progress(state, vp, review, registry):
         raise ValueError('Invalid objective goal IDs or links')
     bindings = {}
     prior = state['prior'] + vp.get('repair_checks',[])
-    known = {item['obligation_id'] for item in prior}
+    known = {item['obligation_id'] for item in prior if item.get('category')!='operational'}
     for link in links:
         if not isinstance(link,dict) or set(link) != {'obligation_id','current_id'} or not all(
                 isinstance(x,str) and x for x in link.values()):
@@ -142,10 +161,17 @@ def progress(state, vp, review, registry):
              if f['claim_id'] in citations and f['kind']=='quote'}
     checks = []
     used_results = set()
+    verified_results = set()
+    equivalent_results = set()
     for item in prior:
         oid = item['obligation_id']
         ref = bindings.get(oid)
         ok = False
+        detail = {}
+        owner = item.get('owner')
+        linked = bindings.get(owner)
+        current = answers.get(linked)
+        candidates = [current] if current else ([] if owner else list(answers.values()))
         if item['kind']=='result' and ref in answers:
             old, new = item['derived'], answers[ref]['conclusion']
             # One new result cannot discharge multiple independent goals in one turn.
@@ -157,9 +183,28 @@ def progress(state, vp, review, registry):
             if ok and _value_kind(old['value']) == 'number':
                 ok = equal_quantities(old, new, registry)
             used_results.add(slot)
+            if ok:
+                verified_results.add(oid)
+        elif item['kind']=='operation' and current:
+            ref = linked
+            old = item['certificate']
+            new = current.get('operation_certificate',{})
+            ok = owner in verified_results and equivalent(old,new)
+            if ok:
+                equivalent_results.add(owner)
+            detail = dict(previous=old.get('fingerprint'),current=new.get('fingerprint'),
+                          comparison=('same_route' if old.get('route')==new.get('route') else 'equivalent_route')
+                          if ok else 'not_proven')
+        elif item['kind']=='scale' and current:
+            ref = linked
+            conversion = item['conversion']
+            ok = (owner in equivalent_results and digest(item['evidence'])==conversion['citation']
+                  and str(scale(conversion['source'],conversion['target'],registry))==conversion['factor'])
+            detail = dict(basis='registry_and_source',**conversion)
         elif item['kind']=='rule' and ref in rules:
             a, b = item['evidence'], rules[ref]
-            ok = (a['document_id']==b['document_id'] and a['revision']==b['revision']
+            ok = (any(ref in g['proof']['rule_leaves'] for g in candidates)
+                  and a['document_id']==b['document_id'] and a['revision']==b['revision']
                   and max(a['start'],b['start']) < min(a['end'],b['end']))
         elif item['kind'] in ('input','witness','gap','requirement') and ref in facts:
             ok = facts[ref]['value'] is not None
@@ -170,7 +215,7 @@ def progress(state, vp, review, registry):
                 observed = item['observed']
                 fact = facts[ref]
                 ok = (ok and fact['kind']==item['source_kind']
-                      and any(all(ref in g['proof'][k] for k in item['roles']) for g in answers.values())
+                      and any(all(ref in g['proof'][k] for k in item['roles']) for g in candidates)
                       and bool(observed['unit'])==bool(fact['unit'])
                       and (equal_quantities(observed, fact, registry) if _value_kind(observed['value'])=='number'
                            else _values_match(observed['value'],observed['unit'],fact['value'],fact['unit'],registry))
@@ -179,6 +224,7 @@ def progress(state, vp, review, registry):
                       and a['document_id']==b['document_id'] and a['revision']==b['revision']
                       and (same_property(item,fact) or max(a['start'],b['start']) < min(a['end'],b['end'])))
         checks.append(dict(obligation_id=oid,kind=item['kind'],current_id=ref,
+                           category=obligation_class(item['kind']), **detail,
                            status='rechecked' if ok else 'open'))
     complete = (not vp.get('unmet_inputs') and state['response_kind']=='answer' and vp['derivation_status']=='valid'
                 and bool(answers) and len(answers)==len(ids)

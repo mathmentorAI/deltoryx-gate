@@ -227,7 +227,8 @@ def answer_resolution(vp, disposition, progress, state):
             or g['target']['polarity']!=1):
         return response
     checks = progress['checks']
-    repeated = (any(c['kind']=='result' and c['current_id']==g['goal_id'] for c in checks)
+    repeated = (not vp.get('unmet_inputs') and all(c['status']=='rechecked' for c in progress.get('repair_checks',[]))
+                and any(c['kind']=='result' and c['current_id']==g['goal_id'] for c in checks)
                 and all(c['status']=='rechecked' for c in checks))
     response['candidate'] = dict(conclusion=g['conclusion'], grade=(g.get('reliability') or {}).get('grade'),
                                  assumptions=g['assumptions'], reproduced=repeated, review_required=True)
@@ -256,7 +257,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     progress=vp.get('objective_progress')
     if state and not progress:
         progress=dict(key=state['key'],turn=state['turn'],status='open',answer_goals=[],
-                      checks=[dict(obligation_id=i['obligation_id'],kind=i['kind'],status='open',current_id=None)
+                      checks=[dict(obligation_id=i['obligation_id'],kind=i['kind'],category=i['category'],status='open',current_id=None)
                               for i in state['prior']])
     if not dependencies_current:
         disposition='ESCALATE';escalation_category='stale_snapshot';reasons.append('VERIFICATION_SNAPSHOT_NOT_CURRENT')

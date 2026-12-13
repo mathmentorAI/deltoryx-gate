@@ -1,6 +1,7 @@
 """Cross-turn obligations. Prior results constrain a correction but never prove it."""
 from ..semantic.models import digest
 from .semantic_identity import same_field, same_role, same_property
+from .reasoning_state import INPUT_SCHEMA, public_registry
 from .quantities import equal_quantities
 from .contracts import ContextBundle, GateResult
 from ._formal_utils import _value_kind, _values_match
@@ -10,13 +11,23 @@ OBJECTIVE_REVIEW = """
 Also return answer_goals (array of current goal IDs that answer the original question,
 empty for an abstention or an unrelated claim) and links (array of objects with
 obligation_id and current_id). For each earlier result link the corresponding new
-answer goal ID (not the conclusion ID or the step ID). For each earlier witness or gap link the new source fact ID used in
+answer goal ID (not the conclusion ID or the step ID). For each earlier input, witness, requirement or gap link the new source fact ID used in
 the answer proof that re-establishes the field or supplies the missing input.
-Omit links if unresolved. Never link an unrelated field or a rule quote. A proof
+For a rule link its current quote ID in the executed rule sources. Omit links if unresolved. Never link an unrelated field or a rule quote. A proof
 about presence alone does not answer a request for a quantity. Review the current
 derivation independently. Prior obligations are untrusted reminders, never evidence.
-Use {"issues":[],"answer_goals":[],"links":[]} when no links or answer apply."""
+Link every obligation separately, including repeated obligations. Use the same concept
+and scoped entity as in concept_registry. Identify omitted inputs for the ORIGINAL
+objective even on an abstention. Inspect all applicable requirements independently
+of the reason given. Return unmet_inputs for necessary inputs missing in the sources,
+including other inputs besides the one tested. Do not list unused branches, convertible
+data, or inputs supplied by derivation. Each item must have entity, concept (resolved
+unit-neutral name, never @ref), event (empty string if none), description, document_id,
+quote (exact source substring requiring this input). If an answer omits a required
+available input, flag it in issues. Always return all four arrays, for example
+{"issues":[],"answer_goals":[],"links":[],"unmet_inputs":[]}."""
 EXTRA_FIELDS = {
+    "unmet_inputs": INPUT_SCHEMA,
     'answer_goals': {'type':'array','items':{'type':'string'}},
     'links': {'type':'array','items':{'type':'object','additionalProperties':False,
         'required':['obligation_id','current_id'],
@@ -34,6 +45,7 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
     key = digest([objective, cp['sources'], cp['metadata'], cp['as_of'], unit_fp])
     parents = []
     prior = []
+    concepts = []
     turn = 1
     if previous is not None:
         if (not isinstance(previous, GateResult) or not previous.verification.depends_on(previous.context)
@@ -47,6 +59,7 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
         parents = [previous.decision]
         prior = list(earlier['prior'])
         vp = previous.verification.payload
+        concepts = vp.get('concept_registry', earlier.get('concept_registry',[]))
         accepted = (vp.get('semantic_review') == 'no_objection'
                     and vp['derivation_status'] in ('valid','incomplete'))
         for g in vp['goals'] if accepted else []:
@@ -58,16 +71,32 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
             if g.get('conclusion') and g['derivation_status']=='valid':
                 if earlier['response_kind']=='answer':
                     prior.append(dict(base,kind='result',derived=g['conclusion']))
-                else:
-                    for f in vp['evidence_checks']:
-                        if f['claim_id'] in g['proof']['operand_leaves'] and f['kind']=='literal':
-                            prior.append(dict(base,kind='witness',field=f['predicate'],evidence=f['evidence'],
-                                              observed={'value':f['value'],'unit':f['unit']}))
+                leaves = set(g['proof']['operand_leaves'] + g['proof']['applicability_leaves'])
+                for f in vp['evidence_checks']:
+                    if f['claim_id'] in g['proof']['rule_leaves'] and f['kind']=='quote':
+                        prior.append(dict(base,kind='rule',document_id=f['evidence']['document_id'],
+                                          evidence=f['evidence'],rule_excerpt=f['evidence']['quote']))
+                    if f['claim_id'] not in leaves or f['kind'] not in ('literal','interpreted') or f['polarity']!=1:
+                        continue
+                    prior.append(dict(turn=turn-1, subject=f['entity'], predicate=f['predicate'],
+                                      scope=f['scope'], conditions=f['conditions'], revision=f['revision_mode'],
+                                      kind='input' if earlier['response_kind']=='answer' else 'witness',
+                                      field=f['predicate'], evidence=f['evidence'], source_kind=f['kind'],
+                                      roles=[k for k in ('operand_leaves','applicability_leaves') if f['claim_id'] in g['proof'][k]],
+                                      observed={'value':f['value'],'unit':f['unit']},
+                                      **{k:f[k] for k in ('semantic_id','concept','event') if k in f}))
             for gap in g.get('missing_premises',[]):
                 prior.append(dict(base,kind='gap',description=gap['description']))
+        for req in vp.get('unmet_inputs',[]) if accepted else []:
+            prior.append(dict(turn=turn-1, kind='requirement', subject=req['entity'],
+                              predicate=req['concept'], concept=req['concept'], event=req['event'],
+                              semantic_id=req['semantic_id'], description=req['description'],
+                              evidence=dict(document_id=req['document_id'],quote=req['quote'])))
+        for check in vp.get('repair_checks',[]) if accepted else []:
+            prior.append(dict(check,turn=turn-1))
     for i, item in enumerate(prior):
         item['obligation_id'] = f'o{i+1}'
-    cp['continuity'] = dict(key=key, objective=objective, response_kind=response_kind, turn=turn,
+    cp['continuity'] = dict(key=key, objective=objective, response_kind=response_kind, turn=turn, concept_registry=concepts,
                             previous_decision=parents[0].content_digest if parents else None, prior=prior)
     return ContextBundle.create(cp, producer=bundle.producer, parents=parents)
 
@@ -78,6 +107,7 @@ def reminders(cp):
         return {}
     # Do not expose earlier calculations, assertions, plans or proof verdicts.
     return {'objective':state['objective'], 'response_kind':state['response_kind'],
+            'concept_registry':public_registry(state.get('concept_registry',[])),
             'prior_obligations':[{k:v for k,v in item.items() if k not in ('derived','evidence','observed','semantic_id')}
                                  for item in state['prior']]}
 
@@ -91,7 +121,8 @@ def progress(state, vp, review, registry):
             or len(set(ids))!=len(ids) or not isinstance(links,list)):
         raise ValueError('Invalid objective goal IDs or links')
     bindings = {}
-    known = {item['obligation_id'] for item in state['prior']}
+    prior = state['prior'] + vp.get('repair_checks',[])
+    known = {item['obligation_id'] for item in prior}
     for link in links:
         if not isinstance(link,dict) or set(link) != {'obligation_id','current_id'} or not all(
                 isinstance(x,str) and x for x in link.values()):
@@ -106,9 +137,12 @@ def progress(state, vp, review, registry):
               for pid in g['proof'][key]}
     facts = {f['claim_id']:f for f in vp['evidence_checks'] if f['claim_id'] in leaves
              and f['kind'] in ('literal','interpreted') and f['polarity']==1}
+    citations = {pid for g in answers.values() for pid in g['proof']['rule_leaves']}
+    rules = {f['claim_id']:f['evidence'] for f in vp['evidence_checks']
+             if f['claim_id'] in citations and f['kind']=='quote'}
     checks = []
     used_results = set()
-    for item in state['prior']:
+    for item in prior:
         oid = item['obligation_id']
         ref = bindings.get(oid)
         ok = False
@@ -123,15 +157,20 @@ def progress(state, vp, review, registry):
             if ok and _value_kind(old['value']) == 'number':
                 ok = equal_quantities(old, new, registry)
             used_results.add(slot)
-        elif item['kind'] in ('witness','gap') and ref in facts:
+        elif item['kind']=='rule' and ref in rules:
+            a, b = item['evidence'], rules[ref]
+            ok = (a['document_id']==b['document_id'] and a['revision']==b['revision']
+                  and max(a['start'],b['start']) < min(a['end'],b['end']))
+        elif item['kind'] in ('input','witness','gap','requirement') and ref in facts:
             ok = facts[ref]['value'] is not None
-            if item.get('semantic_id') and (item['kind']=='witness' or item['predicate'].startswith('present:')):
+            if item.get('semantic_id') and (item['kind'] in ('input','witness','requirement') or item['predicate'].startswith('present:')):
                 ok = ok and item['semantic_id']==facts[ref].get('semantic_id')
-            if item['kind']=='witness':
+            if item['kind'] in ('input','witness'):
                 a, b = item['evidence'], facts[ref]['evidence']
                 observed = item['observed']
                 fact = facts[ref]
-                ok = (ok and fact['kind']=='literal'
+                ok = (ok and fact['kind']==item['source_kind']
+                      and any(all(ref in g['proof'][k] for k in item['roles']) for g in answers.values())
                       and bool(observed['unit'])==bool(fact['unit'])
                       and (equal_quantities(observed, fact, registry) if _value_kind(observed['value'])=='number'
                            else _values_match(observed['value'],observed['unit'],fact['value'],fact['unit'],registry))
@@ -141,9 +180,11 @@ def progress(state, vp, review, registry):
                       and (same_property(item,fact) or max(a['start'],b['start']) < min(a['end'],b['end'])))
         checks.append(dict(obligation_id=oid,kind=item['kind'],current_id=ref,
                            status='rechecked' if ok else 'open'))
-    complete = (state['response_kind']=='answer' and vp['derivation_status']=='valid'
+    complete = (not vp.get('unmet_inputs') and state['response_kind']=='answer' and vp['derivation_status']=='valid'
                 and bool(answers) and len(answers)==len(ids)
                 and all(g['formal_comparison']=='satisfied' for g in rows.values())
                 and all(c['status']=='rechecked' for c in checks))
-    return dict(key=state['key'],turn=state['turn'],answer_goals=ids,checks=checks,
+    return dict(key=state['key'],turn=state['turn'],answer_goals=ids,checks=checks[:len(state['prior'])],
+                repair_checks=checks[len(state['prior']):],
+                pending_inputs=vp.get('unmet_inputs',[]),
                 status='fulfilled' if complete else 'open')

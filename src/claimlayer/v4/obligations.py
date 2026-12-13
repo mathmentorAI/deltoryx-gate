@@ -60,7 +60,7 @@ def presence_signature(record):
                 revision=record['revision_mode'], conditions=record['conditions'], scope=record['scope'])
 
 
-REVIEW_MODE = 'source_rule_review_v7'
+REVIEW_MODE = 'source_rule_review_v8'
 REVIEW_KINDS = ['source_mapping', 'rule_mapping', 'missing_selector', 'unit_mapping', 'scope']
 REVIEW_FIELDS = ['kind', 'field', 'document_id', 'quote', 'description']
 
@@ -87,7 +87,10 @@ def review_payload(context, task, premises, plan):
                   for op in (plan.get('proposed_operations') or [])]
     facts = [select(f, 'claim_id concept event measurement_group kind entity subject predicate value unit polarity conditions scope evidence grade unit_provenance')
              for f in premises['admitted']]
-    return dict(**reminders(context), sources=context['sources'], questions=goals, facts=facts,
+    extra = reminders(context)
+    if extra and plan.get('repair_checks'):
+        extra['prior_obligations'].extend(plan['repair_checks'])
+    return dict(**extra, sources=context['sources'], questions=goals, facts=facts,
                 paths=paths, operations=operations)
 
 

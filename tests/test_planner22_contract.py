@@ -12,7 +12,7 @@ def context():
 def test_opt_in_and_review_schema():
     ctx=context()
     assert bind_objective(ctx,None,None,None,'u') is ctx
-    assert set(EXTRA_FIELDS)=={'answer_goals','links'}
+    assert set(EXTRA_FIELDS)=={'answer_goals','links','unmet_inputs'}
     assert REVIEW_SCHEMA['required']==['issues']
 
 

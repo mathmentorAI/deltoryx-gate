@@ -30,7 +30,7 @@ All layers live in the same library — they are not separate microservices or a
 | 1. Context | `context.py` | `ContextBundle` | Preserves original claim, source texts, hashes, external revisions, file paths, and available coordinates. Does not guarantee corpus completeness or external truth. |
 | 2. Interpretation | `task_interpretation.py` | `TaskSpec` | Captures structured goals (`subject`, `predicate`, `value`, `polarity`, `revision`, `conditions`, `scope`) and computes mechanical `claim_coverage` — treating pure location spans already represented in `goal.scope` as covered. Semantic equivalence remains attributed to the LLM. |
 | 3. Premises | `premise_builder.py`, `premise_grounding.py` | `PremiseSet` | Distinguishes `quote`, `diff_presence`, `literal`, and `interpreted`, re-checks references, separates own-source tokens from other documents (*anti-entity-swap*), and inherits colon-terminated block headers (`event_source_overlap`). |
-| 4. Synthesis | `plan_synthesis.py` | `DerivationPlan` | The LLM links premises and operations per goal under prompt **`gate-layers-planner-29`**, declaring missing premises (`conclusion_id=null`) and runtime `proposed_operations`. Composition relevance belongs to the model. |
+| 4. Synthesis | `plan_synthesis.py` | `DerivationPlan` | The LLM links premises and operations per goal under prompt **`gate-layers-planner-30`**, declaring missing premises (`conclusion_id=null`) and runtime `proposed_operations`. Composition relevance belongs to the model. |
 | 5. Core | `verification_core.py`, `_formal_utils.py`, `confidence.py` | `VerificationReceipt` | Re-verifies references, dependencies, types, units, conditions, and execution; supports annualized currency compatibility (`annual_period_currency_unit_assumed`); emits formal `[0, 1]` bounds plus optional 95% Wilson empirical calibration. |
 | 6. Decision | `decision_policy.py` | `DecisionReceipt` | Defaults to informative mode (`policy-3`). Evaluates optional confidence/width thresholds, explicit `escalation_category` (`insufficient_evidence`, `planner_defect`, `confidence_threshold`, `policy_requirement`, `capacity_limit`, `infrastructure_error`), `capacity_advisory`, and plain-language `human_summary`. |
 
@@ -59,7 +59,7 @@ When `file` or `side` is omitted in `diff_presence`, they are inferred solely if
 
 The core re-verifies every reference. An invalid premise compromises only the goals depending on it, leaving independent goals diagnosable.
 
-`identity` preserves subject, predicate, conditions, and scope — preserving explicit revision qualifiers under `gate-layers-planner-29` — and cannot coerce `text_present` into a claim about unit-test assertions. `count_lines` records range, filter, diff side, and newline convention inside the computed proposition `scope`, ensuring partial or filtered counts never match unqualified total-file goals without an application-supplied `CountDefinition`. Incompatible dimensions or unknown units remain formal defects rather than source refutations.
+`identity` preserves subject, predicate, conditions, and scope — preserving explicit revision qualifiers under `gate-layers-planner-30` — and cannot coerce `text_present` into a claim about unit-test assertions. `count_lines` records range, filter, diff side, and newline convention inside the computed proposition `scope`, ensuring partial or filtered counts never match unqualified total-file goals without an application-supplied `CountDefinition`. Incompatible dimensions or unknown units remain formal defects rather than source refutations.
 
 The core exposes a minimal deterministic catalog of 19 operations (`operations.py`: 4 temporal operations, 5 exact `Decimal` arithmetic operations, `count_lines`, 6 unit-aligned comparisons, `unit_conversion`, `identity`, and `rule_application`) alongside a closed expression language (`reconstruction.py`). Arbitrary Python execution and open-ended semantic lookups are disabled inside the verifier.
 
@@ -67,7 +67,7 @@ For domain-specific or conditional logic outside the minimal catalog, Gate compi
 
 ## Active Synthesis Prompt & Validated Default Profile
 
-The active synthesis prompt is **`gate-layers-planner-29`** (`plan_synthesis.py`):
+The active synthesis prompt is **`gate-layers-planner-30`** (`plan_synthesis.py`):
 
 - The wire format uses facts and goals with nested steps. The compiler constructs the internal task, premises, proposed operations and plans.
 - A local patch explicitly selects validated facts and resubmits all goals and steps. Full responses must preserve the goal signatures unless reinterpretation is explicit.
@@ -172,7 +172,7 @@ Read decision.payload.objective_progress alongside the formal comparison. A refu
 - The decision records response_status and discrepancies independently of action authorization. The pilot asks for one source-based reconciliation. A refuted second answer is marked hold_refuted_revision for human review and remains the scored solver response. The recomputation is never substituted automatically.
 
 
-The source_rule_review_v7 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
+The source_rule_review_v8 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
 
 1. The planner names missing evidence with a description. Compatible predicate and field labels are retained. The verifier checks cited premises even when absent from operands.
 2. Steps declare an applicability array. Each guard binds a cited fact_id to an operator (eq, ne, gt, ge, lt, le), value and matching unit. A checked selector contributes to the result grade. Use an empty array for unconditional rules or branches evaluated inside the expression.
@@ -191,3 +191,9 @@ The model identifies the field and the desired unit independently. The core vali
 ### Planner 29
 
 Property identity and evidence identity have separate lifetimes. The model declares co-reference. Gate derives scoped property identifiers and keeps source anchors, proof nodes and local aliases distinct. A presence goal can link to a named literal through witness. The compiler constructs the presence step. The verifier checks the underlying literal, the shared property and the requested unit. A presence check cannot discharge a request for the value. Review, continuity, repair and publication preserve this distinction. See [the semantics contract](gate_layers_api.md#semantic-identity).
+
+### Planner 30
+
+The objective binds its concept registry to the question, sources, metadata, date and unit profile. Pass the previous live GateResult with the same objective to continue a chain. Handles such as `@c1` are local to that chain. A model can reuse a handle with a new label or unit. Gate checks the scoped identity before compilation. Fresh concepts still require semantic interpretation. Repair snapshots expose checked signatures and anchors within the current turn. Only reviewed mappings enter the next turn. No global cache or answer reuse is involved.
+
+Source review v8 checks the original objective even when the solver only claims a missing input. The reviewer cites required inputs it finds unavailable in `unmet_inputs`. Gate verifies the citation, leaves the requirement open and blocks certification while it remains open. The citation identifies the rule and cannot establish absence. Prior results, literal operands, rule citations, applicability inputs, witnesses and gaps are rechecked against the current answer graph. Repair gaps are tracked separately in `objective_progress.repair_checks`. Links require fresh evidence, with overlap for rules and source identity and quantitative equality for literal observations. Rejected proposals cannot attest to an obligation. The reviewer may miss an input or choose a different concept, so these checks cannot certify semantic completeness.

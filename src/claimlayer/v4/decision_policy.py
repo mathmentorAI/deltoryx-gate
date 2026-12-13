@@ -276,6 +276,10 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
             disposition='ESCALATE';escalation_category='insufficient_evidence';reasons.append('INSUFFICIENT_EVIDENCE_IN_CORPUS')
     elif vp['derivation_status']!='valid':
         disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
+    elif vp.get('unmet_inputs') and state and state['response_kind']=='answer':
+        disposition='ESCALATE'
+        escalation_category='insufficient_evidence'
+        reasons.append('UNMET_SOURCE_REQUIREMENTS')
     elif state and progress['status']!='fulfilled' and all(g['formal_comparison']=='satisfied' for g in goals):
         disposition='ESCALATE';escalation_category='objective_unresolved';reasons.append('OPEN_PROOF_OBLIGATIONS')
     elif action_policy is None:

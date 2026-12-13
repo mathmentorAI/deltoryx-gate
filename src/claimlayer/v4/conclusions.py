@@ -37,7 +37,8 @@ def proof_record(context, verification, decision):
     vp = verification.payload
     state = context.payload.get('continuity')
     progress = vp.get('objective_progress') or {}
-    if (not state or state['response_kind'] != 'answer' or decision['disposition'] != 'INFORM'
+    if (any(c['status']!='rechecked' for c in progress.get('repair_checks',[]))
+            or not state or vp.get('unmet_inputs') or state['response_kind'] != 'answer' or decision['disposition'] != 'INFORM'
             or decision['authorized'] or not (decision.get('claim_coverage') or {}).get('complete')
             or vp.get('semantic_review') != 'no_objection' or vp['derivation_status'] != 'valid'
             or len(vp['goals']) != 1 or progress.get('key') != state['key']

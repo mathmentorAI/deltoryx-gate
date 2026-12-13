@@ -9,7 +9,9 @@ from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
 from .repair import validation_state, restore_validated, fills_units, same_frozen_goals
 from .intermediate import compile_named, merge_named
-from .continuity import bind_objective, progress
+from .continuity import bind_objective, progress, EXTRA_FIELDS
+from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, repair_requirements,
+                              extend_registry, public_registry)
 from .obligations import review_findings, REVIEW_MODE, review_payload
 from .task_interpretation import capture_task
 from .premise_builder import build_premises
@@ -162,6 +164,9 @@ class ClaimVerifier:
                 return GateResult(bundle, None, None, None, verification, decision, canonical(pre_trace))
         traces=[];task=premises=plan=None;feedback=None;verification=None;infrastructure=False
         repair_base=None
+        required={}
+        concepts=(continuity or {}).get('concept_registry',[])
+        pending=[]
         last_failure=None
         semantic_attempts=0;format_retries_used=0
         max_format_retries=1 if self.max_retries>0 else 0
@@ -184,6 +189,11 @@ class ClaimVerifier:
                 repair_input=dict(issues=repair_input,validated=repair_base,
                                   allow_patch=allow_patch,base_digest=digest(repair_base),
                                   symbols=traces[-1].get('compilation',{}))
+            if attempt>1 and isinstance(active_planner,ClaimDerivationPlanner):
+                if not isinstance(repair_input,dict):
+                    repair_input=dict(issues=repair_input,allow_patch=False)
+                repair_input.update(concept_registry=public_registry(concepts),
+                                    pending_checks=pending, required_links=required)
             call=active_planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
                                      repair_feedback=repair_input,
                                      frozen_task=None if fresh_escalation or isinstance(active_planner, ClaimDerivationPlanner) else task)
@@ -215,6 +225,8 @@ class ClaimVerifier:
             semantic_attempts+=1
             raw=call.proposal
             try:
+                if not isinstance(raw,dict):
+                    raise ValueError('Expected proposal object')
                 if raw.get('patch') is True:
                     if not allow_patch:
                         raise ValueError('NO_REPAIR_BASE')
@@ -222,13 +234,20 @@ class ClaimVerifier:
                     event['merged_proposal']=raw
                 named = isinstance(active_planner,ClaimDerivationPlanner)
                 if named:
-                    named_source=raw
+                    named_source=resolve_handles(raw,concepts)
+                    if named_source!=raw:
+                        event['effective_proposal']=named_source
                     if repair_base is not None and not fresh_escalation:
                         audit=event['repair_contract']=dict(base_digest=digest(repair_base))
-                        named_source=restore_validated(repair_base,raw,audit)
+                        named_source=restore_validated(repair_base,named_source,audit)
                         audit['candidate_digest']=digest(named_source)
                         if audit['restored']:
                             event['effective_proposal']=named_source
+                    if continuity:
+                        for item in [*named_source.get('goals',[]),
+                                     *(f for f in named_source.get('facts',[]) if f.get('kind')=='literal')]:
+                            if not item.get('concept'):
+                                raise ValueError('Supply concept for each goal and literal. Reuse scoped registry refs where applicable.')
                     raw, event['compilation']=compile_named(named_source,bundle.payload)
                 raw_task = raw.get('task')
                 eff_unit_reg = profile.effective_unit_registry()
@@ -267,7 +286,7 @@ class ClaimVerifier:
                     elif task is None:
                         task = candidate
                 premises=build_premises(raw.get('premises'),bundle,task,profile,producer)
-                plan=capture_plan(raw,task,premises,producer)
+                plan=capture_plan(raw,task,premises,producer,pending=pending)
                 verification=verify_derivation(bundle,task,premises,plan,profile=profile,catalog=self.catalog,
                                                verifier_registry=self.verifier_registry,count_definitions=self.count_definitions)
                 vp=verification.payload
@@ -297,10 +316,12 @@ class ClaimVerifier:
                     try:
                         proposal=review.proposal
                         if continuity and review.ok:
-                            if not isinstance(proposal,dict) or set(proposal)!={'issues','answer_goals','links'}:
+                            if not isinstance(proposal,dict) or set(proposal)!={'issues',*EXTRA_FIELDS}:
                                 raise ValueError('Missing objective review fields')
                             findings=review_findings({'issues':proposal['issues']},bundle.payload['sources'])
                             if not findings:
+                                vp['unmet_inputs']=unmet_inputs(proposal['unmet_inputs'],bundle.payload['sources'])
+                                vp['repair_checks']=list(pending)
                                 vp['objective_progress']=progress(continuity,vp,proposal,profile.effective_unit_registry())
                         else:
                             findings=review_findings(proposal,bundle.payload["sources"]) if review.ok else None
@@ -321,6 +342,8 @@ class ClaimVerifier:
                     needs_repair=bool(findings) or findings is None
                     vp['semantic_review']='failed' if findings is None else 'flagged' if findings else 'no_objection'
                     vp['review_findings']=findings
+                    if continuity:
+                        vp['concept_registry']=reviewed_registry(continuity,vp,concepts)
                     verification=VerificationReceipt.create(vp,producer=verification.producer,
                                                             parents=[bundle,task,premises,plan])
                 if needs_repair and not _repair_feedback(issues):
@@ -338,7 +361,26 @@ class ClaimVerifier:
                                  task=task.to_dict(),premises=premises.to_dict(),plan=plan.to_dict()))
                 if named:
                     event['validation_state']=validation_state(event)
-                    repair_base=event['validation_state']['validated']
+                    checked=event['validation_state']['validated']
+                    required=repair_requirements(required,checked)
+                    if checked is not None:
+                        repair_base=checked
+                        admitted={event['compilation']['facts'][f['name']] for f in checked['facts']}
+                        concepts=extend_registry(concepts,[*task.payload['goals'],
+                            *(f for f in vp['evidence_checks'] if f['claim_id'] in admitted)])
+                    else:
+                        repair_base=None
+                    if needs_repair and checked is not None:
+                        for g in vp['goals']:
+                            for gap in g.get('missing_premises',[]):
+                                if gap.get('role') in ('derivation','unexecuted_model_assertion',
+                                                       'pending_formal_obligations','formal_obligation'):
+                                    continue
+                                check=dict(goal=g['goal_id'],description=gap['description'],kind='gap')
+                                if not any(all(row[k]==v for k,v in check.items()) for row in pending):
+                                    pending.append(dict(check,obligation_id=f'r{len(pending)+1}'))
+                    event['reasoning_state']=dict(concept_registry=vp.get('concept_registry',concepts),
+                        pending_checks=list(pending),required_links=required)
                 traces.append(event);feedback=issues
                 if infrastructure:
                     event['status']='provider_error'

@@ -1,0 +1,115 @@
+"""Publish a source-relative conclusion only after two linked, fresh proofs."""
+from decimal import InvalidOperation
+from fractions import Fraction
+
+from ..semantic.models import canonical, digest
+from ._formal_utils import _value_kind
+from .precision import rational
+from .reconstruction import GRADES, weakest
+from .vocabulary import normalize_date
+
+
+def same_value(left, right):
+    """Equality for publication is stricter than the numeric comparison tolerance."""
+    if left.get('unit') != right.get('unit'):
+        return False
+    a, b = left.get('value'), right.get('value')
+    kind = _value_kind(a)
+    if kind == 'null' or kind != _value_kind(b):
+        return False
+    try:
+        if kind == 'number':
+            def exact(item):
+                if item.get('exact_ratio'):
+                    return rational(Fraction(item['exact_ratio']))
+                return rational(item['value'])
+            return exact(left) == exact(right)
+        if kind == 'date':
+            return normalize_date(a) == normalize_date(b)
+        return canonical(a) == canonical(b)
+    except (ValueError, InvalidOperation, ZeroDivisionError, OverflowError):
+        return False
+
+
+def same_proposition(left, right):
+    fields = ('subject', 'predicate', 'scope', 'conditions', 'revision', 'polarity', 'kind')
+    return all(canonical(left.get(k)) == canonical(right.get(k)) for k in fields)
+
+
+def proof_record(context, verification, decision):
+    vp = verification.payload
+    state = context.payload.get('continuity')
+    progress = vp.get('objective_progress') or {}
+    if (not state or state['response_kind'] != 'answer' or decision['disposition'] != 'INFORM'
+            or decision['authorized'] or not (decision.get('claim_coverage') or {}).get('complete')
+            or vp.get('semantic_review') != 'no_objection' or vp['derivation_status'] != 'valid'
+            or len(vp['goals']) != 1 or progress.get('key') != state['key']
+            or progress.get('turn') != state['turn'] or not verification.depends_on(context)):
+        return None
+    goal = vp['goals'][0]
+    target, result, proof = goal['target'], goal['conclusion'], goal.get('proof') or {}
+    grade = (goal.get('reliability') or {}).get('grade')
+    if (not result or grade not in GRADES or goal.get('proof_verdict') != 'refuted'
+            or goal['formal_comparison'] != 'contradicted' or goal['derivation_status'] != 'valid'
+            or progress.get('answer_goals') != [goal['goal_id']]
+            or _value_kind(result['value']) != state['objective']['value_type']
+            or target['kind'] != 'fact' or target['conditions'] or target['polarity'] != 1
+            or any(target[k] != result.get(k) for k in ('subject','predicate','revision','scope','conditions','polarity'))
+            or (goal.get('precision') or {}).get('relation') == 'compatible_if_rounded'
+            or proof.get('root') != result.get('claim_id') or not proof.get('forward_steps')
+            or any(proof.get(k) for k in ('unresolved','disconnected_steps','open_obligations','hypotheses'))
+            or goal.get('missing_premises')):
+        return None
+    leaves = set(proof['operand_leaves'] + proof['rule_leaves'] + proof['applicability_leaves'])
+    refs = {f['claim_id']:f['evidence'] for f in vp['evidence_checks'] if f['claim_id'] in leaves}
+    steps = goal['verified_steps']
+    if (not proof['operand_leaves'] or set(refs) != leaves
+            or [s['step_id'] for s in steps] != proof['forward_steps']
+            or steps[-1]['conclusion_id'] != proof['root']):
+        return None
+    return dict(turn=state['turn'], objective_key=state['key'], goal_id=goal['goal_id'],
+                context_digest=context.content_digest, verification_digest=verification.content_digest,
+                submitted=target, derived=result, grade=grade, assumptions=goal['assumptions'],
+                evidence=refs, steps=[{k:s[k] for k in ('step_id','operation','premises','rule_sources',
+                      'applicability','conclusion_id','recomputed_value','recomputed_unit')} for s in steps])
+
+
+def offer_conclusion(previous, context, verification, decision):
+    """Previous evidence is inspected only at publication, never used to derive the answer."""
+    if previous is None:
+        return None, 'no_previous_turn'
+    if decision['answer_resolution']['status'] != 'reproduced_discrepancy':
+        return None, 'no_rechecked_discrepancy'
+    state = context.payload['continuity']
+    if (not context.depends_on(previous.decision) or state['previous_decision'] != previous.decision.content_digest
+            or not previous.decision.depends_on(previous.context)
+            or not previous.decision.depends_on(previous.verification)):
+        return None, 'broken_receipt_chain'
+    before = proof_record(previous.context, previous.verification, previous.decision.payload)
+    after = proof_record(context, verification, decision)
+    if not before or not after:
+        return None, 'requires_two_complete_refutations'
+    if (before['turn'] + 1 != after['turn'] or before['objective_key'] != after['objective_key']
+            or before['verification_digest'] == after['verification_digest']
+            or not same_proposition(before['submitted'], after['submitted'])):
+        return None, 'different_proposition_or_turn'
+    if not same_value(before['submitted'], after['submitted']):
+        return None, 'submitted_answer_changed'
+    if not same_value(before['derived'], after['derived']):
+        return None, 'derived_answer_changed'
+    checks = decision['objective_progress']['checks']
+    if (len(checks) != len(state['prior']) or not all(c['status']=='rechecked' for c in checks)
+            or not any(p['kind']=='result' and p['turn']==before['turn']
+                       and c['current_id']==after['goal_id'] and c['obligation_id']==p['obligation_id']
+                       for p,c in zip(state['prior'],checks))):
+        return None, 'open_obligation'
+    proofs = [before, after]
+    assumptions = {canonical(x):x for p in proofs for x in p['assumptions']}
+    answer = {k:v for k,v in after['derived'].items() if k != 'claim_id'}
+    certificate = dict(version='gate-conclusion-1', origin='deltoryx_gate',
+                       status='demonstrated_and_reproduced', objective=state['objective'], answer=answer,
+                       grade=weakest([p['grade'] for p in proofs]), assumptions=list(assumptions.values()),
+                       scope='conditional_on_cited_sources_and_model_interpretation',
+                       review_required=True, authorized=False, automatically_substituted=False,
+                       previous_decision=state['previous_decision'], proofs=proofs)
+    return dict(certificate, digest=digest(certificate)), 'offered'

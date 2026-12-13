@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-26`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-27`.
 
 ## Python Usage
 
@@ -234,7 +234,7 @@ Read decision.payload.objective_progress alongside the formal comparison. A refu
 - The decision records response_status and discrepancies independently of action authorization. The pilot asks for one source-based reconciliation. A refuted second answer is marked hold_refuted_revision for human review and remains the scored solver response. The recomputation is never substituted automatically.
 
 
-The source_rule_review_v4 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
+The source_rule_review_v5 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
 
 1. The planner names missing evidence with a description. Compatible predicate and field labels are retained. The verifier checks cited premises even when absent from operands.
 2. Steps declare an applicability array. Each guard binds a cited fact_id to an operator (eq, ne, gt, ge, lt, le), value and matching unit. A checked selector contributes to the result grade. Use an empty array for unconditional rules or branches evaluated inside the expression.
@@ -247,3 +247,11 @@ Inspect trace.attempts[].review for responses and usage. Attempt usage includes 
 Each named synthesis attempt records `validation_state`. The proposed digest identifies the compiler input (effective, merged or raw proposal in that order). The validated snapshot contains captured goal signatures, literal or quote bindings independently checked by the core, and rule links from verified steps. Rejected codes refer to the full issues in the same attempt. An uncaptured task cannot supply defaults. Semantic objections invalidate the snapshot. Capturing a signature establishes its structure, not the truth of the assertion.
 
 Only the snapshot can supply missing fields. An observation must keep its identity to inherit a source anchor or unit. A patch explicitly names reusable source facts in `reuse_facts` and supplies all goals again. Computations, assumptions, inferred units and gaps require fresh submission. Validated rule links must be resubmitted or explicitly reinterpreted. The receiver checks the whole candidate again. `repair_contract.base_digest` identifies the snapshot, and `candidate_digest` identifies the resulting proposal. A malformed attempt cannot replace the last checked snapshot. A fresh escalation starts without inheritance. Cross-turn objective links are independent of these attempt-local checks.
+
+### Reproduced conclusions
+
+Use `verify_claim` with an objective (question and value_type), response_kind="answer", and the preceding live GateResult as previous_result when checking the revised assertion. Each verification builds a fresh plan from the sources. The publication check runs in the decision layer after verification. The planner and semantic reviewer receive no prior calculated answer.
+
+Read `decision.payload.gate_conclusion` for the separately attributed Gate answer. A null result is explained by `conclusion_check`. A `gate-conclusion-1` record requires two consecutive linked, fully covered, single-goal formal refutations without semantic objections, identical positive factual scope and repeated submitted value, an exact matching derived value in the same unit, and rechecked prior obligations. Rounding-only compatibility, incomplete proofs, a changed predicate, or unresolved links withhold publication. Numeric equality uses recorded rational values where available.
+
+The record includes both verification digests, evidence spans, executed steps, the weakest grade and combined assumptions. Follow each digest to the corresponding verification receipt and its parent plan for full expressions and parameters. The digest covers the canonical record excluding its own digest field. This is a consistency check, not a signature. Reproducibility is conditional on the sources and model interpretation. The original confidence interval remains about the submitted claim. The Gate answer requires review, grants no action permission, and leaves the submitted answer and its score intact.

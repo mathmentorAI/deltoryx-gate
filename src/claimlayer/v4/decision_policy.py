@@ -4,7 +4,8 @@ from dataclasses import dataclass
 import math
 from typing import Any, Mapping, Sequence
 from ..semantic.models import digest
-from .contracts import ContextBundle, TaskSpec, VerificationReceipt, DecisionReceipt
+from .conclusions import offer_conclusion
+from .contracts import GateResult, ContextBundle, TaskSpec, VerificationReceipt, DecisionReceipt
 from .reconstruction import GRADES, grade_at_least
 
 
@@ -235,6 +236,7 @@ def answer_resolution(vp, disposition, progress, state):
 
 
 def decide(context: ContextBundle, task: TaskSpec | None, verification: VerificationReceipt, *,
+           previous_result: GateResult | None = None,
            action_policy: ActionPolicy | None = None, operation: Mapping[str,Any] | None = None,
            infrastructure: bool = False,
            capacity_limit: bool = False,
@@ -359,6 +361,16 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     if state:
         payload['objective_progress']=progress
     payload['answer_resolution']=answer_resolution(vp,disposition,progress,state)
+    conclusion, check = offer_conclusion(previous_result, context, verification, payload)
+    payload['gate_conclusion'] = conclusion
+    payload['conclusion_check'] = check
+    if conclusion:
+        answer = conclusion['answer']
+        quantity = f"{answer['value']} {answer.get('unit') or ''}".strip()
+        payload['human_summary'] += (
+            f" Deltoryx obtuvo {quantity} en dos derivaciones de la misma pregunta "
+            f"(grado {conclusion['grade']}). La conclusión depende de las fuentes y su interpretación. "
+            "Requiere revisión humana.")
     payload['unit_interpretations'] = interpretations
     if interpretations:
         payload['human_summary'] += " Unidades interpretadas por el modelo: " + ", ".join(interpretations) + "."

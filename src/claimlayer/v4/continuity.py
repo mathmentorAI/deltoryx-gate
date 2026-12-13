@@ -10,7 +10,7 @@ OBJECTIVE_REVIEW = """
 Also return answer_goals (array of current goal IDs that answer the original question,
 empty for an abstention or an unrelated claim) and links (array of objects with
 obligation_id and current_id). For each earlier result link the corresponding new
-answer goal. For each earlier witness or gap link the new source fact ID used in
+answer goal ID (not the conclusion ID or the step ID). For each earlier witness or gap link the new source fact ID used in
 the answer proof that re-establishes the field or supplies the missing input.
 Omit links if unresolved. Never link an unrelated field or a rule quote. A proof
 about presence alone does not answer a request for a quantity. Review the current

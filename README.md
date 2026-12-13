@@ -4,7 +4,7 @@
 
 Six-layer claim verification library. Single public product contract: `gate-layers-1`.
 
-An LLM interprets a claim and synthesizes a fresh derivation from its sources (a minimal core catalog of 19 deterministic operations plus closed runtime expressions in `proposed_operations`, under prompt `gate-layers-planner-26` with strict `json_schema` output). The core deterministically checks source references, types, units, conditions, and operations, and computes formal `[0, 1]` bounds with optional 95% Wilson statistical calibration. Application policy (`policy-3`) evaluates optional human-escalation bounds (`min_confidence_lower`, `max_uncertainty_width`) and permissions; default behavior is informative (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) and authorizes no actions.
+An LLM interprets a claim and synthesizes a fresh derivation from its sources (a minimal core catalog of 19 deterministic operations plus closed runtime expressions in `proposed_operations`, under prompt `gate-layers-planner-27` with strict `json_schema` output). The core deterministically checks source references, types, units, conditions, and operations, and computes formal `[0, 1]` bounds with optional 95% Wilson statistical calibration. Application policy (`policy-3`) evaluates optional human-escalation bounds (`min_confidence_lower`, `max_uncertainty_width`) and permissions; default behavior is informative (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) and authorizes no actions.
 
 Gate records value and unit provenance separately. Inferred units cap the grade at E. In `single` mode the model can repair premises and steps by ID. The core rechecks the entire derivation.
 
@@ -12,11 +12,13 @@ Planner 24 preserves rational values across arithmetic steps, diagnoses rounding
 
 Gate reconstructs each assertion backwards to cited premises and rules, then executes the derivation forwards. Receipts separate conditional results, open evidence requirements and failed proof attempts.
 
+When two consecutive verifications refute the same answer and reproduce the same conclusion, inspect `decision.payload.gate_conclusion` for both proofs, citations and assumptions. The conclusion requires human review and preserves the original response.
+
 ## Key Capabilities in Gate 4.0.0
 
 - **Layer 2 (`task_interpretation.py`)**: captures structured goals and computes mechanical `claim_coverage`, treating pure location spans already represented in `goal.scope` as covered.
 - **Layer 3 (`premise_grounding.py`)**: separates `quote`, `diff_presence`, `literal`, and `interpreted`, enforces own-document provenance, and propagates colon-terminated block headers (`event_source_overlap`) to list items within the same source.
-- **Layer 4 (plan_synthesis.py and intermediate.py)** compiles named proofs with gate-layers-planner-26, in single or decomposed synthesis.
+- **Layer 4 (plan_synthesis.py and intermediate.py)** compiles named proofs with gate-layers-planner-27, in single or decomposed synthesis.
 - **Layer 5 (`verification_core.py`, `confidence.py`)**: recomputes derivations with exact `Decimal` arithmetic, supports annualized currency compatibility (`currency:X` vs `currency_rate:X/year` tagged `annual_period_currency_unit_assumed`), attaches explicit financial modeling assumptions, and produces `[0, 1]` formal bounds + optional 95% Wilson empirical calibration.
 - **Capacity Envelope Advisor & Fail-Fast BYOK UX (`capacity.py`, `doctor.py`, `orchestration.py`, `decision_policy.py`)**:
   - `assess_capacity_envelope` checks corpus size, `max_source_chars`, `max_tokens`, timeouts, concurrency, and `reasoning_effort` before spending LLM calls.

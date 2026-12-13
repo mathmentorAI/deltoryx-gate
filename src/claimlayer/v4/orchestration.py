@@ -368,7 +368,7 @@ class ClaimVerifier:
         )
         if verification.payload.get('derivation_status') == 'not_run' and cap_fatal and not infrastructure:
             verification.payload['confidence_interval'] = vacuous_confidence_interval('capacity_limit')
-        decision=decide(bundle,task,verification,action_policy=self.action_policy,operation=operation,
+        decision=decide(bundle,task,verification,previous_result=previous_result,action_policy=self.action_policy,operation=operation,
                         infrastructure=infrastructure,capacity_limit=cap_fatal,capacity_advisories=cap_advisories,
                         min_confidence_lower=self.min_confidence_lower,
                         max_uncertainty_width=self.max_uncertainty_width)

@@ -126,6 +126,25 @@ def _envelope(raw, base, changes):
     raw.update(reuse_facts=unique,facts=list(supplied.values()))
 
 
+def _explicit_references(goals):
+    # Never choose a label by similarity, unit, value or order.
+    names = set()
+    for goal in goals:
+        for key in ('witness','direct','conversion_rule'):
+            if goal.get(key):
+                names.add(symbol(goal[key]))
+        steps = goal.get('steps',[])
+        local = {s['name'] for s in steps}
+        for step in steps:
+            args = formula_tree(step['formula'])[1] if step.get('formula') else step.get('args',[])
+            names.update(symbol(x) for x in args if x not in local)
+            names.update(symbol(x) for x in step.get('rule_sources',[]))
+            for guard in step.get('applicability',[]):
+                if isinstance(guard,dict) and guard.get('fact'):
+                    names.add(symbol(guard['fact']))
+    return names
+
+
 def normalize_named(proposal, *, base=None, audit):
     """No inference of values, references, missing inputs or operation semantics."""
     if not isinstance(proposal,dict):
@@ -133,7 +152,11 @@ def normalize_named(proposal, *, base=None, audit):
     raw = deepcopy(proposal)
     changes = []
     audit.update(version=VERSION,before=digest(proposal),changes=changes)
+    goals = sequence(raw.get('goals',[]),64)
+    for i,goal in enumerate(goals):
+        _goal(goal,f'goals[{i}]',changes)
     if 'facts' in raw:
+        refs = None
         for i,fact in enumerate(sequence(raw['facts'])):
             path = f'facts[{i}]'
             if not isinstance(fact,dict):
@@ -142,9 +165,15 @@ def normalize_named(proposal, *, base=None, audit):
             if fact.get('name') is None and fact.get('predicate'):
                 fact['name']=symbol(fact['predicate'])
                 changes.append(dict(path=path,action='predicate_as_name'))
+            if fact.get('name') is None and isinstance(fact.get('concept'),str):
+                if refs is None:
+                    refs = _explicit_references(goals)
+                key = fact['concept']
+                if key in refs and sum(isinstance(f,dict) and (f.get('concept')==key or
+                        f.get('name')==key or f.get('predicate')==key) for f in raw['facts'])==1:
+                    fact['name']=symbol(key)
+                    changes.append(dict(path=path,action='explicit_concept_reference'))
         raw['facts'] = _records(raw['facts'],'facts',changes)
-    for i,goal in enumerate(sequence(raw.get('goals',[]),64)):
-        _goal(goal,f'goals[{i}]',changes)
     if 'patch' in raw or 'reuse_facts' in raw:
         if 'reuse_facts' in raw and raw['reuse_facts']==[] and not raw.get('patch'):
             changes.append(dict(path='reuse_facts',action='empty_optional_list'))

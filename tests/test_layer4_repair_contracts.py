@@ -61,7 +61,7 @@ def test_current_prompt_has_a_new_version_and_recorded_content():
     # The unchanged-v4 phase remains identified in its historical audit, not as a runtime option.
     assert DERIVATION_PLANNER_PROMPT_VERSION == 'gate-layers-planner-32'
     assert hashlib.sha256(DERIVATION_PLANNER_PROMPT.encode()).hexdigest() == (
-        '641dfe62be7b8eebe3ef7630b580da1c06958db981453866dd1b1011da79413b'
+        'ade241436b58b682e1d16442f33fbf4c4a1bc1f5f6476eee9734f776f046a50d'
     )
 
 

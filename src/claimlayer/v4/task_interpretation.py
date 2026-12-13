@@ -137,6 +137,28 @@ def claim_coverage(claim: str, goals) -> dict:
                 meaning='Content words of the original claim not quoted by any goal; not a semantic assessment')
 
 
+_ISO_DAY = re.compile(r'(?<![\w-])\d{4}-\d{2}-\d{2}(?![\w-])')
+
+
+def validate_asserted_value(goal, claim, state):
+    """Check wire-level identity before a proposed answer can become a frozen goal."""
+    value = goal.get('value')
+    if value is None or not state:
+        return
+    kind = state['objective']['value_type']
+    if state['response_kind']=='abstention' and kind in ('number','date'):
+        if not isinstance(value,bool):
+            raise ContractError('ANSWER_IN_ABSTENTION',
+                'The submission is an abstention. Test its stated missing field with a Boolean present: goal. '
+                'Leave the unanswered quantity or date open with value=null.','interpretation')
+        return
+    if kind=='date' and not isinstance(value,bool) and _ISO_DAY.search(claim):
+        if not isinstance(value,str) or value not in _ISO_DAY.findall(goal['original_quote']):
+            raise ContractError('GOAL_DATE_NOT_IN_CLAIM',
+                'Copy the asserted ISO date from original_quote into goal.value. '
+                'Only the derivation computes the date implied by the sources.','interpretation')
+
+
 def capture_task(
     raw: Any,
     context: ContextBundle,
@@ -146,6 +168,7 @@ def capture_task(
 ) -> TaskSpec:
     if not isinstance(raw,Mapping) or not isinstance(raw.get('goals'),list) or not 1<=len(raw['goals'])<=64:
         raise ContractError('INVALID_TASK','task.goals must contain 1..64 structured goals','interpretation')
+    state=context.payload.get('continuity')
     claim=context.payload['original_claim'];seen=set();goals=[]
     for goal in raw['goals']:
         if not isinstance(goal,Mapping):
@@ -161,6 +184,7 @@ def capture_task(
             raise ContractError('INVALID_CLAIM_REFERENCE','original_quote must be an exact substring of the original claim','interpretation')
         if 'value' not in g or type(g.get('polarity',1)) is not int or g.get('polarity',1) not in (1,-1):
             raise ContractError('INVALID_GOAL','value and polarity are required','interpretation')
+        validate_asserted_value(g,claim,state)
         if g.get('unit') is not None and not isinstance(g['unit'],str):
             raise ContractError('INVALID_GOAL','unit must be text or null','interpretation')
         if g.get('unit') is not None and g.get('value') is not None:

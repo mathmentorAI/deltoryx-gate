@@ -70,3 +70,31 @@ def test_conversion_contract():
     assert row['args']==['x'] and row['parameters']=={'target_unit':'m'}
     with pytest.raises(ContractError):
         normalize_named(dict(goals=[dict(steps=[dict(step,unit='cm')])]),audit={})
+
+
+def test_explicit_concept_must_be_unique_and_referenced():
+    row=dict(facts=[dict(concept='span')],goals=[dict(witness='span')])
+    assert normalized(row)['facts'][0]['name']=='span'
+    with pytest.raises(ContractError):
+        normalized(dict(row,goals=[]))
+    with pytest.raises(ContractError):
+        normalized(dict(row,facts=[dict(concept='span'),dict(name='other',concept='span')]))
+
+
+def test_asserted_day_binding():
+    from claimlayer.v4.task_interpretation import validate_asserted_value
+    state=dict(response_kind='answer',objective=dict(value_type='date'))
+    quote='Filed on 2030-01-05.'
+    validate_asserted_value(dict(value='2030-01-05',original_quote=quote),quote,state)
+    with pytest.raises(ContractError):
+        validate_asserted_value(dict(value='2030-01-06',original_quote=quote),quote,state)
+
+
+@pytest.mark.parametrize('kind,value',[('date','2030-06-07'),('number',8),('number','9')])
+def test_abstention_does_not_assert_an_answer(kind,value):
+    from claimlayer.v4.task_interpretation import validate_asserted_value
+    state=dict(response_kind='abstention',objective=dict(value_type=kind))
+    for allowed in (None,False):
+        validate_asserted_value(dict(value=allowed),'',state)
+    with pytest.raises(ContractError):
+        validate_asserted_value(dict(value=value),'',state)

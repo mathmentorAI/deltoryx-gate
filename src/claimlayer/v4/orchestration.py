@@ -7,6 +7,7 @@ from typing import Any
 from ..semantic.models import canonical, digest
 from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
+from .repair import addressable, preserve, fills_units
 from .intermediate import compile_named, merge_named
 from .continuity import bind_objective, progress
 from .obligations import review_findings, REVIEW_MODE, review_payload
@@ -179,8 +180,9 @@ class ClaimVerifier:
                     allow_patch=False
                     repair_input=[*(repair_input or []),dict(code='REPEATED_DEFECT',
                         required_change='Rebuild the complete proposal. Do not send a patch or repeat the failed representation.')]
-            if allow_patch:
+            if repair_base is not None and isinstance(active_planner, ClaimDerivationPlanner):
                 repair_input=dict(issues=repair_input,previous_proposal=repair_base,
+                                  allow_patch=allow_patch,base_digest=digest(repair_base),
                                   symbols=traces[-1].get('compilation',{}))
             call=active_planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
                                      repair_feedback=repair_input,
@@ -221,16 +223,31 @@ class ClaimVerifier:
                 named = isinstance(active_planner,ClaimDerivationPlanner)
                 if named:
                     named_source=raw
+                    if repair_base is not None:
+                        audit=event['repair_contract']=dict(base_digest=digest(repair_base))
+                        named_source=preserve(repair_base,raw,audit)
+                        audit['candidate_digest']=digest(named_source)
+                        if audit['restored']:
+                            event['effective_proposal']=named_source
+                    elif addressable(raw,bundle.payload['original_claim']):
+                        # Save names before graph compilation can fail. No proof is reused.
+                        repair_base=raw
                     raw, event['compilation']=compile_named(named_source,bundle.payload)
                 raw_task = raw.get('task')
                 eff_unit_reg = profile.effective_unit_registry()
                 if task is not None and raw.get('reinterpretation') is not True and not fresh_escalation:
                     if raw_task is not None:
                         candidate = capture_task(raw_task, bundle, producer, unit_registry=eff_unit_reg)
-                        if canonical(candidate.payload.get('goals')) != canonical(task.payload.get('goals')):
+                        if named and fills_units(task.payload['goals'],candidate.payload['goals']):
+                            event['unit_completion']=True
+                            event['invalidated_artifacts']=[a.artifact_id for a in (task,premises,plan,verification) if a is not None]
+                            task=candidate
+                            premises=plan=verification=None
+                            repair_base=named_source
+                        elif canonical(candidate.payload.get('goals')) != canonical(task.payload.get('goals')):
                             raise ContractError(
                                 'TASK_CHANGED_IN_REPAIR',
-                                'Task goals are frozen; set reinterpretation=false and task=null to reuse frozen_task, or explicitly set reinterpretation=true to modify goals',
+                                'Preserve frozen_goals exactly. For a corrected interpretation use reinterpretation=true with complete goals.',
                                 'interpretation',
                             )
                 else:
@@ -248,7 +265,7 @@ class ClaimVerifier:
                         task = candidate; premises = plan = verification = None
                     elif task is None:
                         task = candidate
-                repair_base=None
+                repair_base=named_source if named else None
                 premises=build_premises(raw.get('premises'),bundle,task,profile,producer)
                 plan=capture_plan(raw,task,premises,producer)
                 verification=verify_derivation(bundle,task,premises,plan,profile=profile,catalog=self.catalog,

@@ -240,7 +240,7 @@ def merge_named(base, patch):
     for goal in goals:
         for original in goal.get('steps',[]):
             change = steps.get(original['name'])
-            if change and any(original.get(k) and not change.get(k) for k in ('applicability','rule_sources')):
+            if change and any(original.get(k) and k in change and not change.get(k) for k in ('applicability','rule_sources')):
                 fail('Removing selectors or rule citations requires a full proof')
-    return {**base, 'facts':[facts.get(f['name'],f) for f in base['facts']],
+    return {**base, 'reinterpretation':False, 'facts':[facts.get(f['name'],f) for f in base['facts']],
             'goals':[{**g,'steps':[steps.get(s['name'],s) for s in g.get('steps',[])]} for g in goals]}

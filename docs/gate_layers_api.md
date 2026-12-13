@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-24`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-25`.
 
 ## Python Usage
 
@@ -241,3 +241,9 @@ The source_rule_review_v4 projection omits original claims, goal values, polarit
 3. The built-in planner sends eligible proposals to the same model for a source and rule review. A review can request repair within the existing budget. Unresolved objections block automatic action. Review cannot certify semantic correctness or replace formal checks. Missing selectors can escape both model calls.
 
 Inspect trace.attempts[].review for responses and usage. Attempt usage includes review. Trace calls include reviews, while retries count repeated synthesis attempts. The decision payload distinguishes semantic_review and claim_assessment from formal comparison.
+
+### Repair continuity
+
+Within one verification, the planner retains an addressable named proposal even after a compilation error. Each subsequent named attempt records the base digest, restored fields and, when available, candidate digest in `trace.attempts[].repair_contract`. The unmodified provider proposal remains in `raw_proposal`. Read `effective_proposal` when present, then `merged_proposal`, then `raw_proposal` for the actual compiler input. A missing unit supplied by the model next to the identical numeric token in the assertion can complete an otherwise frozen goal (`unit_completion`). Gate invalidates dependent artifacts and verifies the candidate again.
+
+Facts are matched by name and observation identity. A changed observation must supply its own source. Ordinary repairs retain per-goal rule citations, applicability checks, assumptions and unresolved gaps. Replacing obligations requires explicit reinterpretation and a new review. Cross-turn objective links remain independent of this attempt-local state. Symbol matching cannot establish semantic equivalence of renamed facts or detect every omitted qualification.

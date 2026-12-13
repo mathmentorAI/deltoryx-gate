@@ -481,7 +481,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             'Both numeric quantities must declare compatible units, or both must be dimensionless',
             computed_unit=conc.unit,
             goal_unit=goal['unit'],
-            required_change='Declare compatible units on both the derived conclusion and goal (use reinterpretation=true with a full task if fixing goal.unit)')
+            required_change='Declare compatible units on conclusion and goal. Copy missing goal.unit verbatim from original_quote. For a changed interpretation return full goals with reinterpretation=true.')
         row['derivation_status']='invalid';return
     def _node_has_annual_rate(node_id: str) -> bool:
         if node_id in records:

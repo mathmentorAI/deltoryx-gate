@@ -2,6 +2,7 @@
 
 from ..semantic.models import canonical, digest
 from ._formal_utils import _value_kind
+from .semantic_identity import same_field, same_role
 from .quantities import equal_quantities
 from .vocabulary import STANDARD_UNITS, normalize_date
 from .reconstruction import GRADES, weakest
@@ -26,7 +27,9 @@ def same_value(left, right, registry=STANDARD_UNITS):
 
 
 def same_proposition(left, right):
-    fields = ('subject', 'predicate', 'scope', 'conditions', 'revision', 'polarity', 'kind')
+    if not same_field(left,right) or not same_role(left,right):
+        return False
+    fields = ('subject', 'scope', 'conditions', 'revision', 'polarity', 'kind')
     return all(canonical(left.get(k)) == canonical(right.get(k)) for k in fields)
 
 

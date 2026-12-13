@@ -112,6 +112,7 @@ def measurement_groups(records, registry):
             for rec in members:
                 if (rec['kind']!='literal' or rec['unit_provenance']!='explicit'
                         or rec['polarity']!=1 or not rec['value_fixed_by_source']
+                        or first.get('semantic_id')!=rec.get('semantic_id')
                         or any(first[k]!=rec[k] for k in ('entity','event','scope','conditions','revision_mode'))):
                     break
                 unit = registry.lookup(rec['unit'])

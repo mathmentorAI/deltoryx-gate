@@ -10,6 +10,7 @@ from .context import documents
 from .diff_evidence import parse_unified_diff, verify_diff_presence, diff_premise_metadata, find_revision_pair
 from .premise_grounding import verify_premise_grounding, _quantity_spans
 from .reconstruction import premise_fidelity
+from .semantic_identity import property_identity
 
 
 class PremiseBindingError(ValueError):
@@ -84,6 +85,7 @@ def _shared_unit_reference(span, quote, value, unit, registry):
     return False
 
 
+
 def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], registry: Any) -> dict[str,Any]:
     """Pure source checks. Values interpreted by the model remain explicitly unverified."""
     pid=str(raw.get('claim_id') or '')
@@ -150,7 +152,8 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     group = raw.get('measurement_group')
     if group is not None and (not isinstance(group,str) or not group.strip() or len(group)>128):
         raise ValueError('INVALID_MEASUREMENT_GROUP')
-    return dict(measurement_group=group,semantic_transformation=transformation, shared_unit_span=shared, value_provenance='interpreted' if not fixed else 'converted' if origin=='converted' else 'literal',
+    identity = property_identity(raw) if kind in ('literal','interpreted') else {}
+    return dict(concept=identity.get('concept'),semantic_id=identity.get('semantic_id'),measurement_group=group,semantic_transformation=transformation, shared_unit_span=shared, value_provenance='interpreted' if not fixed else 'converted' if origin=='converted' else 'literal',
                 unit_provenance=origin,claim_id=pid,kind=kind,entity=subject,predicate=predicate,value=value,unit=unit,
                 polarity=raw.get('polarity',1),conditions=conditions,scope=scope,
                 revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=asdict(ref),

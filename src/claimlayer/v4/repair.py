@@ -3,11 +3,12 @@ from copy import deepcopy
 
 from ..semantic.models import canonical, digest
 from .contracts import ContractError
+from .semantic_identity import property_identity, same_property, same_role
 from .intermediate import index, sequence
 
 ANCHOR = ('quote', 'line_start', 'line_end')
 SIGNATURE = ('subject', 'predicate', 'value', 'unit', 'original_quote', 'scope',
-             'conditions', 'polarity', 'revision', 'kind', 'requested_unit')
+             'conditions', 'polarity', 'revision', 'kind', 'requested_unit', 'concept', 'event')
 
 
 def reject(message):
@@ -175,7 +176,7 @@ def validation_state(event):
             continue
         # The model must restate semantic labels. Keep them only as identity
         # constraints for a source anchor. Never carry unknown model fields.
-        fields = ('name','kind','entity','subject','predicate','value','unit','document_id',
+        fields = ('name','kind','entity','subject','concept','predicate','value','unit','document_id',
                   'revision','conditions','scope','event','direction','polarity',
                   'revision_mode','anchor_reference',*ANCHOR)
         facts.append({k:deepcopy(item[k]) for k in fields if k in item})
@@ -204,10 +205,25 @@ def restore_validated(base, proposal, audit):
                       and identity(f) == identity(current[f['name']])
                       and current[f['name']].get('unit') in (None, f.get('unit'))
                       and all(current[f['name']].get(k) in (None, f.get(k)) for k in ANCHOR)]
+    # A renamed mention can recover only a unique checked source anchor.
+    # Require the same document, exact reading, unit and qualifiers. Never
+    # transfer a value, a semantic label or a quote across representations.
+    for name, fact in current.items():
+        if not fact.get('concept') or fact.get('kind')!='literal' or any(fact.get(k) is not None for k in ANCHOR):
+            continue
+        key = property_identity(fact)
+        matches = [f for f in base['facts'] if f.get('kind')=='literal' and f.get('concept')
+                   and same_property(property_identity(f), key)
+                   and all(canonical(f.get(k))==canonical(fact.get(k))
+                           for k in ('document_id','value','unit','polarity','revision'))]
+        if len(matches)==1 and not any(f['name']==name for f in clean['facts']):
+            previous = matches[0]
+            clean['facts'].append({**fact, **{k:previous[k] for k in ANCHOR if k in previous}})
+            audit.setdefault('source_aliases', {})[name]=previous['name']
     if proposal.get('reinterpretation') is True:
         # Never populate a new interpretation from old signature defaults.
         for goal in clean['goals']:
-            for key in ('subject','predicate','value','unit','kind','requested_unit'):
+            for key in ('subject','predicate','value','unit','kind','requested_unit','concept','event'):
                 goal.pop(key, None)
     result = preserve(clean, proposal, audit)
     for pos, goal in enumerate(result['goals'], 1):
@@ -228,6 +244,10 @@ def same_frozen_goals(before, after, registry):
     for old, new in zip(before, after):
         if canonical(old) == canonical(new):
             continue
+        if same_property(old,new) and same_role(old,new):
+            new = {**new,'predicate':old['predicate']}
+            if canonical(old)==canonical(new):
+                continue
         if canonical({**new, 'unit':old.get('unit')}) != canonical(old):
             return False
         try:

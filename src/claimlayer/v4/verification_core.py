@@ -24,6 +24,7 @@ from .confidence import compute_verification_confidence, goal_confidence_interva
 
 from .proof_search import backward_slice, proof_verdict
 from .obligations import check_condition, presence_signature
+from .semantic_identity import check_observation, same_property, same_role
 from .quantities import measurement_witness
 from .precision import rational, node_value, compare_display, display, measurement_groups
 
@@ -94,8 +95,8 @@ def _norm_conditions(items: Any) -> list[dict[str, Any]]:
     return [dict(c) if isinstance(c, Mapping) else {'condition': str(c).strip()} for c in (items or ()) if isinstance(c, Mapping) or (isinstance(c, str) and c.strip())]
 
 
-def _signature(node):
-    return (node.subject,node.predicate,canonical(node.scope),canonical(node.conditions))
+def _signature(node, predicate):
+    return (node.subject, predicate, canonical(node.scope), canonical(node.conditions))
 
 
 def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseSet, plan: DerivationPlan,
@@ -385,7 +386,11 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                 row['missing_premises'].append(dict(role='count_scope_or_convention',description='Source is truncated or newline convention is ambiguous'))
         if spec.name == 'is_present':
             try:
-                signature = presence_signature(records.get(pids[0], {}))
+                literal = records.get(pids[0], {})
+                signature = presence_signature(literal)
+                check_observation(goal, literal)
+                if same_property(goal, literal) and goal['predicate'].startswith('present:'):
+                    signature['predicate'] = goal['predicate']
                 if (st['conclusion_id'] != gp.get('conclusion_id')
                         or type(goal['value']) is not bool or goal['polarity'] != 1
                         or goal.get('unit') is not None
@@ -393,10 +398,12 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                                for k, val in signature.items())):
                     raise ValueError('Presence must be the final positive field proposition')
                 row['availability'] = measurement_witness(records[pids[0]], goal.get('requested_unit'), registry)
+                if literal.get('semantic_id'):
+                    row['availability']['semantic_id'] = literal['semantic_id']
                 output = signature
             except ValueError as exc:
                 bad('INVALID_PRESENCE_SIGNATURE', str(exc), step_id=sid, field='output',
-                    required_change='Use present:<field> on the literal entity, value false for absence, polarity 1, unit=null. Put the desired unit in goal.requested_unit. Check is_present directly on the literal in its source unit with predicate=<field>. Leave unobserved evidence open.')
+                    required_change='For a presence goal, declare the same concept, entity and event on the cited literal and goal. Set witness to the literal name, steps=[], unit=null and requested_unit to the desired measurement unit. Leave unobserved evidence open.')
                 row['derivation_status']='invalid'
                 return
         elif str(output.get('predicate','')).startswith('present:'):
@@ -444,7 +451,21 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         return
     row['conclusion']=dict(claim_id=cid,subject=conc.subject,predicate=conc.predicate,value=conc.value,unit=conc.unit,
                            scope=conc.scope,conditions=list(conc.conditions),polarity=conc.polarity,revision=sem[cid])
-    if _signature(conc)!=(goal['subject'],goal['predicate'],canonical(goal['scope']),canonical(_norm_conditions(goal['conditions']))) or not _revision_ok(sem[cid],goal['revision']):
+    if goal.get('semantic_id'):
+        row['conclusion'].update({k:goal[k] for k in ('concept','event','semantic_id')})
+    # A direct reference or a single conversion must preserve the observation.
+    if len(ordered)==1 and spec.name in ('identity','unit_conversion') and len(pids)==1:
+        literal = records.get(pids[0], {})
+        if literal.get('kind') in ('literal','interpreted'):
+            check_observation(goal, literal)
+            if not same_role(goal, literal):
+                raise ValueError('Presence and field value are distinct obligations')
+            if same_property(goal, literal) and spec.name=='identity' and conc.predicate != goal['predicate']:
+                row['assumptions'].append('model_declared_property_equivalence')
+                row['conclusion']['source_predicate'] = conc.predicate
+                row['conclusion']['predicate'] = goal['predicate']
+    actual = _signature(conc, row['conclusion']['predicate'])
+    if actual!=(goal['subject'],goal['predicate'],canonical(goal['scope']),canonical(_norm_conditions(goal['conditions']))) or not _revision_ok(sem[cid],goal['revision']):
         mismatched_fields={}
         if conc.subject!=goal['subject']:
             mismatched_fields['subject']=dict(expected_goal=goal['subject'],computed_output=conc.subject)

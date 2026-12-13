@@ -246,6 +246,11 @@ class ClaimVerifier:
                                 'Preserve frozen_goals exactly. For a corrected interpretation use reinterpretation=true with complete goals.',
                                 'interpretation',
                             )
+                        elif canonical(candidate.payload['goals']) != canonical(task.payload['goals']):
+                            event['equivalent_goal_labels']=True
+                            event['invalidated_artifacts']=[a.artifact_id for a in (task,premises,plan,verification) if a is not None]
+                            task=candidate
+                            premises=plan=verification=None
                 else:
                     if raw_task is None:
                         raise ContractError(

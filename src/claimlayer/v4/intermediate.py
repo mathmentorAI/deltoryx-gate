@@ -6,6 +6,7 @@ import re
 from graphlib import CycleError, TopologicalSorter
 
 from .contracts import ContractError
+from .semantic_identity import presence_step
 from .reconstruction import EXPRESSION_PRIMITIVES
 
 VERSION = 'named-proof-1'
@@ -136,7 +137,7 @@ def compile_named(raw, context):
         if not isinstance(entry,dict) or 'goal_id' in entry:
             fail('Expected goal object without internal IDs')
         gid = f'g{pos}'
-        goal = {k:v for k,v in entry.items() if k not in ('steps','missing','direct')}
+        goal = {k:v for k,v in entry.items() if k not in ('steps','missing','direct','witness')}
         goal['goal_id'] = gid
         if len(raw['goals'])==1:
             goal.setdefault('original_quote',context['original_claim'])
@@ -146,6 +147,12 @@ def compile_named(raw, context):
             fail(f'{gid}: step name shadows a source fact')
         missing = sequence(entry.get('missing',[]))
         direct = entry.get('direct')
+        witness = entry.get('witness')
+        if witness is not None:
+            if direct or steps or missing:
+                fail('A witness replaces the entire presence path')
+            step_name, step = presence_step(witness, goal, index(raw['facts']))
+            steps = {step_name:step}
         if direct:
             if steps or symbol(direct) not in names:
                 fail('Direct reference must be a single source fact without steps')

@@ -1,5 +1,6 @@
 """Cross-turn obligations. Prior results constrain a correction but never prove it."""
 from ..semantic.models import digest
+from .semantic_identity import same_field, same_role, same_property
 from .quantities import equal_quantities
 from .contracts import ContextBundle, GateResult
 from ._formal_utils import _value_kind, _values_match
@@ -52,6 +53,8 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
             target = g['target']
             base = dict(turn=turn-1, subject=target['subject'], predicate=target['predicate'],
                         scope=target['scope'], conditions=target['conditions'], revision=target['revision'])
+            if target.get('semantic_id'):
+                base.update({k:target[k] for k in ('semantic_id','concept','event')})
             if g.get('conclusion') and g['derivation_status']=='valid':
                 if earlier['response_kind']=='answer':
                     prior.append(dict(base,kind='result',derived=g['conclusion']))
@@ -75,7 +78,7 @@ def reminders(cp):
         return {}
     # Do not expose earlier calculations, assertions, plans or proof verdicts.
     return {'objective':state['objective'], 'response_kind':state['response_kind'],
-            'prior_obligations':[{k:v for k,v in item.items() if k not in ('derived','evidence','observed')}
+            'prior_obligations':[{k:v for k,v in item.items() if k not in ('derived','evidence','observed','semantic_id')}
                                  for item in state['prior']]}
 
 
@@ -116,11 +119,14 @@ def progress(state, vp, review, registry):
             ok = (slot not in used_results and all(old[k]==new[k] for k in ('conditions','scope','revision','polarity'))
                   and bool(old['unit'])==bool(new['unit'])
                   and _values_match(old['value'],old['unit'],new['value'],new['unit'],registry))
+            ok = ok and same_field(old,new) and same_role(old,new)
             if ok and _value_kind(old['value']) == 'number':
                 ok = equal_quantities(old, new, registry)
             used_results.add(slot)
         elif item['kind'] in ('witness','gap') and ref in facts:
             ok = facts[ref]['value'] is not None
+            if item.get('semantic_id') and (item['kind']=='witness' or item['predicate'].startswith('present:')):
+                ok = ok and item['semantic_id']==facts[ref].get('semantic_id')
             if item['kind']=='witness':
                 a, b = item['evidence'], facts[ref]['evidence']
                 observed = item['observed']
@@ -132,7 +138,7 @@ def progress(state, vp, review, registry):
                       and item['subject']==fact['entity'] and item['scope']==fact['scope']
                       and item['conditions']==fact['conditions'] and item['revision']==fact['revision_mode']
                       and a['document_id']==b['document_id'] and a['revision']==b['revision']
-                      and max(a['start'],b['start']) < min(a['end'],b['end']))
+                      and (same_property(item,fact) or max(a['start'],b['start']) < min(a['end'],b['end'])))
         checks.append(dict(obligation_id=oid,kind=item['kind'],current_id=ref,
                            status='rechecked' if ok else 'open'))
     complete = (state['response_kind']=='answer' and vp['derivation_status']=='valid'

@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-28`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-29`.
 
 ## Python Usage
 
@@ -234,7 +234,7 @@ Read decision.payload.objective_progress alongside the formal comparison. A refu
 - The decision records response_status and discrepancies independently of action authorization. The pilot asks for one source-based reconciliation. A refuted second answer is marked hold_refuted_revision for human review and remains the scored solver response. The recomputation is never substituted automatically.
 
 
-The source_rule_review_v6 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
+The source_rule_review_v7 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
 
 1. The planner names missing evidence with a description. Compatible predicate and field labels are retained. The verifier checks cited premises even when absent from operands.
 2. Steps declare an applicability array. Each guard binds a cited fact_id to an operator (eq, ne, gt, ge, lt, le), value and matching unit. A checked selector contributes to the result grade. Use an empty array for unconditional rules or branches evaluated inside the expression.
@@ -263,3 +263,11 @@ Use a unit-neutral field name X for a Boolean presence goal. Set predicate to `p
 Read `verification.payload.goals[].availability` for the status. A grounded literal with no requested unit yields `present`. Verified measurements yield `present_equivalent` for a factor of one and `present_convertible` otherwise. The record includes source ID, observed value and unit, requested unit, exact factor, exact ratio and displayed result. Inferred units do not establish a requested conversion. A missing witness leaves an unresolved obligation. An invalid mapping is unverified. Check the semantic review and decision before using any witness.
 
 Publication compares registered numeric quantities in one dimension using exact rational factors. Both original labels stay in the proofs. Unregistered units, different dimensions, and one-sided units fail closed. The physical registry separates mmol/L from mEq/L. For context-dependent conversions, cite the source rule with its applicability and express the numeric relationship as a typed formula. Such rules never become global aliases.
+
+### Semantic identity
+
+The model can declare a stable, unit-neutral `concept` on observations and goals. Gate generates `semantic_id` from the concept, entity, event, revision mode, scope, conditions and relational qualifiers. It excludes local names, predicates, units, readings and source spans. The identifier denotes a property within the current context. It neither equates two readings nor certifies the model's interpretation. Never supply an internal identifier in a proposal. Rule quotes do not act as observations.
+
+For a Boolean presence goal use `present:<label>`, a matching concept, optional requested_unit and a `witness` containing the local name of one literal. Leave steps and missing empty. Gate compiles the reference to is_present and checks binding, polarity, scope and conversion. Without an explicit concept the exact predicate contract still applies. Unknown or conflicting references fail closed. Never infer identity by stripping units from text.
+
+Validated source anchors may follow a renamed literal only when the property, document, value, unit, polarity and revision are unchanged and the match is unique. Rebinding and verification remain mandatory. Cross-turn witness links require a fresh source check, exact equivalent values and the same document revision. Explicitly matched properties can appear in different spans. The semantic reviewer receives the concepts, events and original labels to check the mapping.

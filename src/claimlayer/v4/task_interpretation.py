@@ -3,6 +3,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 import re
+from .semantic_identity import property_identity
 from .contracts import ContextBundle, TaskSpec, ContractError
 from .fidelity import _extract_typed_v4_quantity_details, base_quantities_equivalent
 from .reconstruction import content_tokens
@@ -214,6 +215,10 @@ def capture_task(
             requested = (unit_registry or PHYSICAL_UNITS).lookup(requested).name
         goals.append({k:g.get(k,default) for k,default in dict(goal_id=None,subject=None,predicate=None,value=None,
                       unit=None,polarity=1,revision='source',scope={},conditions=[],kind=kind,original_quote=None).items()})
+        try:
+            goals[-1].update(property_identity(g, goal=True))
+        except ValueError as exc:
+            raise ContractError('INVALID_SEMANTIC_IDENTITY',str(exc),'interpretation') from exc
         if requested is not None:
             goals[-1]['requested_unit'] = requested
     return TaskSpec.create(dict(goals=goals,ambiguities=raw.get('ambiguities',[]),

@@ -219,6 +219,12 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     active_iv=vp.get('empirical_confidence_interval') or vp.get('confidence_interval')
     disposition='INFORM';authorized=False;scope='report';escalation_category=None
     dependencies_current=verification.depends_on(context) and (task is None or verification.depends_on(task))
+    state=context.payload.get('continuity')
+    progress=vp.get('objective_progress')
+    if state and not progress:
+        progress=dict(key=state['key'],turn=state['turn'],status='open',answer_goals=[],
+                      checks=[dict(obligation_id=i['obligation_id'],kind=i['kind'],status='open',current_id=None)
+                              for i in state['prior']])
     if not dependencies_current:
         disposition='ESCALATE';escalation_category='stale_snapshot';reasons.append('VERIFICATION_SNAPSHOT_NOT_CURRENT')
     elif infrastructure:
@@ -237,6 +243,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
             disposition='ESCALATE';escalation_category='insufficient_evidence';reasons.append('INSUFFICIENT_EVIDENCE_IN_CORPUS')
     elif vp['derivation_status']!='valid':
         disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
+    elif state and progress['status']!='fulfilled' and all(g['formal_comparison']=='satisfied' for g in goals):
+        disposition='ESCALATE';escalation_category='objective_unresolved';reasons.append('OPEN_PROOF_OBLIGATIONS')
     elif action_policy is None:
         threshold_breaches=[]
         if active_iv is not None:
@@ -318,6 +326,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
             payload['response_status'] = 'refuted'
         elif all(g['formal_comparison']=='satisfied' for g in goals):
             payload['response_status'] = 'supported_goals'
+    if state:
+        payload['objective_progress']=progress
     payload['unit_interpretations'] = interpretations
     if interpretations:
         payload['human_summary'] += " Unidades interpretadas por el modelo: " + ", ".join(interpretations) + "."

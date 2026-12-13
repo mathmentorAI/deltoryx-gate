@@ -7,6 +7,7 @@ from typing import Any
 from ..semantic.models import canonical, digest
 from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
+from .continuity import bind_objective, progress
 from .obligations import review_findings, REVIEW_MODE, review_payload
 from .task_interpretation import capture_task
 from .premise_builder import build_premises
@@ -75,9 +76,11 @@ class ClaimVerifier:
         self.max_retries,self.unit_profile=max_retries,unit_profile
         self.action_policy=action_policy
 
-    def verify(self,sources,claim,*,as_of=None,context=None,operation=None):
+    def verify(self,sources,claim,*,as_of=None,context=None,operation=None,objective=None,response_kind=None,previous_result=None):
         started=time.monotonic();bundle=build_context(sources,claim,context=context,as_of=as_of)
         profile,label,unit_fp=_resolve_derivation_profile(self.domain_profile,self.unit_profile,claim,documents(bundle))
+        bundle=bind_objective(bundle,objective,response_kind,previous_result,unit_fp)
+        continuity=bundle.payload.get('continuity')
         active_model = getattr(self.planner, 'model', None)
         if self.enforce_capacity and hasattr(active_model, 'max_tokens'):
             source_rows = bundle.payload.get('sources') or []
@@ -269,7 +272,15 @@ class ClaimVerifier:
                     event['planning_latency_ms']+=round(review.latency_ms,3)
                     infrastructure=review.error_kind=='provider_error'
                     try:
-                        findings=review_findings(review.proposal,bundle.payload["sources"]) if review.ok else None
+                        proposal=review.proposal
+                        if continuity and review.ok:
+                            if not isinstance(proposal,dict) or set(proposal)!={'issues','answer_goals','links'}:
+                                raise ValueError('Missing objective review fields')
+                            findings=review_findings({'issues':proposal['issues']},bundle.payload['sources'])
+                            if not findings:
+                                vp['objective_progress']=progress(continuity,vp,proposal,profile.effective_unit_registry())
+                        else:
+                            findings=review_findings(proposal,bundle.payload["sources"]) if review.ok else None
                     except ValueError:
                         findings=None
                     if findings is None:
@@ -352,7 +363,7 @@ class ClaimVerifier:
         return GateResult(bundle,task,premises,plan,verification,decision,canonical(trace))
 
 
-def verify_claim(sources,claim,*,model=None,planner=None,catalog=DEFAULT_OPERATION_CATALOG,
+def verify_claim(sources,claim,*,objective=None,response_kind=None,previous_result=None,model=None,planner=None,catalog=DEFAULT_OPERATION_CATALOG,
                  domain_profile=None,verifier_registry=None,as_of=None,max_retries=DEFAULT_PLANNER_MAX_RETRIES,unit_profile='auto',
                  count_definitions=None,context=None,operation=None,action_policy=None,
                  repair_model=None,repair_planner=None,structured_output:bool=True,synthesis_mode:str='single',
@@ -370,7 +381,8 @@ def verify_claim(sources,claim,*,model=None,planner=None,catalog=DEFAULT_OPERATI
                          enforce_capacity=enforce_capacity,
                          min_confidence_lower=min_confidence_lower,
                          max_uncertainty_width=max_uncertainty_width).verify(
-                             sources,claim,as_of=as_of,context=context,operation=operation)
+                             sources,claim,as_of=as_of,context=context,operation=operation,
+                             objective=objective,response_kind=response_kind,previous_result=previous_result)
 
 
 def infrastructure_result(sources, claim, issue, *, context=None, as_of=None):

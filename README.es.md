@@ -4,11 +4,11 @@
 
 Biblioteca de verificación por seis capas. Contrato público único: `gate-layers-1`.
 
-La LLM interpreta una afirmación y sintetiza una derivación nueva a partir de sus fuentes (catálogo mínimo de 19 operaciones deterministas más expresiones cerradas generadas en tiempo real en `proposed_operations`, bajo el prompt `gate-layers-planner-21` con salida estricta `json_schema`). El núcleo contrasta de forma determinista referencias, tipos, unidades, condiciones y operaciones, y calcula intervalos formales `[0, 1]` con calibración estadística opcional Wilson 95 %. La política de aplicación (`policy-3`) evalúa umbrales configurables de escalado humano (`min_confidence_lower`, `max_uncertainty_width`) y permisos; el comportamiento predeterminado es informativo (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) y no autoriza acciones.
+La LLM interpreta una afirmación y sintetiza una derivación nueva a partir de sus fuentes (catálogo mínimo de 19 operaciones deterministas más expresiones cerradas generadas en tiempo real en `proposed_operations`, bajo el prompt `gate-layers-planner-22` con salida estricta `json_schema`). El núcleo contrasta de forma determinista referencias, tipos, unidades, condiciones y operaciones, y calcula intervalos formales `[0, 1]` con calibración estadística opcional Wilson 95 %. La política de aplicación (`policy-3`) evalúa umbrales configurables de escalado humano (`min_confidence_lower`, `max_uncertainty_width`) y permisos; el comportamiento predeterminado es informativo (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) y no autoriza acciones.
 
 Gate registra por separado la procedencia del valor y de la unidad. Las unidades inferidas limitan el grado a E. En modo `single`, el modelo puede reparar premisas y pasos por identificador. El núcleo vuelve a verificar toda la derivación.
 
-Planner 21 vincula la presencia al campo observado, ordena las variables locales por dependencia y registra las discrepancias que siguen abiertas tras una corrección.
+Planner 22 permite enlazar verificaciones en Python. Conserva la pregunta original, comprueba los resultados y requisitos anteriores con una derivación nueva y registra las obligaciones pendientes.
 
 Gate reconstruye cada afirmación hacia atrás hasta las premisas y reglas citadas y ejecuta la derivación hacia delante. Los recibos distinguen resultados condicionales, evidencia pendiente e intentos de demostración fallidos.
 
@@ -16,7 +16,7 @@ Gate reconstruye cada afirmación hacia atrás hasta las premisas y reglas citad
 
 - **Capa 2 (`task_interpretation.py`)**: captura objetivos estructurados y calcula `claim_coverage` mecánico, considerando cubiertos los tramos de ubicación pura ya representados en `goal.scope`.
 - **Capa 3 (`premise_grounding.py`)**: distingue `quote`, `diff_presence`, `literal` e `interpreted`, aplica procedencia propia del documento y propaga encabezados de bloque terminados en dos puntos (`event_source_overlap`) a los elementos de lista de la misma fuente.
-- **Capa 4 (`plan_synthesis.py`)**: el prompt activo `gate-layers-planner-21` preserva el orden causal del esquema JSON, permite reparación con `frozen_task` sin retranscripción manual, refuerza la preservación de revisión en `identity` y admite síntesis `single` o `decomposed` más `repair_model` escalado opcional.
+- **Capa 4 (`plan_synthesis.py`)**: el prompt activo `gate-layers-planner-22` preserva el orden causal del esquema JSON, permite reparación con `frozen_task` sin retranscripción manual, refuerza la preservación de revisión en `identity` y admite síntesis `single` o `decomposed` más `repair_model` escalado opcional.
 - **Capa 5 (`verification_core.py`, `confidence.py`)**: recalcula derivaciones con aritmética exacta `Decimal`, admite compatibilidad dimensional anualizada (`currency:X` frente a `currency_rate:X/year` registrada como `annual_period_currency_unit_assumed`), adjunta supuestos explícitos de modelado financiero y calcula cotas formales `[0, 1]` más calibración empírica opcional Wilson 95 %.
 - **Asesor de capacidad y UX *fail-fast* BYOK (`capacity.py`, `doctor.py`, `orchestration.py`, `decision_policy.py`)**:
   - `assess_capacity_envelope` evalúa volumen del corpus, `max_source_chars`, `max_tokens`, timeouts, concurrencia y `reasoning_effort` antes de gastar llamadas al modelo.

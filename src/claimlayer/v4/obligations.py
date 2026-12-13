@@ -1,6 +1,7 @@
-"""Planner 21 contracts for evidence gaps, branch selection and semantic review."""
+"""Planner 22 contracts for evidence gaps, branch selection and semantic review."""
 from decimal import Decimal
 from .contracts import ContractError
+from .continuity import reminders
 
 INTERNAL_GAPS = {'derivation','unexecuted_model_assertion','pending_formal_obligations','formal_obligation'}
 
@@ -59,7 +60,7 @@ def presence_signature(record):
                 revision=record['revision_mode'], conditions=record['conditions'], scope=record['scope'])
 
 
-REVIEW_MODE = 'source_rule_review_v2'
+REVIEW_MODE = 'source_rule_review_v3'
 REVIEW_KINDS = ['source_mapping', 'rule_mapping', 'missing_selector', 'unit_mapping', 'scope']
 REVIEW_FIELDS = ['kind', 'field', 'document_id', 'quote', 'description']
 
@@ -86,7 +87,7 @@ def review_payload(context, task, premises, plan):
                   for op in (plan.get('proposed_operations') or [])]
     facts = [select(f, 'claim_id kind entity subject predicate value unit polarity conditions scope evidence grade unit_provenance')
              for f in premises['admitted']]
-    return dict(sources=context['sources'], questions=goals, facts=facts,
+    return dict(**reminders(context), sources=context['sources'], questions=goals, facts=facts,
                 paths=paths, operations=operations)
 
 

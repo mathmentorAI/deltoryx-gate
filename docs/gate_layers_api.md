@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-25`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-26`.
 
 ## Python Usage
 
@@ -244,6 +244,6 @@ Inspect trace.attempts[].review for responses and usage. Attempt usage includes 
 
 ### Repair continuity
 
-Within one verification, the planner retains an addressable named proposal even after a compilation error. Each subsequent named attempt records the base digest, restored fields and, when available, candidate digest in `trace.attempts[].repair_contract`. The unmodified provider proposal remains in `raw_proposal`. Read `effective_proposal` when present, then `merged_proposal`, then `raw_proposal` for the actual compiler input. A missing unit supplied by the model next to the identical numeric token in the assertion can complete an otherwise frozen goal (`unit_completion`). Gate invalidates dependent artifacts and verifies the candidate again.
+Each named synthesis attempt records `validation_state`. The proposed digest identifies the compiler input (effective, merged or raw proposal in that order). The validated snapshot contains captured goal signatures, literal or quote bindings independently checked by the core, and rule links from verified steps. Rejected codes refer to the full issues in the same attempt. An uncaptured task cannot supply defaults. Semantic objections invalidate the snapshot. Capturing a signature establishes its structure, not the truth of the assertion.
 
-Facts are matched by name and observation identity. A changed observation must supply its own source. Ordinary repairs retain per-goal rule citations, applicability checks, assumptions and unresolved gaps. Replacing obligations requires explicit reinterpretation and a new review. Cross-turn objective links remain independent of this attempt-local state. Symbol matching cannot establish semantic equivalence of renamed facts or detect every omitted qualification.
+Only the snapshot can supply missing fields. An observation must keep its identity to inherit a source anchor or unit. A patch explicitly names reusable source facts in `reuse_facts` and supplies all goals again. Computations, assumptions, inferred units and gaps require fresh submission. Validated rule links must be resubmitted or explicitly reinterpreted. The receiver checks the whole candidate again. `repair_contract.base_digest` identifies the snapshot, and `candidate_digest` identifies the resulting proposal. A malformed attempt cannot replace the last checked snapshot. A fresh escalation starts without inheritance. Cross-turn objective links are independent of these attempt-local checks.

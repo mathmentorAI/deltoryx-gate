@@ -7,7 +7,7 @@ from typing import Any
 from ..semantic.models import canonical, digest
 from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
-from .repair import addressable, preserve, fills_units
+from .repair import validation_state, restore_validated, fills_units
 from .intermediate import compile_named, merge_named
 from .continuity import bind_objective, progress
 from .obligations import review_findings, REVIEW_MODE, review_payload
@@ -172,7 +172,7 @@ class ClaimVerifier:
             fresh_escalation=bool(escalated and self.allow_fresh_task_on_escalation)
             active_planner=self.repair_planner if escalated else self.planner
             repair_input=_repair_feedback(feedback)
-            allow_patch=(repair_base is not None and not fresh_escalation
+            allow_patch=(repair_base is not None and bool(repair_base["facts"]) and not fresh_escalation
                          and isinstance(active_planner, ClaimDerivationPlanner)
                          and active_planner.synthesis_mode=='single')
             if feedback and last_failure is not None and len(traces)>1:
@@ -180,13 +180,13 @@ class ClaimVerifier:
                     allow_patch=False
                     repair_input=[*(repair_input or []),dict(code='REPEATED_DEFECT',
                         required_change='Rebuild the complete proposal. Do not send a patch or repeat the failed representation.')]
-            if repair_base is not None and isinstance(active_planner, ClaimDerivationPlanner):
-                repair_input=dict(issues=repair_input,previous_proposal=repair_base,
+            if repair_base is not None and not fresh_escalation and isinstance(active_planner, ClaimDerivationPlanner):
+                repair_input=dict(issues=repair_input,validated=repair_base,
                                   allow_patch=allow_patch,base_digest=digest(repair_base),
                                   symbols=traces[-1].get('compilation',{}))
             call=active_planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
                                      repair_feedback=repair_input,
-                                     frozen_task=None if fresh_escalation else task)
+                                     frozen_task=None if fresh_escalation or isinstance(active_planner, ClaimDerivationPlanner) else task)
             producer={**dict(active_planner.identity),'attempt':attempt}
             event=dict(attempt=attempt,producer=producer,repair_diagnostics=_repair_feedback(feedback),usage=dict(call.usage),planning_latency_ms=round(call.latency_ms,3),
                        response_model=call.raw_model,raw_proposal=call.proposal,provider_response=call.provider_response,
@@ -223,15 +223,12 @@ class ClaimVerifier:
                 named = isinstance(active_planner,ClaimDerivationPlanner)
                 if named:
                     named_source=raw
-                    if repair_base is not None:
+                    if repair_base is not None and not fresh_escalation:
                         audit=event['repair_contract']=dict(base_digest=digest(repair_base))
-                        named_source=preserve(repair_base,raw,audit)
+                        named_source=restore_validated(repair_base,raw,audit)
                         audit['candidate_digest']=digest(named_source)
                         if audit['restored']:
                             event['effective_proposal']=named_source
-                    elif addressable(raw,bundle.payload['original_claim']):
-                        # Save names before graph compilation can fail. No proof is reused.
-                        repair_base=raw
                     raw, event['compilation']=compile_named(named_source,bundle.payload)
                 raw_task = raw.get('task')
                 eff_unit_reg = profile.effective_unit_registry()
@@ -243,7 +240,6 @@ class ClaimVerifier:
                             event['invalidated_artifacts']=[a.artifact_id for a in (task,premises,plan,verification) if a is not None]
                             task=candidate
                             premises=plan=verification=None
-                            repair_base=named_source
                         elif canonical(candidate.payload.get('goals')) != canonical(task.payload.get('goals')):
                             raise ContractError(
                                 'TASK_CHANGED_IN_REPAIR',
@@ -265,7 +261,6 @@ class ClaimVerifier:
                         task = candidate; premises = plan = verification = None
                     elif task is None:
                         task = candidate
-                repair_base=named_source if named else None
                 premises=build_premises(raw.get('premises'),bundle,task,profile,producer)
                 plan=capture_plan(raw,task,premises,producer)
                 verification=verify_derivation(bundle,task,premises,plan,profile=profile,catalog=self.catalog,
@@ -336,16 +331,22 @@ class ClaimVerifier:
                 event.update(status='rejected' if needs_repair else 'completed',
                              issues=issues,verification=verification.to_dict(),artifacts=dict(
                                  task=task.to_dict(),premises=premises.to_dict(),plan=plan.to_dict()))
+                if named:
+                    event['validation_state']=validation_state(event)
+                    repair_base=event['validation_state']['validated']
                 traces.append(event);feedback=issues
                 if infrastructure:
                     event['status']='provider_error'
                     feedback=[i for i in issues if i['stage']=='infrastructure']
                     break
                 if not needs_repair:break
-                repair_base=named_source if named else None
             except (ContractError,ValueError,TypeError,KeyError,IndexError) as exc:
                 issue=exc.to_dict() if isinstance(exc,ContractError) else problem('MALFORMED_PROPOSAL',str(exc),stage='planning',detected_by='layer_contracts',repair_owner='planning')
                 event.update(status='rejected',issues=[issue]);traces.append(event);feedback=[issue]
+                if isinstance(active_planner,ClaimDerivationPlanner):
+                    event['validation_state']=validation_state(event)
+                    # Contract rejection cannot promote any part of this proposal.
+                    # Keep only the prior independently checked snapshot.
                 # Never reuse a successful receipt after a later failed attempt.
                 verification=None
         if verification is None or infrastructure or traces[-1]['status']=='rejected' and 'verification' not in traces[-1]:

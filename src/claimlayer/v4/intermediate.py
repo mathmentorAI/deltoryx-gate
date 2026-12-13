@@ -224,23 +224,15 @@ def compile_named(raw, context):
 
 
 def merge_named(base, patch):
-    """Replace whole named facts or uniquely named steps. Topology changes need a full response."""
-    if set(patch)-{'patch','facts','steps'}:
-        fail('A patch accepts only facts and steps. Return a full proof to change goals.')
-    facts = index(patch.get('facts',[]))
-    steps = index(patch.get('steps',[]))
-    if not (facts or steps):
-        fail('Empty patch')
-    if facts.keys()-index(base['facts']).keys():
-        fail('Unknown fact in patch')
-    goals = base['goals']
-    for name in steps:
-        if sum(name in index(g.get('steps',[])) for g in goals)!=1:
-            fail(f'Unknown or ambiguous step {name}. Return a full proof.')
-    for goal in goals:
-        for original in goal.get('steps',[]):
-            change = steps.get(original['name'])
-            if change and any(original.get(k) and k in change and not change.get(k) for k in ('applicability','rule_sources')):
-                fail('Removing selectors or rule citations requires a full proof')
-    return {**base, 'reinterpretation':False, 'facts':[facts.get(f['name'],f) for f in base['facts']],
-            'goals':[{**g,'steps':[steps.get(s['name'],s) for s in g.get('steps',[])]} for g in goals]}
+    """An explicit patch may reference only previously checked source facts."""
+    if set(patch)-{'patch','reuse_facts','facts','goals','assumptions','ambiguities','reinterpretation'}:
+        fail('A repair patch requires complete goals and a list of validated fact names')
+    available = index(base['facts'])
+    names = [symbol(n) for n in sequence(patch.get('reuse_facts'))]
+    if not names or len(set(names)) != len(names) or set(names)-available.keys():
+        fail('Only unique validated fact names may be reused')
+    supplied = index(patch.get('facts', []))
+    if set(names) & supplied.keys():
+        fail('A reused fact cannot also be supplied')
+    return {**{k:v for k,v in patch.items() if k not in ('patch','reuse_facts')},
+            'facts':[available[n] for n in names]+list(supplied.values())}

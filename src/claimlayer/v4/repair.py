@@ -1,7 +1,7 @@
 """Preserve named proof obligations within one verify_claim invocation."""
 from copy import deepcopy
 
-from ..semantic.models import canonical
+from ..semantic.models import canonical, digest
 from .contracts import ContractError
 from .intermediate import index, sequence
 
@@ -12,20 +12,6 @@ SIGNATURE = ('subject', 'predicate', 'value', 'unit', 'original_quote', 'scope',
 
 def reject(message):
     raise ContractError('REPAIR_OBLIGATION_CHANGED', message, 'planning')
-
-
-def addressable(raw, claim):
-    """Even a graph that failed compilation may have unambiguous node names."""
-    try:
-        index(raw.get('facts'))
-        goals = sequence(raw.get('goals'), 64)
-        for goal in goals:
-            if goal.get('original_quote') and goal['original_quote'] not in claim:
-                return False
-            index(goal.get('steps', []))
-        return bool(goals)
-    except (ContractError, AttributeError, TypeError):
-        return False
 
 
 def inherit(old, new, fields, path, restored):
@@ -140,3 +126,96 @@ def fills_units(old_goals, new_goals):
             return False
         changed = True
     return changed
+
+
+def validation_state(event):
+    """Promote only actual contract outputs, never a provider's validation labels.
+
+    Goal validation here means signature capture, not truth. Source validation
+    covers explicit literal bindings. Computations must be submitted anew.
+    """
+    artifacts = event.get('artifacts', {})
+    verification = event.get('verification', {}).get('payload', {})
+    proposal = event.get('effective_proposal', event.get('merged_proposal', event['raw_proposal']))
+    issues = event.get('issues', [])
+    state = dict(proposed=digest(proposal), validated=None,
+                 rejected=[i['code'] for i in issues if i.get('code') != 'UNCOVERED_CLAIM_SPANS'])
+    if not artifacts or verification.get('semantic_review') in ('failed', 'flagged'):
+        return state
+    if any(code in state['rejected'] for code in (
+            'STALE_ARTIFACT_DEPENDENCY', 'PREMISE_ARTIFACT_MISMATCH', 'MEASUREMENT_GROUP_CONFLICT')):
+        return state
+
+    captured = artifacts['task']['payload']['goals']
+    rows = {r['goal_id']: r for r in verification['goals']}
+    goals = []
+    for goal in captured:
+        row = rows.get(goal['goal_id'], {})
+        signature = {k:deepcopy(goal[k]) for k in SIGNATURE if k in goal}
+        # A registered unit alone does not establish that the claim uses it.
+        if signature.get('unit') and (
+                any('goal_unit' in i for i in row.get('issues', []))
+                or not fills_units([{**signature, 'unit':None}], [signature])):
+            signature.pop('unit')
+        goals.append(signature)
+    bindings = {r['claim_id']: r for r in verification['evidence_checks']}
+    mapping = event['compilation']['facts']
+    admitted = {r['claim_id']:r for r in artifacts['premises']['payload']['admitted']}
+    facts = []
+    for item in proposal['facts']:
+        pid = mapping[item['name']]
+        rec = bindings.get(pid)
+        if not rec or rec != admitted.get(pid) or not rec.get('value_fixed_by_source'):
+            continue
+        if rec['kind'] not in ('literal', 'quote') or rec['unit_provenance'] not in ('none', 'explicit'):
+            continue
+        if item.get('measurement_group') or item.get('shared_unit_span'):
+            continue
+        if rec['kind']=='quote' and (item.get('unit') or item.get('value') not in (None, rec['value'])):
+            continue
+        # The model must restate semantic labels. Keep them only as identity
+        # constraints for a source anchor. Never carry unknown model fields.
+        fields = ('name','kind','entity','subject','predicate','value','unit','document_id',
+                  'revision','conditions','scope','event','direction','polarity',
+                  'revision_mode','anchor_reference',*ANCHOR)
+        facts.append({k:deepcopy(item[k]) for k in fields if k in item})
+    # Enforce already checked rule links as constraints, never by copying steps.
+    required = {}
+    for pos, entry in enumerate(proposal['goals'], 1):
+        gid = f'g{pos}'
+        checked = {r['step_id'] for r in rows.get(gid, {}).get('verified_steps', [])}
+        step_ids = event['compilation']['goals'][gid]['steps']
+        for step in entry.get('steps', []):
+            if step_ids[step['name']] in checked:
+                for key in ('rule_sources', 'applicability'):
+                    for value in step.get(key, []):
+                        required.setdefault(gid, []).append([key, deepcopy(value)])
+    state['validated'] = dict(goals=goals, facts=facts, required=required)
+    return state
+
+
+def restore_validated(base, proposal, audit):
+    """Only restore anchors for an unchanged observation and captured goal fields."""
+    clean = deepcopy(base)
+    current = index(proposal.get('facts'))
+    def identity(fact):
+        return canonical({k:v for k,v in fact.items() if k not in (*ANCHOR, 'unit')})
+    clean['facts'] = [f for f in clean['facts'] if f['name'] in current
+                      and identity(f) == identity(current[f['name']])
+                      and current[f['name']].get('unit') in (None, f.get('unit'))
+                      and all(current[f['name']].get(k) in (None, f.get(k)) for k in ANCHOR)]
+    if proposal.get('reinterpretation') is True:
+        # Never populate a new interpretation from old signature defaults.
+        for goal in clean['goals']:
+            for key in ('subject','predicate','value','unit','kind'):
+                goal.pop(key, None)
+    result = preserve(clean, proposal, audit)
+    for pos, goal in enumerate(result['goals'], 1):
+        required = base.get('required', {}).get(f'g{pos}', [])
+        current_links = obligations(goal)
+        for key, value in required:
+            if (key, canonical(value)) not in current_links:
+                if not audit['reinterpretation']:
+                    reject('Resubmit checked rule links or explicitly reinterpret the goal')
+                audit.setdefault('reconsidered', []).append([f'goal[{pos}]', key, value])
+    return result

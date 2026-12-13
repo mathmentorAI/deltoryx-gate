@@ -24,6 +24,7 @@ from .confidence import compute_verification_confidence, goal_confidence_interva
 
 from .proof_search import backward_slice, proof_verdict
 from .obligations import check_condition, presence_signature
+from .quantities import measurement_witness
 from .precision import rational, node_value, compare_display, display, measurement_groups
 
 CORE_VERSION='verification-core-3'
@@ -189,6 +190,9 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
         results.append(row)
     for row in results:
         row['proof_verdict'] = proof_verdict(row)
+        if row['target']['predicate'].startswith('present:') and row['derivation_status']!='valid':
+            row['availability'] = dict(status='unresolved' if row['proof_verdict']=='undetermined' else 'unverified',
+                                       requested_unit=row['target'].get('requested_unit'))
         if 'proof' in row:
             row['proof']['forward_steps'] = [s['step_id'] for s in row['verified_steps']]
             row['proof']['open_obligations'] = row['missing_premises']
@@ -388,10 +392,11 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                         or any(goal.get(k) != val or output.get(k, val) != val
                                for k, val in signature.items())):
                     raise ValueError('Presence must be the final positive field proposition')
+                row['availability'] = measurement_witness(records[pids[0]], goal.get('requested_unit'), registry)
                 output = signature
             except ValueError as exc:
                 bad('INVALID_PRESENCE_SIGNATURE', str(exc), step_id=sid, field='output',
-                    required_change='Use reinterpretation=true and a full task if needed. Use present:<literal predicate> on the literal entity, polarity 1 and value false for absence. Use output=null directly on the source field. Leave unobserved evidence open.')
+                    required_change='Use present:<field> on the literal entity, value false for absence, polarity 1, unit=null. Put the desired unit in goal.requested_unit. Check is_present directly on the literal in its source unit with predicate=<field>. Leave unobserved evidence open.')
                 row['derivation_status']='invalid'
                 return
         elif str(output.get('predicate','')).startswith('present:'):

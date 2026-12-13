@@ -7,7 +7,7 @@ from .intermediate import index, sequence
 
 ANCHOR = ('quote', 'line_start', 'line_end')
 SIGNATURE = ('subject', 'predicate', 'value', 'unit', 'original_quote', 'scope',
-             'conditions', 'polarity', 'revision', 'kind')
+             'conditions', 'polarity', 'revision', 'kind', 'requested_unit')
 
 
 def reject(message):
@@ -207,7 +207,7 @@ def restore_validated(base, proposal, audit):
     if proposal.get('reinterpretation') is True:
         # Never populate a new interpretation from old signature defaults.
         for goal in clean['goals']:
-            for key in ('subject','predicate','value','unit','kind'):
+            for key in ('subject','predicate','value','unit','kind','requested_unit'):
                 goal.pop(key, None)
     result = preserve(clean, proposal, audit)
     for pos, goal in enumerate(result['goals'], 1):
@@ -219,3 +219,20 @@ def restore_validated(base, proposal, audit):
                     reject('Resubmit checked rule links or explicitly reinterpret the goal')
                 audit.setdefault('reconsidered', []).append([f'goal[{pos}]', key, value])
     return result
+
+
+def same_frozen_goals(before, after, registry):
+    """Allow label aliases without changing a frozen value, scale or signature."""
+    if len(before) != len(after):
+        return False
+    for old, new in zip(before, after):
+        if canonical(old) == canonical(new):
+            continue
+        if canonical({**new, 'unit':old.get('unit')}) != canonical(old):
+            return False
+        try:
+            if registry.lookup(old.get('unit')).name != registry.lookup(new.get('unit')).name:
+                return False
+        except ValueError:
+            return False
+    return True

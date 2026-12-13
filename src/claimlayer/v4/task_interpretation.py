@@ -207,8 +207,15 @@ def capture_task(
         kind=g.get('kind','fact')
         if kind not in ('fact','behavior','policy','recommendation'):
             raise ContractError('INVALID_GOAL','Unsupported goal kind','interpretation')
+        requested = g.get('requested_unit')
+        if requested is not None:
+            if not g['predicate'].startswith('present:') or type(g['value']) is not bool or g.get('unit') is not None:
+                raise ContractError('INVALID_MEASUREMENT_REQUEST','requested_unit is reserved for Boolean presence goals','interpretation')
+            requested = (unit_registry or PHYSICAL_UNITS).lookup(requested).name
         goals.append({k:g.get(k,default) for k,default in dict(goal_id=None,subject=None,predicate=None,value=None,
                       unit=None,polarity=1,revision='source',scope={},conditions=[],kind=kind,original_quote=None).items()})
+        if requested is not None:
+            goals[-1]['requested_unit'] = requested
     return TaskSpec.create(dict(goals=goals,ambiguities=raw.get('ambiguities',[]),
                                 claim_coverage=claim_coverage(claim,goals),
                                 semantic_responsibility='model',semantic_review='not_assessed',

@@ -349,7 +349,8 @@ def test_physical_unit_profile_conversions_and_standard_fingerprint_stability() 
 
     meq_base, meq_unit = PHYSICAL_UNITS.to_base("139", "mEq/L", "test.na")
     mmol_base, mmol_unit = PHYSICAL_UNITS.to_base("139", "mmol/L", "test.na")
-    assert meq_unit == mmol_unit == "mEq/L"
+    assert meq_unit == "mEq/L" and mmol_unit == "mmol/L"
+    assert PHYSICAL_UNITS.lookup(meq_unit).dimension != PHYSICAL_UNITS.lookup(mmol_unit).dimension
     assert Decimal(meq_base) == Decimal(mmol_base)
 
     with pytest.raises(UnmappedProposal):

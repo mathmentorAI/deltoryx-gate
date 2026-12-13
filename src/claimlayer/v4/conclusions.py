@@ -1,33 +1,27 @@
 """Publish a source-relative conclusion only after two linked, fresh proofs."""
-from decimal import InvalidOperation
-from fractions import Fraction
 
 from ..semantic.models import canonical, digest
 from ._formal_utils import _value_kind
-from .precision import rational
+from .quantities import equal_quantities
+from .vocabulary import STANDARD_UNITS, normalize_date
 from .reconstruction import GRADES, weakest
-from .vocabulary import normalize_date
 
 
-def same_value(left, right):
+def same_value(left, right, registry=STANDARD_UNITS):
     """Equality for publication is stricter than the numeric comparison tolerance."""
-    if left.get('unit') != right.get('unit'):
-        return False
     a, b = left.get('value'), right.get('value')
     kind = _value_kind(a)
     if kind == 'null' or kind != _value_kind(b):
         return False
+    if kind == 'number':
+        return equal_quantities(left, right, registry)
+    if left.get('unit') is not None or right.get('unit') is not None:
+        return False
     try:
-        if kind == 'number':
-            def exact(item):
-                if item.get('exact_ratio'):
-                    return rational(Fraction(item['exact_ratio']))
-                return rational(item['value'])
-            return exact(left) == exact(right)
         if kind == 'date':
             return normalize_date(a) == normalize_date(b)
         return canonical(a) == canonical(b)
-    except (ValueError, InvalidOperation, ZeroDivisionError, OverflowError):
+    except ValueError:
         return False
 
 
@@ -74,7 +68,7 @@ def proof_record(context, verification, decision):
                       'applicability','conclusion_id','recomputed_value','recomputed_unit')} for s in steps])
 
 
-def offer_conclusion(previous, context, verification, decision):
+def offer_conclusion(previous, context, verification, decision, registry):
     """Previous evidence is inspected only at publication, never used to derive the answer."""
     if previous is None:
         return None, 'no_previous_turn'
@@ -93,9 +87,9 @@ def offer_conclusion(previous, context, verification, decision):
             or before['verification_digest'] == after['verification_digest']
             or not same_proposition(before['submitted'], after['submitted'])):
         return None, 'different_proposition_or_turn'
-    if not same_value(before['submitted'], after['submitted']):
+    if not same_value(before['submitted'], after['submitted'], registry):
         return None, 'submitted_answer_changed'
-    if not same_value(before['derived'], after['derived']):
+    if not same_value(before['derived'], after['derived'], registry):
         return None, 'derived_answer_changed'
     checks = decision['objective_progress']['checks']
     if (len(checks) != len(state['prior']) or not all(c['status']=='rechecked' for c in checks)

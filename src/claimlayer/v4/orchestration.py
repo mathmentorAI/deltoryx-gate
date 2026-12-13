@@ -7,7 +7,7 @@ from typing import Any
 from ..semantic.models import canonical, digest
 from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
-from .repair import validation_state, restore_validated, fills_units
+from .repair import validation_state, restore_validated, fills_units, same_frozen_goals
 from .intermediate import compile_named, merge_named
 from .continuity import bind_objective, progress
 from .obligations import review_findings, REVIEW_MODE, review_payload
@@ -240,7 +240,7 @@ class ClaimVerifier:
                             event['invalidated_artifacts']=[a.artifact_id for a in (task,premises,plan,verification) if a is not None]
                             task=candidate
                             premises=plan=verification=None
-                        elif canonical(candidate.payload.get('goals')) != canonical(task.payload.get('goals')):
+                        elif not same_frozen_goals(task.payload['goals'],candidate.payload['goals'],eff_unit_reg):
                             raise ContractError(
                                 'TASK_CHANGED_IN_REPAIR',
                                 'Preserve frozen_goals exactly. For a corrected interpretation use reinterpretation=true with complete goals.',
@@ -368,7 +368,8 @@ class ClaimVerifier:
         )
         if verification.payload.get('derivation_status') == 'not_run' and cap_fatal and not infrastructure:
             verification.payload['confidence_interval'] = vacuous_confidence_interval('capacity_limit')
-        decision=decide(bundle,task,verification,previous_result=previous_result,action_policy=self.action_policy,operation=operation,
+        decision=decide(bundle,task,verification,previous_result=previous_result,
+                        unit_registry=profile.effective_unit_registry(),action_policy=self.action_policy,operation=operation,
                         infrastructure=infrastructure,capacity_limit=cap_fatal,capacity_advisories=cap_advisories,
                         min_confidence_lower=self.min_confidence_lower,
                         max_uncertainty_width=self.max_uncertainty_width)

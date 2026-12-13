@@ -365,7 +365,9 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
     Unit('mL', 'volume_l', '0.001', ('milliliter', 'milliliters')),
     # Pressure & clinical laboratory/physical rates
     Unit('mmHg', 'pressure_mmhg', '1', ('mm hg',)),
-    Unit('mEq/L', 'molar_conc_meq_l', '1', ('mmol/L',)),
+    # A mapping between equivalents and amount needs a substance-specific rule.
+    Unit('mEq/L', 'molar_conc_meq_l'),
+    Unit('mmol/L', 'amount_conc_mmol_l'),
     Unit('mg/dL', 'mass_conc_mg_dl', '1', ('mg/100mL',)),
     Unit('g/dL', 'mass_conc_mg_dl', '1000', ()),
     Unit('g/L', 'mass_conc_mg_dl', '100', ()),

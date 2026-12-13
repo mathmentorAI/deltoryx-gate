@@ -5,6 +5,7 @@ import math
 from typing import Any, Mapping, Sequence
 from ..semantic.models import digest
 from .conclusions import offer_conclusion
+from .vocabulary import STANDARD_UNITS
 from .contracts import GateResult, ContextBundle, TaskSpec, VerificationReceipt, DecisionReceipt
 from .reconstruction import GRADES, grade_at_least
 
@@ -236,7 +237,7 @@ def answer_resolution(vp, disposition, progress, state):
 
 
 def decide(context: ContextBundle, task: TaskSpec | None, verification: VerificationReceipt, *,
-           previous_result: GateResult | None = None,
+           previous_result: GateResult | None = None, unit_registry=STANDARD_UNITS,
            action_policy: ActionPolicy | None = None, operation: Mapping[str,Any] | None = None,
            infrastructure: bool = False,
            capacity_limit: bool = False,
@@ -361,7 +362,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     if state:
         payload['objective_progress']=progress
     payload['answer_resolution']=answer_resolution(vp,disposition,progress,state)
-    conclusion, check = offer_conclusion(previous_result, context, verification, payload)
+    conclusion, check = offer_conclusion(previous_result, context, verification, payload, unit_registry)
     payload['gate_conclusion'] = conclusion
     payload['conclusion_check'] = check
     if conclusion:

@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-27`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-28`.
 
 ## Python Usage
 
@@ -234,7 +234,7 @@ Read decision.payload.objective_progress alongside the formal comparison. A refu
 - The decision records response_status and discrepancies independently of action authorization. The pilot asks for one source-based reconciliation. A refuted second answer is marked hold_refuted_revision for human review and remains the scored solver response. The recomputation is never substituted automatically.
 
 
-The source_rule_review_v5 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
+The source_rule_review_v6 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
 
 1. The planner names missing evidence with a description. Compatible predicate and field labels are retained. The verifier checks cited premises even when absent from operands.
 2. Steps declare an applicability array. Each guard binds a cited fact_id to an operator (eq, ne, gt, ge, lt, le), value and matching unit. A checked selector contributes to the result grade. Use an empty array for unconditional rules or branches evaluated inside the expression.
@@ -252,6 +252,14 @@ Only the snapshot can supply missing fields. An observation must keep its identi
 
 Use `verify_claim` with an objective (question and value_type), response_kind="answer", and the preceding live GateResult as previous_result when checking the revised assertion. Each verification builds a fresh plan from the sources. The publication check runs in the decision layer after verification. The planner and semantic reviewer receive no prior calculated answer.
 
-Read `decision.payload.gate_conclusion` for the separately attributed Gate answer. A null result is explained by `conclusion_check`. A `gate-conclusion-1` record requires two consecutive linked, fully covered, single-goal formal refutations without semantic objections, identical positive factual scope and repeated submitted value, an exact matching derived value in the same unit, and rechecked prior obligations. Rounding-only compatibility, incomplete proofs, a changed predicate, or unresolved links withhold publication. Numeric equality uses recorded rational values where available.
+Read `decision.payload.gate_conclusion` for the separately attributed Gate answer. A null result is explained by `conclusion_check`. A `gate-conclusion-1` record requires two consecutive linked, fully covered, single-goal formal refutations without semantic objections, identical positive factual scope and repeated submitted value, an exact matching derived value after registered unit conversion, and rechecked prior obligations. Rounding-only compatibility, incomplete proofs, a changed predicate, or unresolved links withhold publication. Numeric equality uses recorded rational values where available.
 
 The record includes both verification digests, evidence spans, executed steps, the weakest grade and combined assumptions. Follow each digest to the corresponding verification receipt and its parent plan for full expressions and parameters. The digest covers the canonical record excluding its own digest field. This is a consistency check, not a signature. Reproducibility is conditional on the sources and model interpretation. The original confidence interval remains about the submitted claim. The Gate answer requires review, grants no action permission, and leaves the submitted answer and its score intact.
+
+### Measurement availability and exact equivalence
+
+Use a unit-neutral field name X for a Boolean presence goal. Set predicate to `present:X`, goal unit to null and optional `requested_unit` to the required measurement unit. Cite a positive literal with predicate X, matching subject, revision, scope and conditions, in its original unit. Apply `is_present` directly to that literal. The reviewer checks that the observation describes the requested field and event. A matching dimension alone cannot identify the observation.
+
+Read `verification.payload.goals[].availability` for the status. A grounded literal with no requested unit yields `present`. Verified measurements yield `present_equivalent` for a factor of one and `present_convertible` otherwise. The record includes source ID, observed value and unit, requested unit, exact factor, exact ratio and displayed result. Inferred units do not establish a requested conversion. A missing witness leaves an unresolved obligation. An invalid mapping is unverified. Check the semantic review and decision before using any witness.
+
+Publication compares registered numeric quantities in one dimension using exact rational factors. Both original labels stay in the proofs. Unregistered units, different dimensions, and one-sided units fail closed. The physical registry separates mmol/L from mEq/L. For context-dependent conversions, cite the source rule with its applicability and express the numeric relationship as a typed formula. Such rules never become global aliases.

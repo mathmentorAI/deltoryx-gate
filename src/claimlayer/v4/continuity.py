@@ -1,7 +1,6 @@
 """Cross-turn obligations. Prior results constrain a correction but never prove it."""
 from ..semantic.models import digest
-from fractions import Fraction
-from .precision import rational
+from .quantities import equal_quantities
 from .contracts import ContextBundle, GateResult
 from ._formal_utils import _value_kind, _values_match
 
@@ -117,11 +116,8 @@ def progress(state, vp, review, registry):
             ok = (slot not in used_results and all(old[k]==new[k] for k in ('conditions','scope','revision','polarity'))
                   and bool(old['unit'])==bool(new['unit'])
                   and _values_match(old['value'],old['unit'],new['value'],new['unit'],registry))
-            if ok and old.get('exact_ratio') and new.get('exact_ratio'):
-                def base_value(q):
-                    scale = rational(registry.lookup(q['unit']).factor) if q['unit'] else 1
-                    return Fraction(q['exact_ratio'])*scale
-                ok = base_value(old)==base_value(new)
+            if ok and _value_kind(old['value']) == 'number':
+                ok = equal_quantities(old, new, registry)
             used_results.add(slot)
         elif item['kind'] in ('witness','gap') and ref in facts:
             ok = facts[ref]['value'] is not None
@@ -131,7 +127,10 @@ def progress(state, vp, review, registry):
                 fact = facts[ref]
                 ok = (ok and fact['kind']=='literal'
                       and bool(observed['unit'])==bool(fact['unit'])
-                      and _values_match(observed['value'],observed['unit'],fact['value'],fact['unit'],registry)
+                      and (equal_quantities(observed, fact, registry) if _value_kind(observed['value'])=='number'
+                           else _values_match(observed['value'],observed['unit'],fact['value'],fact['unit'],registry))
+                      and item['subject']==fact['entity'] and item['scope']==fact['scope']
+                      and item['conditions']==fact['conditions'] and item['revision']==fact['revision_mode']
                       and a['document_id']==b['document_id'] and a['revision']==b['revision']
                       and max(a['start'],b['start']) < min(a['end'],b['end']))
         checks.append(dict(obligation_id=oid,kind=item['kind'],current_id=ref,

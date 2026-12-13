@@ -8,7 +8,7 @@ from .planner import (
     build_derivation_planner_model, DEFAULT_PLANNER_BASE_URL, DEFAULT_PLANNER_MODEL,
     FAST_PLANNER_MODEL, DEFAULT_PLANNER_TIMEOUT, DEFAULT_PLANNER_ENABLE_THINKING,
     DEFAULT_PLANNER_MAX_TOKENS, DEFAULT_PLANNER_MAX_RETRIES, DERIVATION_PLANNER_PROMPT_VERSION,
-    build_derivation_plan_schema, build_planner_response_format,
+    build_named_schema, build_derivation_plan_schema, build_planner_response_format,
     build_planner_prompt, compact_catalog_for_planner,
 )
 from .decision_policy import ActionPolicy, decision_is_current
@@ -28,7 +28,7 @@ __all__ = [
     "build_derivation_planner_model", "DEFAULT_PLANNER_BASE_URL", "DEFAULT_PLANNER_MODEL",
     "FAST_PLANNER_MODEL", "DEFAULT_PLANNER_TIMEOUT", "DEFAULT_PLANNER_ENABLE_THINKING",
     "DEFAULT_PLANNER_MAX_TOKENS", "DEFAULT_PLANNER_MAX_RETRIES", "DERIVATION_PLANNER_PROMPT_VERSION",
-    "build_derivation_plan_schema", "build_planner_response_format",
+    "build_named_schema", "build_derivation_plan_schema", "build_planner_response_format",
     "build_planner_prompt", "compact_catalog_for_planner",
     "ActionPolicy", "decision_is_current", "assess_capacity_envelope", "diagnose_runtime_capacity", "format_capacity_remediation",
     "run_provider_doctor",

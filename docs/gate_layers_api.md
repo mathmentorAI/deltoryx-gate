@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-22`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-23`.
 
 ## Python Usage
 
@@ -205,7 +205,14 @@ A shared trailing unit has `unit_provenance=shared`, its cited `shared_unit_span
 
 Read verification.payload.goals[].proof for the root, backward_edges, operand_leaves, rule_leaves, unresolved references, hypotheses, declared assumptions, forward_steps and open_obligations when reconstruction was reached. Resolve leaf IDs through evidence_checks. The per-goal proof_verdict is supported, refuted, conditional_supported, conditional_refuted, undetermined for open evidence or unverified for a proof failure. The original formal_comparison and grade retain their existing meanings. The decision lists proof_verdicts and never treats hypotheses as discharged. Inspect escalation_category when no goals were obtained.
 
-## Planner 22 verification and review
+## Planner 23 compilation and review
+
+The built-in planner emits named-proof-1. The model names source facts, provides evidence and groups steps under each goal. Use build_named_schema for the wire contract. The existing build_derivation_plan_schema describes internal artifacts. Single-stage synthesis produces the whole representation. Decomposed synthesis extracts named facts and goals first, then supplies one path per goal in order.
+
+Each step uses an operation with ordered arguments or a formula with its output unit and rule_sources. The parser lowers arithmetic, comparisons, quantity literals and allowlisted functions to the closed expression language without executing code. The compiler infers unique formula inputs in traversal order. Source names are global and step names local to a goal. Gate generates stable internal identifiers within each proposal, checks references and topologically sorts the graph. The unique unconsumed result is the conclusion. Missing evidence can leave a goal open. Cycles, collisions and multiple roots require repair.
+
+The trace retains raw_proposal, the compilation map, merged_proposal for patches and the compiled artifacts when available. Repair replaces complete named objects and repeats verification. A successful compilation does not certify the rule interpretation or the result.
+
 
 The Python verify_claim entry point accepts an optional objective dictionary with question and value_type (number, date, boolean, text, weekday or structured). Supply response_kind as answer or abstention. For a revision, pass the preceding live GateResult as previous_result with the same objective, sources, metadata, as_of and unit registry. Keep this chain in the calling application. A new call without the preceding result starts a separate chain. The pilot uses this Python interface. Stateless HTTP and CLI calls do not retain session history.
 

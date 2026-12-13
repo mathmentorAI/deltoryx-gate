@@ -72,9 +72,9 @@ def test_prompt_pruning_omits_diff_and_example_for_plain_single_line():
     plain_prompt = build_planner_prompt(has_diff=False, has_multiline=False, has_count_definitions=False, structured_output=True)
     diff_prompt = build_planner_prompt(has_diff=True, has_multiline=True, has_count_definitions=False, structured_output=True)
     assert plain_prompt.startswith(DERIVATION_PLANNER_CORE_PROMPT)
-    assert "Exact JSON keys:" in plain_prompt
+    assert "facts and goals" in plain_prompt
     assert FAST_PLANNER_MODEL == "nvidia/nemotron-3.5-super-vl-120b-a12b"
-    assert "proposed_operations: []" in DERIVATION_PLANNER_CORE_PROMPT
+    assert "Gate supplies IDs" in DERIVATION_PLANNER_CORE_PROMPT
     assert "Quenlo" not in plain_prompt
     assert "Required JSON structure:" not in plain_prompt
     assert len(plain_prompt) < len(DERIVATION_PLANNER_PROMPT) * 0.65
@@ -524,14 +524,9 @@ def test_adapter_preserves_causal_json_schema_key_order_on_wire(monkeypatch):
     model.complete("sys", {"b": 1, "a": 2}, response_format=rf)
     assert len(sent_bodies) == 1
     raw = sent_bodies[0]
-    top_props = '"properties":{"task":'
-    assert top_props in raw
-    idx_task = raw.index('"task":{"type":"object"')
-    idx_prem = raw.index('"premises":{"type":"array"')
-    idx_prop_ops = raw.index('"proposed_operations":{"type":"array"')
-    idx_plans = raw.index('"plans":{"type":"array"')
-    idx_assump = raw.index('"assumptions":{"type":"array"')
-    assert idx_task < idx_prem < idx_prop_ops < idx_plans < idx_assump
+    assert '"properties":{"facts":' in raw
+    assert raw.index('"facts":{"type":"array"') < raw.index('"goals":{"type":"array"')
+    assert '"goal_id"' not in raw and '"step_id"' not in raw
 
 
 def test_frozen_task_allows_null_or_ambiguity_edits_but_rejects_goal_changes():

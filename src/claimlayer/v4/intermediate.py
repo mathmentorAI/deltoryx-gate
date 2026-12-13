@@ -1,0 +1,242 @@
+"""Compile a named, declarative proof into the existing Gate layer contracts."""
+import ast
+import math
+import re
+from graphlib import CycleError, TopologicalSorter
+
+from .contracts import ContractError
+from .reconstruction import EXPRESSION_PRIMITIVES
+
+VERSION = 'named-proof-1'
+
+
+def fail(message):
+    raise ContractError('INVALID_INTERMEDIATE_PROOF', message, 'planning')
+
+
+def symbol(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,62}', value):
+        fail(f'Expected a short symbolic name, got {value!r}')
+    return value
+
+
+def sequence(items, limit=256):
+    if not isinstance(items, list) or len(items) > limit:
+        fail(f'Expected a list of at most {limit} entries')
+    return items
+
+
+def index(items):
+    result = {}
+    for item in sequence(items):
+        if not isinstance(item, dict):
+            fail('Expected named objects')
+        name = symbol(item.get('name'))
+        if name in result:
+            fail(f'Duplicate name {name}')
+        result[name] = item
+    return result
+
+
+def dependency_order(edges):
+    unknown = set().union(*edges.values()) - edges.keys()
+    if unknown:
+        fail(f'Undefined references {sorted(unknown)}')
+    try:
+        order = list(TopologicalSorter({k:sorted(edges[k]) for k in sorted(edges)}).static_order())
+    except CycleError as exc:
+        fail(f'Cyclic dependencies {exc.args[1]}')
+    sinks = edges.keys() - set().union(*edges.values())
+    if len(sinks) != 1:
+        fail(f'Expected one final step, found {sorted(sinks)}. Connect or remove unused steps.')
+    return order
+
+
+def formula_tree(text):
+    """Parse a bounded expression into data. No evaluation, attributes or arbitrary calls."""
+    if not isinstance(text, str) or len(text) > 4096:
+        fail('Expected a formula string of at most 4096 characters')
+    try:
+        root = ast.parse(text.strip(), mode='eval').body
+    except (SyntaxError, ValueError, RecursionError):
+        fail('Invalid formula syntax. Use named inputs, arithmetic and qty(number,"unit").')
+    if sum(1 for _ in ast.walk(root)) > 600:
+        fail('Formula too large')
+    inputs = []
+    operators = {ast.Add:'add', ast.Sub:'sub', ast.Mult:'mul', ast.Div:'div',
+                 ast.Gt:'gt', ast.GtE:'ge', ast.Lt:'lt', ast.LtE:'le', ast.Eq:'eq', ast.NotEq:'ne'}
+    aliases = {'choose':'if', 'both':'and', 'either':'or', 'invert':'not'}
+
+    def visit(node, depth=0):
+        if depth > 24:
+            fail('Formula too deep')
+        child = lambda x: visit(x, depth+1)
+        if isinstance(node, ast.Name):
+            name = symbol(node.id)
+            if name not in inputs:
+                inputs.append(name)
+            return {'input':name}
+        if isinstance(node, ast.Constant) and type(node.value) in (str,int,float,bool):
+            if isinstance(node.value,float) and not math.isfinite(node.value):
+                fail('Nonfinite constant')
+            return {'const':node.value}
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return {'op':'neg','args':[child(node.operand)]}
+        if isinstance(node, ast.BinOp) and type(node.op) in operators:
+            return {'op':operators[type(node.op)],'args':[child(node.left),child(node.right)]}
+        if isinstance(node, ast.Compare) and len(node.ops)==1 and type(node.ops[0]) in operators:
+            return {'op':operators[type(node.ops[0])],'args':[child(node.left),child(node.comparators[0])]}
+        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and not node.keywords:
+            op = aliases.get(node.func.id,node.func.id)
+            if op=='qty' and len(node.args)==2:
+                val,unit = map(child,node.args)
+                if type(val.get('const')) in (int,float) and isinstance(unit.get('const'),str) and unit['const']:
+                    return {'const':val['const'],'unit':unit['const']}
+            if op in EXPRESSION_PRIMITIVES:
+                return {'op':op,'args':[child(arg) for arg in node.args]}
+        fail('Unsupported formula element. Only arithmetic, comparisons, qty and declared primitives are allowed.')
+
+    expr = visit(root)
+    if not inputs:
+        fail('A formula needs a source-dependent input')
+    return expr, inputs
+
+
+def compile_facts(items, sources):
+    facts = index(items)
+    revisions = {s['document']['document_id']:s['revision'] for s in sources}
+    names = {name:f'p{i}' for i,name in enumerate(sorted(facts),1)}
+    records = []
+    for name, fact in facts.items():
+        doc = fact.get('document_id')
+        if not isinstance(doc,str) or doc not in revisions:
+            fail(f'{name}: unknown document')
+        if fact.get('revision') not in (None,revisions[doc]):
+            fail(f'{name}: wrong source revision')
+        if 'claim_id' in fact:
+            fail('Use name only. Gate assigns internal IDs.')
+        if fact.get('kind')=='diff_presence' and fact.get('quote') is not None:
+            fail('Diff evidence needs document lines')
+        raw = {k:v for k,v in fact.items() if k!='name'}
+        raw.update(claim_id=names[name],revision=revisions[doc],predicate=fact.get('predicate') or name)
+        records.append(raw)
+    return records, names
+
+
+def compile_named(raw, context):
+    if set(raw)-{'facts','goals','assumptions','ambiguities','reinterpretation','patch'}:
+        fail('Expected facts and goals with nested steps')
+    facts, names = compile_facts(raw.get('facts'),context['sources'])
+    goals, plans, operations, trace = [], [], [], {}
+    for pos, entry in enumerate(sequence(raw.get('goals'),64),1):
+        if not isinstance(entry,dict) or 'goal_id' in entry:
+            fail('Expected goal object without internal IDs')
+        gid = f'g{pos}'
+        goal = {k:v for k,v in entry.items() if k not in ('steps','missing','direct')}
+        goal['goal_id'] = gid
+        if len(raw['goals'])==1:
+            goal.setdefault('original_quote',context['original_claim'])
+        goals.append(goal)
+        steps = index(entry.get('steps',[]))
+        if names.keys() & steps.keys():
+            fail(f'{gid}: step name shadows a source fact')
+        missing = sequence(entry.get('missing',[]))
+        direct = entry.get('direct')
+        if direct:
+            if steps or symbol(direct) not in names:
+                fail('Direct reference must be a single source fact without steps')
+            steps = {'direct_fact':dict(operation='identity',args=[direct])}
+            if 'direct_fact' in names:
+                fail('Rename the fact direct_fact')
+        if not steps and not missing:
+            fail(f'{gid}: supply a derivation or name missing evidence')
+        local = {name:f'c{pos}_{i}' for i,name in enumerate(sorted(steps),1)}
+        refs = {**names,**local}
+        edges, compiled = {}, {}
+        for name, item in steps.items():
+            extra=set(item)-{'name','operation','args','formula','unit','parameters','output',
+                             'assumptions','rule_sources','applicability'}
+            if extra:
+                fail(f'{name}: unsupported step fields {sorted(extra)}')
+            cid = local[name]
+            sid = 's'+cid[1:]
+            op, formula = item.get('operation'), item.get('formula')
+            if op and (not isinstance(op,str) or op.startswith('formula_')):
+                fail('Use a catalog operation or a formula, never a generated operation ID')
+            if bool(op)==bool(formula):
+                fail(f'{name}: choose either a catalog operation or a formula')
+            args = sequence(item.get('args',[]))
+            params = item.get('parameters') or {}
+            if not isinstance(params,dict):
+                fail(f'{name}: parameters must be an object')
+            if formula:
+                expr, inferred = formula_tree(formula)
+                if params or (args and args != inferred):
+                    fail(f'{name}: omit args and parameters on formulas')
+                args = inferred
+                op = 'formula_'+cid
+                operations.append(dict(name=op,description=formula,inputs=args,expression=expr,
+                                       output_type='any',output_unit=item.get('unit')))
+            elif not isinstance(op,str) or not args:
+                fail(f'{name}: expected an operation and named arguments')
+            elif op=='unit_conversion' and item.get('unit'):
+                if params.get('target_unit',item['unit']) != item['unit']:
+                    fail('Conflicting conversion units')
+                params = {**params,'target_unit':item['unit']}
+            rules = [symbol(r) for r in sequence(item.get('rule_sources',[]))]
+            if formula and not rules:
+                fail(f'{name}: a formula requires rule_sources naming quote facts')
+            guards = []
+            for guard in sequence(item.get('applicability',[]),128):
+                if not isinstance(guard,dict) or set(guard)!={'fact','operator','value','unit'}:
+                    fail('Each applicability check requires fact, operator, value and unit')
+                key = symbol(guard['fact'])
+                if key not in names:
+                    fail(f'{name}: undefined selector {key}')
+                guards.append(dict(fact_id=names[key],operator=guard['operator'],value=guard['value'],unit=guard['unit']))
+            for arg in args:
+                if symbol(arg) not in refs:
+                    fail(f'{name}: undefined input {arg}')
+            if set(rules)-names.keys():
+                fail(f'{name}: undefined rule {sorted(set(rules)-names.keys())}')
+            edges[name] = set(args) & steps.keys()
+            compiled[name] = dict(step_id=sid,operation=op,premises=[refs[a] for a in args],
+                                  conclusion_id=cid,parameters=params,output=item.get('output'),
+                                  assumptions=sequence(item.get('assumptions',[])),
+                                  applicability=guards,rule_sources=[names[r] for r in rules])
+        order = dependency_order(edges) if edges else []
+        for name in order:
+            step = compiled[name]
+            if step['output'] is None and step['operation'].startswith('formula_') and name!=order[-1]:
+                step['output'] = dict(subject=goal.get('subject'),predicate=name,revision=goal.get('revision','source'),
+                                      conditions=goal.get('conditions',[]),scope=goal.get('scope',{}))
+        trace[gid] = dict(order=order, conclusions=local, steps={k:v['step_id'] for k,v in compiled.items()})
+        plans.append(dict(goal_id=gid,steps=[compiled[n] for n in order],missing_premises=missing,
+                          conclusion_id=local[order[-1]] if order else None))
+    result = dict(task=dict(goals=goals,ambiguities=raw.get('ambiguities',[])),premises=facts,
+                  proposed_operations=operations,plans=plans,assumptions=raw.get('assumptions',[]),
+                  reinterpretation=raw.get('reinterpretation',False))
+    return result, dict(version=VERSION,facts=names,goals=trace)
+
+
+def merge_named(base, patch):
+    """Replace whole named facts or uniquely named steps. Topology changes need a full response."""
+    if set(patch)-{'patch','facts','steps'}:
+        fail('A patch accepts only facts and steps. Return a full proof to change goals.')
+    facts = index(patch.get('facts',[]))
+    steps = index(patch.get('steps',[]))
+    if not (facts or steps):
+        fail('Empty patch')
+    if facts.keys()-index(base['facts']).keys():
+        fail('Unknown fact in patch')
+    goals = base['goals']
+    for name in steps:
+        if sum(name in index(g.get('steps',[])) for g in goals)!=1:
+            fail(f'Unknown or ambiguous step {name}. Return a full proof.')
+    for goal in goals:
+        for original in goal.get('steps',[]):
+            change = steps.get(original['name'])
+            if change and any(original.get(k) and not change.get(k) for k in ('applicability','rule_sources')):
+                fail('Removing selectors or rule citations requires a full proof')
+    return {**base, 'facts':[facts.get(f['name'],f) for f in base['facts']],
+            'goals':[{**g,'steps':[steps.get(s['name'],s) for s in g.get('steps',[])]} for g in goals]}

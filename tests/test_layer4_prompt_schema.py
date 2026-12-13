@@ -15,20 +15,20 @@ def schema():
     return json.JSONDecoder().raw_decode(text)[0]
 
 
-def test_schema_is_json_with_operations_before_the_goal_plan_array():
+def test_schema_is_json_with_named_facts_and_nested_steps():
     document = schema()
-    assert list(document) == ['task', 'premises', 'proposed_operations', 'plans', 'assumptions']
-    assert isinstance(document['proposed_operations'], list)
-    assert all(isinstance(plan, dict) for plan in document['plans'])
-    assert all('proposed_operations' not in plan for plan in document['plans'])
+    assert list(document) == ['facts', 'goals']
+    assert all('name' in fact for fact in document['facts'])
+    assert all('steps' in goal for goal in document['goals'])
+    assert all(key not in json.dumps(document) for key in ('claim_id','goal_id','step_id','conclusion_id'))
 
 
 def test_diff_presence_schema_names_file_and_side_and_limits_their_use():
-    premise = schema()['premises'][0]
+    premise = schema()['facts'][0]
     assert 'diff_presence' in premise['kind']
     assert 'file' in premise and premise['side'] == 'added|removed|context'
     assert 'for other premise kinds omit file and side' in DERIVATION_PLANNER_PROMPT
-    assert 'proposed_operations and plans are sibling top-level arrays' in DERIVATION_PLANNER_PROMPT
+    assert 'Gate supplies IDs' in DERIVATION_PLANNER_PROMPT
 
 
 def test_diff_example_preserves_the_unresolved_original_request():
@@ -65,6 +65,6 @@ def test_every_premise_must_have_a_source_reference():
     assert 'line_start and line_end (both mandatory)' in text
     assert 'never delete the reference' in text
     assert 'Do not emit schema placeholders as source values' not in text
-    premise = schema()['premises'][0]
+    premise = schema()['facts'][0]
     assert isinstance(premise['line_start'], int) and isinstance(premise['line_end'], int)
     assert 'quote' not in premise  # The range example no longer suggests sending both forms.

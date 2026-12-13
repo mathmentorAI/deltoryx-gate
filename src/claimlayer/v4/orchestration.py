@@ -7,11 +7,12 @@ from typing import Any
 from ..semantic.models import canonical, digest
 from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
+from .intermediate import compile_named, merge_named
 from .continuity import bind_objective, progress
 from .obligations import review_findings, REVIEW_MODE, review_payload
 from .task_interpretation import capture_task
 from .premise_builder import build_premises
-from .plan_synthesis import ClaimDerivationPlanner, DEFAULT_PLANNER_MAX_RETRIES, capture_plan, merge_repair
+from .plan_synthesis import ClaimDerivationPlanner, DEFAULT_PLANNER_MAX_RETRIES, capture_plan
 from .verification_core import verify_derivation, CORE_VERSION
 from .confidence import vacuous_confidence_interval
 from .decision_policy import decide, _validate_threshold
@@ -179,7 +180,8 @@ class ClaimVerifier:
                     repair_input=[*(repair_input or []),dict(code='REPEATED_DEFECT',
                         required_change='Rebuild the complete proposal. Do not send a patch or repeat the failed representation.')]
             if allow_patch:
-                repair_input=dict(issues=repair_input,previous_proposal=repair_base)
+                repair_input=dict(issues=repair_input,previous_proposal=repair_base,
+                                  symbols=traces[-1].get('compilation',{}))
             call=active_planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
                                      repair_feedback=repair_input,
                                      frozen_task=None if fresh_escalation else task)
@@ -214,8 +216,12 @@ class ClaimVerifier:
                 if raw.get('patch') is True:
                     if not allow_patch:
                         raise ValueError('NO_REPAIR_BASE')
-                    raw=merge_repair(repair_base,raw)
+                    raw=merge_named(repair_base,raw)
                     event['merged_proposal']=raw
+                named = isinstance(active_planner,ClaimDerivationPlanner)
+                if named:
+                    named_source=raw
+                    raw, event['compilation']=compile_named(named_source,bundle.payload)
                 raw_task = raw.get('task')
                 eff_unit_reg = profile.effective_unit_registry()
                 if task is not None and raw.get('reinterpretation') is not True and not fresh_escalation:
@@ -319,7 +325,7 @@ class ClaimVerifier:
                     feedback=[i for i in issues if i['stage']=='infrastructure']
                     break
                 if not needs_repair:break
-                repair_base={**raw,'plans':plan.payload['goals'],'task':None,'reinterpretation':False}
+                repair_base=named_source if named else None
             except (ContractError,ValueError,TypeError,KeyError,IndexError) as exc:
                 issue=exc.to_dict() if isinstance(exc,ContractError) else problem('MALFORMED_PROPOSAL',str(exc),stage='planning',detected_by='layer_contracts',repair_owner='planning')
                 event.update(status='rejected',issues=[issue]);traces.append(event);feedback=[issue]

@@ -5,7 +5,7 @@ from .plan_synthesis import (
     DEFAULT_PLANNER_BASE_URL, DEFAULT_PLANNER_MODEL, FAST_PLANNER_MODEL,
     DEFAULT_PLANNER_TIMEOUT, DEFAULT_PLANNER_ENABLE_THINKING,
     DEFAULT_PLANNER_MAX_TOKENS, DEFAULT_PLANNER_MAX_RETRIES,
-    build_derivation_planner_model, build_derivation_plan_schema,
+    build_derivation_planner_model, build_named_schema, build_derivation_plan_schema,
     build_extraction_schema, build_plan_only_schema,
     build_planner_response_format, build_planner_prompt,
     compact_catalog_for_planner,
@@ -19,7 +19,7 @@ __all__ = ["ClaimDerivationPlanner", "DerivationPlanner", "PlannerCallResult", "
            "DEFAULT_PLANNER_BASE_URL", "DEFAULT_PLANNER_MODEL", "FAST_PLANNER_MODEL",
            "DEFAULT_PLANNER_TIMEOUT", "DEFAULT_PLANNER_ENABLE_THINKING",
            "DEFAULT_PLANNER_MAX_TOKENS", "DEFAULT_PLANNER_MAX_RETRIES",
-           "build_derivation_planner_model", "build_derivation_plan_schema",
+           "build_derivation_planner_model", "build_named_schema", "build_derivation_plan_schema",
            "build_extraction_schema", "build_plan_only_schema",
            "build_planner_response_format", "build_planner_prompt", "compact_catalog_for_planner",
            "UNIT_PROFILE_CHOICES", "detect_text_language", "resolve_unit_profile"]

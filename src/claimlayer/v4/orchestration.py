@@ -7,7 +7,7 @@ from typing import Any
 from ..semantic.models import canonical, digest
 from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
-from .obligations import review_findings
+from .obligations import review_findings, REVIEW_MODE, review_payload
 from .task_interpretation import capture_task
 from .premise_builder import build_premises
 from .plan_synthesis import ClaimDerivationPlanner, DEFAULT_PLANNER_MAX_RETRIES, capture_plan, merge_repair
@@ -259,7 +259,8 @@ class ClaimVerifier:
                 needs_repair=vp['derivation_status']=='invalid' or repairable_incomplete
                 if not needs_repair and isinstance(active_planner,ClaimDerivationPlanner):
                     review=active_planner.review(bundle,task,premises,plan)
-                    event['review']=dict(raw_proposal=review.proposal,provider_response=review.provider_response,
+                    review_input=review_payload(bundle.payload,task.payload,premises.payload,plan.payload)
+                    event['review']=dict(mode=REVIEW_MODE,input_digest=digest(review_input),raw_proposal=review.proposal,provider_response=review.provider_response,
                                          response_model=review.raw_model,usage=review.usage,latency_ms=round(review.latency_ms,3),
                                          error_kind=review.error_kind)
                     event['synthesis_usage']=event['usage']
@@ -268,7 +269,7 @@ class ClaimVerifier:
                     event['planning_latency_ms']+=round(review.latency_ms,3)
                     infrastructure=review.error_kind=='provider_error'
                     try:
-                        findings=review_findings(review.proposal) if review.ok else None
+                        findings=review_findings(review.proposal,bundle.payload["sources"]) if review.ok else None
                     except ValueError:
                         findings=None
                     if findings is None:
@@ -281,7 +282,8 @@ class ClaimVerifier:
                         for finding in findings:
                             issues.append(problem('SEMANTIC_REVIEW_CONCERN',finding['description'],
                                 stage='interpretation',detected_by='semantic_review',repair_owner='planning',
-                                field=finding['field'],required_change=finding['description']))
+                                field=finding['field'],kind=finding['kind'],
+                                document_id=finding['document_id'],quote=finding['quote'],required_change=finding['description']))
                     needs_repair=bool(findings) or findings is None
                     vp['semantic_review']='failed' if findings is None else 'flagged' if findings else 'no_objection'
                     vp['review_findings']=findings

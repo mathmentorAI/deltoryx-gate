@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-19`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-20`.
 
 ## Python Usage
 
@@ -205,10 +205,12 @@ A shared trailing unit has `unit_provenance=shared`, its cited `shared_unit_span
 
 Read verification.payload.goals[].proof for the root, backward_edges, operand_leaves, rule_leaves, unresolved references, hypotheses, declared assumptions, forward_steps and open_obligations when reconstruction was reached. Resolve leaf IDs through evidence_checks. The per-goal proof_verdict is supported, refuted, conditional_supported, conditional_refuted, undetermined for open evidence or unverified for a proof failure. The original formal_comparison and grade retain their existing meanings. The decision lists proof_verdicts and never treats hypotheses as discharged. Inspect escalation_category when no goals were obtained.
 
-## Planner 19 review and applicability
+## Planner 20 review and applicability
+
+The source_rule_review_v1 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
 
 1. The planner names missing evidence with a description. Compatible predicate and field labels are retained. The verifier checks cited premises even when absent from operands.
 2. Steps declare an applicability array. Each guard binds a cited fact_id to an operator (eq, ne, gt, ge, lt, le), value and matching unit. A checked selector contributes to the result grade. Use an empty array for unconditional rules or branches evaluated inside the expression.
-3. The built-in planner sends eligible proposals to the same model for a coverage and rule review. A review can request repair within the existing budget. Unresolved objections block automatic action. Review cannot certify semantic correctness or replace formal checks. Missing selectors can escape both model calls.
+3. The built-in planner sends eligible proposals to the same model for a source and rule review. A review can request repair within the existing budget. Unresolved objections block automatic action. Review cannot certify semantic correctness or replace formal checks. Missing selectors can escape both model calls.
 
 Inspect trace.attempts[].review for responses and usage. Attempt usage includes review. Trace calls include reviews, while retries count repeated synthesis attempts. The decision payload distinguishes semantic_review and claim_assessment from formal comparison.

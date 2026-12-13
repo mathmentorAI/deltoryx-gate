@@ -78,3 +78,23 @@ def test_alpha_renaming_preserves_route():
 def test_reject_offset_prefix():
     with pytest.raises(ValueError):
         cited_ratio("2 + 3 kg = 4 m",units)
+
+
+def test_guard_canonicalization():
+    from claimlayer.v4.equivalence import guard_key
+    def key(value,operator='ge',unit='m'):
+        return guard_key('field',dict(operator=operator,value=value,unit=unit))
+    assert key(3)==key(3.0)
+    assert key(0.0)==key(-0.0)
+    assert key('3')!=key(3) and key(True)!=key(1)
+    assert key(3)!=key(3,'gt') and key(3)!=key(3,unit='cm')
+
+
+@pytest.mark.parametrize('text',['For frozen items: 1 m = 100 cm','1 m = 100 cm only in table A'])
+def test_qualified_citation_stays_evidence(text):
+    with pytest.raises(ValueError):
+        cited_ratio(text,units,standalone=True)
+
+
+def test_isolated_ratio_marker():
+    assert cited_ratio('- 1 in = 2.54 cm',units,standalone=True)[1][1]=='cm'

@@ -105,7 +105,7 @@ def fixed_scales(goal,facts,registry):
                 or f['scope'] or f['conditions'] or f['polarity']!=1):
             continue
         try:
-            a,b = cited_ratio(f['evidence']['quote'],registry)
+            a,b = cited_ratio(f['evidence']['quote'],registry,standalone=True)
             if b[0]/a[0]!=scale(a[1],b[1],registry):
                 continue
             if (rational(f['value']),f['unit']) in (a,b):
@@ -146,6 +146,28 @@ def route_expression(node, bindings):
     return {'op':node['op'],'args':[route_expression(arg,bindings) for arg in node['args']]}
 
 
+def guard_key(identity, guard):
+    value = guard['value']
+    # Preserve the type boundaries used by check_condition, including Boolean vs 1.
+    threshold = ['number',str(rational(value))] if type(value) in (int,float) else ['literal',value]
+    return digest([identity,guard['operator'],threshold,guard['unit']])
+
+
+def registry_citation(rule,uses,registry):
+    """Discharge only isolated equalities used exclusively on matching native scales."""
+    if not uses or any(s['operation']!='unit_conversion' or s['applicability'] for s in uses):
+        return None
+    try:
+        a,b = cited_ratio(rule['evidence']['quote'],registry,standalone=True)
+        ratio = scale(a[1],b[1],registry)
+        if b[0]/a[0]!=ratio or any({s['details']['source_unit'],s['details']['target_unit']}!=
+                                    {a[1],b[1]} for s in uses):
+            return None
+        return dict(source=a[1],target=b[1],factor=str(ratio),citation=digest(rule['evidence']))
+    except (ValueError,ArithmeticError,KeyError):
+        return None
+
+
 def signature(goal, facts, plan, registry):
     rules = {op['name']:op for op in plan['proposed_operations']}
     path = next(p for p in plan['goals'] if p['goal_id']==goal['goal_id'])
@@ -154,6 +176,11 @@ def signature(goal, facts, plan, registry):
     fixed = {pid:c for pid,c in candidates.items() if all(
         scale_step(s,candidates,facts,rules,registry)
         for s in goal['verified_steps'] if pid in s['premises'])}
+    for pid in goal['proof']['rule_leaves']:
+        uses = [s for s in goal['verified_steps'] if pid in s['rule_sources']]
+        registered = registry_citation(facts[pid],uses,registry)
+        if registered:
+            fixed[pid] = registered
     env, guards, domain, steps = {}, [], set(), []
     symbols = set()
     for pid in goal['proof']['operand_leaves']:
@@ -173,7 +200,7 @@ def signature(goal, facts, plan, registry):
         raw = meta[st['step_id']]
         assumptions.extend(raw.get('assumptions',[]))
         for guard in st['applicability']:
-            guards.append(digest([atom(facts[guard['fact_id']]),guard['operator'],guard['value'],guard['unit']]))
+            guards.append(guard_key(atom(facts[guard['fact_id']]),guard))
         args = [env[p] for p in st['premises']]
         unit = st['recomputed_unit']
         sources = [routes[p] for p in st['premises']]

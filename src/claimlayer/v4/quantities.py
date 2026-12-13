@@ -49,7 +49,7 @@ def measurement_witness(record, requested, registry):
                 unit=registry.lookup(requested).name)
 
 
-def cited_ratio(text, registry):
+def cited_ratio(text, registry, *, standalone=False):
     """One explicit equality. Meaning and applicability require semantic review."""
     from .premise_grounding import _quantity_spans
     from decimal import localcontext
@@ -58,7 +58,9 @@ def cited_ratio(text, registry):
         pairs = sorted(_quantity_spans(text,registry),key=lambda p:p[2])
     if len(pairs)!=2 or text.count('=')!=1 or text[pairs[0][2][1]:pairs[1][2][0]].strip()!='=':
         raise ValueError('Cite a single explicit quantity equality')
-    before = text[:pairs[0][2][0]].rstrip()
+    before = text[:pairs[0][2][0]].strip()
+    if standalone and (before not in ('','-','•','*') or text[pairs[1][2][1]:].strip() not in ('','.')):
+        raise ValueError('A qualified rule remains an evidence obligation')
     if (before.endswith(('+','*','/')) or before.endswith('-') and before!='-'
             or any(ch in text[pairs[1][2][1]:] for ch in '+-*/0123456789')):
         raise ValueError('Expected an isolated equality, without offsets')

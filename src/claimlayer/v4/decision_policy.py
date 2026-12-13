@@ -306,6 +306,18 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         dict(goal_id=g['goal_id'], verdict=g.get('proof_verdict','unverified'),
              hypotheses=g.get('target',{}).get('conditions', [])) for g in goals
     ]
+    # Keep a disputed assertion distinct from the independently derived value.
+    payload['response_status'] = 'review_required'
+    payload['discrepancies'] = []
+    if disposition == 'INFORM' and vp['derivation_status'] == 'valid' and goals:
+        payload['discrepancies'] = [
+            dict(goal_id=g['goal_id'], asserted=g['target']['value'], derived=g['conclusion'],
+                 grade=(g.get('reliability') or {}).get('grade'))
+            for g in goals if g['formal_comparison']=='contradicted' and g.get('conclusion')]
+        if payload['discrepancies']:
+            payload['response_status'] = 'refuted'
+        elif all(g['formal_comparison']=='satisfied' for g in goals):
+            payload['response_status'] = 'supported_goals'
     payload['unit_interpretations'] = interpretations
     if interpretations:
         payload['human_summary'] += " Unidades interpretadas por el modelo: " + ", ".join(interpretations) + "."

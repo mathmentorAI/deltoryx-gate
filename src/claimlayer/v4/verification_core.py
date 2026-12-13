@@ -24,7 +24,7 @@ from .reconstruction import parse_proposed_operations, proposed_operation_specs,
 from .confidence import compute_verification_confidence, goal_confidence_interval
 
 from .proof_search import backward_slice, proof_verdict
-from .obligations import check_condition
+from .obligations import check_condition, presence_signature
 
 CORE_VERSION='verification-core-3'
 
@@ -374,6 +374,25 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             output={**output,'predicate':measured_predicate,'subject':pn[0].subject,'scope':measured_scope}
             if out.details.get('truncated') or out.details.get('convention_sensitive'):
                 row['missing_premises'].append(dict(role='count_scope_or_convention',description='Source is truncated or newline convention is ambiguous'))
+        if spec.name == 'is_present':
+            try:
+                signature = presence_signature(records.get(pids[0], {}))
+                if (st['conclusion_id'] != gp.get('conclusion_id')
+                        or type(goal['value']) is not bool or goal['polarity'] != 1
+                        or goal.get('unit') is not None
+                        or any(goal.get(k) != val or output.get(k, val) != val
+                               for k, val in signature.items())):
+                    raise ValueError('Presence must be the final positive field proposition')
+                output = signature
+            except ValueError as exc:
+                bad('INVALID_PRESENCE_SIGNATURE', str(exc), step_id=sid, field='output',
+                    required_change='Use reinterpretation=true and a full task if needed. Use present:<literal predicate> on the literal entity, polarity 1 and value false for absence. Use output=null directly on the source field. Leave unobserved evidence open.')
+                row['derivation_status']='invalid'
+                return
+        elif str(output.get('predicate','')).startswith('present:'):
+            bad('RESERVED_PRESENCE_PREDICATE','Only is_present may establish a present: field',step_id=sid)
+            row['derivation_status']='invalid'
+            return
         if not output.get('subject') or not output.get('predicate'):
             bad('MISSING_STEP_PROPOSITION','Missing subject or predicate on step.output',step_id=sid,
                 field='output',required_change='Replace this step with a complete output object including subject, predicate, revision, scope and conditions. Leave operation.output_type unchanged.',
@@ -401,13 +420,17 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         row['verified_steps'].append(dict(step_id=sid,operation=spec.name,operation_version=spec.version,premises=pids,rule_sources=refs,applicability=checks,
                                           conclusion_id=cid,recomputed_value=out.value,recomputed_unit=out.unit,
                                           details=out.details,output={**output,'revision':sem[cid]},grade=grades[cid],
-                                          semantic_mapping='preserved' if spec.name=='identity' else 'source_measurement' if spec.name=='count_lines' else 'model_proposed',
+                                          semantic_mapping='preserved' if spec.name=='identity' else 'source_measurement' if spec.name in {'count_lines','is_present'} else 'model_proposed',
                                           model_proposed_value=st.get('proposed_value'),
                                           model_disagreed=st.get('proposed_value') is not None and not _values_match(out.value,out.unit,st['proposed_value'],st.get('proposed_unit'),profile.effective_unit_registry())))
         row['assumptions'].extend(nodes[cid].assumptions)
     cid=str(gp['conclusion_id'])
     if cid not in nodes:raise ValueError('MISSING_CONCLUSION')
     conc=nodes[cid]
+    if str(conc.predicate).startswith('present:') and cid in records:
+        bad('RESERVED_PRESENCE_PREDICATE','Direct premises cannot assert a presence verdict')
+        row['derivation_status']='invalid'
+        return
     row['conclusion']=dict(claim_id=cid,subject=conc.subject,predicate=conc.predicate,value=conc.value,unit=conc.unit,
                            scope=conc.scope,conditions=list(conc.conditions),polarity=conc.polarity,revision=sem[cid])
     if _signature(conc)!=(goal['subject'],goal['predicate'],canonical(goal['scope']),canonical(_norm_conditions(goal['conditions']))) or not _revision_ok(sem[cid],goal['revision']):

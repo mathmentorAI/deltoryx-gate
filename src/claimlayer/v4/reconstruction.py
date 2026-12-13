@@ -158,6 +158,44 @@ def _out(d: Any) -> Any:
     return d
 
 
+def order_bindings(expr):
+    """Compile simultaneous lexical bindings independent of JSON object order.
+
+    Sibling names are local throughout their block. Cycles, including self
+    references, must be disambiguated by using a fresh name. The existing
+    validator checks unbound names, size, depth and the expression grammar.
+    """
+    def visit(node):
+        if not isinstance(node, dict):
+            return node, set()
+        if set(node) == {'input'} and isinstance(node['input'], str):
+            return node, {node['input']}
+        if set(node) == {'let', 'in'} and isinstance(node['let'], dict):
+            if len(node['let']) > 32:
+                raise ExpressionError('Too many local bindings')
+            bindings = {k: visit(val) for k, val in node['let'].items()}
+            body, free = visit(node['in'])
+            pending = {k: deps & bindings.keys() for k, (_, deps) in bindings.items()}
+            ordered = {}
+            while pending:
+                ready = sorted(k for k, deps in pending.items() if not deps)
+                if not ready:
+                    raise ExpressionError('Cyclic local bindings: ' + ', '.join(sorted(pending)))
+                for k in ready:
+                    del pending[k]
+                    ordered[k], refs = bindings[k]
+                    free.update(refs)
+                for deps in pending.values():
+                    deps.difference_update(ready)
+            return {'let': ordered, 'in': body}, free - bindings.keys()
+        if isinstance(node.get('args'), list):
+            args = [visit(arg) for arg in node['args']]
+            return {**node, 'args': [arg for arg, _ in args]}, set().union(*(refs for _, refs in args))
+        return node, set()
+
+    return visit(expr)[0]
+
+
 def validate_expression(expr: Any, inputs: Sequence[str]) -> int:
     """Structural validation; returns node count. Raises ExpressionError."""
     count = 0
@@ -589,6 +627,7 @@ def parse_proposed_operations(
         node_count = 0
         if expr is not None:
             try:
+                expr = order_bindings(expr)
                 node_count = validate_expression(expr, inputs)
                 from .proof_search import expression_dependencies
                 used = expression_dependencies(expr, inputs)

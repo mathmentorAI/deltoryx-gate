@@ -18,7 +18,10 @@ The reliability of a conclusion is its weakest link (premises and steps it depen
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
+import math
+from .precision import rational, display, node_value, round_half_up
 import re
 from typing import Any, Mapping, Sequence
 
@@ -126,16 +129,11 @@ class ExpressionError(ValueError):
     pass
 
 
-def _num(v: Any) -> Decimal:
-    if isinstance(v, bool):
-        raise ExpressionError("boolean used where a number is required")
+def _num(v: Any) -> Fraction:
     try:
-        d = Decimal(str(v).strip().replace(",", "")) if isinstance(v, str) else Decimal(str(v))
+        return rational(v.strip().replace(",", "") if isinstance(v,str) else v)
     except (InvalidOperation, ValueError) as exc:
-        raise ExpressionError(f"not a number: {v!r}") from exc
-    if not d.is_finite():
-        raise ExpressionError("non-finite number")
-    return d
+        raise ExpressionError(f"not a bounded number: {v!r}") from exc
 
 
 def _bool(v: Any) -> bool:
@@ -151,11 +149,7 @@ def _text(v: Any) -> str:
 
 
 def _out(d: Any) -> Any:
-    if isinstance(d, Decimal):
-        if d == d.to_integral_value():
-            return int(d)
-        return float(d)
-    return d
+    return display(d) if isinstance(d, (Fraction,Decimal)) else d
 
 
 def order_bindings(expr):
@@ -273,6 +267,7 @@ def evaluate_expression(
     units_env: Mapping[str, str | None] | None = None,
     unit_registry: UnitRegistry | None = None,
     return_unit: bool = False,
+    exact: bool = False,
 ) -> Any:
     """Interpret a validated expression over input values. Pure; no I/O; bounded."""
 
@@ -321,7 +316,7 @@ def evaluate_expression(
                     if len(resolved) == len(pairs):
                         out_u = names[0]
             if op == "add":
-                return sum((_num(v) for v in vals), Decimal(0)), out_u
+                return sum((_num(v) for v in vals), rational(0)), out_u
             if op == "sub":
                 return _num(vals[0]) - _num(vals[1]), out_u
             if op == "min":
@@ -329,9 +324,9 @@ def evaluate_expression(
             return max(_num(v) for v in vals), out_u
 
         if op == "mul":
-            r = Decimal(1)
+            r = rational(1)
             for v in vals:
-                r *= _num(v)
+                r = rational(r * _num(v))
             typed = [u for u in units_list if u is not None]
             return r, (typed[0] if len(typed) == 1 else "__compound__" if typed else None)
 
@@ -346,8 +341,8 @@ def evaluate_expression(
                 u1 = _lookup_unit_opt(units_list[1], unit_registry)
                 assert u0 is not None and u1 is not None
                 if u0.dimension == u1.dimension:
-                    num_b = _num(vals[0]) * Decimal(u0.factor)
-                    den_b = d * Decimal(u1.factor)
+                    num_b = _num(vals[0]) * rational(u0.factor)
+                    den_b = d * rational(u1.factor)
                     return num_b / den_b, None
             return _num(vals[0]) / d, units_list[0] if units_list[1] is None else "__compound__"
 
@@ -372,9 +367,9 @@ def evaluate_expression(
                         raise ExpressionError(
                             f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: incompatible units '{u0.name}' and '{u1.name}' in '{op}'"
                         )
-                    da = da * Decimal(u0.factor)
-                    db = db * Decimal(u1.factor)
-                tol = Decimal("1e-9") * max(Decimal(1), abs(da), abs(db))
+                    da = da * rational(u0.factor)
+                    db = db * rational(u1.factor)
+                tol = rational("1e-9") * max(rational(1), abs(da), abs(db))
                 same = abs(da - db) <= tol
             return (same if op == "eq" else not same), None
 
@@ -388,8 +383,8 @@ def evaluate_expression(
                     raise ExpressionError(
                         f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: incompatible units '{u0.name}' and '{u1.name}' in '{op}'"
                     )
-                da = da * Decimal(u0.factor)
-                db = db * Decimal(u1.factor)
+                da = da * rational(u0.factor)
+                db = db * rational(u1.factor)
             return {"lt": da < db, "le": da <= db, "gt": da > db, "ge": da >= db}[op], None
 
         if op == "not":
@@ -405,22 +400,22 @@ def evaluate_expression(
         if op == "round":
             x = _num(vals[0])
             if len(vals) == 1:
-                return x.quantize(Decimal("1"), rounding=ROUND_HALF_UP), units_list[0]
+                return round_half_up(x,0), units_list[0]
             if units_list[1] is not None:
                 raise ExpressionError("UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: round precision must be unitless")
             nd_dec = _num(vals[1])
-            if nd_dec != nd_dec.to_integral_value() or abs(int(nd_dec)) > 12:
+            if nd_dec.denominator != 1 or abs(int(nd_dec)) > 12:
                 raise ExpressionError("round decimals must be an integer in [-12, 12]")
-            quant = Decimal(10) ** (-int(nd_dec))
-            return x.quantize(quant, rounding=ROUND_HALF_UP), units_list[0]
+            return round_half_up(x,int(nd_dec)), units_list[0]
         if op == "floor":
-            return _num(vals[0]).to_integral_value(rounding=ROUND_FLOOR), units_list[0]
+            return math.floor(_num(vals[0])), units_list[0]
         if op == "ceil":
-            return _num(vals[0]).to_integral_value(rounding=ROUND_CEILING), units_list[0]
+            return math.ceil(_num(vals[0])), units_list[0]
         raise ExpressionError(f"primitive not allowed: {op!r}")
 
     result, result_unit = ev(expr, env, dict(units_env or {}))
-    return (_out(result), result_unit) if return_unit else _out(result)
+    value = result if exact else _out(result)
+    return (value, result_unit) if return_unit else value
 
 
 # ---------------------------------------------------------------------------
@@ -674,7 +669,7 @@ def _make_executor(op: ProposedOperation):
         if op.input_units:
             for name, p, req_u in zip(op.inputs, premises, op.input_units):
                 if req_u is None:
-                    env[name] = p.value
+                    env[name] = node_value(p)
                     units_env[name] = p.unit
                     continue
                 tgt_u = reg.lookup(req_u)
@@ -690,19 +685,19 @@ def _make_executor(op: ProposedOperation):
                         details={"input": name, "actual_unit": p.unit, "expected_unit": tgt_u.name},
                     )
                 if src_u.name == tgt_u.name:
-                    env[name] = p.value
+                    env[name] = node_value(p)
                 else:
                     try:
-                        conv = _num(p.value) * Decimal(src_u.factor) / Decimal(tgt_u.factor)
+                        conv = _num(node_value(p)) * rational(src_u.factor) / rational(tgt_u.factor)
                     except ExpressionError as exc:
                         return OperationOutput(ok=False, error_code=f"PROPOSED_EXPRESSION_ERROR:{exc}", error_kind="formal_error")
-                    env[name] = _out(conv)
+                    env[name] = conv
                 units_env[name] = tgt_u.name
         else:
-            env = {name: p.value for name, p in zip(op.inputs, premises)}
+            env = {name: node_value(p) for name, p in zip(op.inputs, premises)}
             units_env = {name: p.unit for name, p in zip(op.inputs, premises)}
         try:
-            value, inferred = evaluate_expression(op.expression, env, units_env=units_env, unit_registry=reg, return_unit=True)
+            value, inferred = evaluate_expression(op.expression, env, units_env=units_env, unit_registry=reg, return_unit=True, exact=True)
         except ExpressionError as exc:
             msg = str(exc)
             if "UNIT_MISMATCH_IN_PROPOSED_EXPRESSION" in msg:
@@ -732,7 +727,7 @@ def _make_executor(op: ProposedOperation):
             assumptions.append(f"compound_unit_interpreted_by_model:{unit}")
         return OperationOutput(ok=True, value=value, unit=unit,
                                details={"proposed_operation": op.name, "grade": "E" if compound else "C",
-                                        "inputs": env, "unit_interpreted": compound},
+                                        "inputs": {k:_out(v) for k,v in env.items()}, "unit_interpreted": compound},
                                assumptions=tuple(assumptions))
     return _exec
 

@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-23`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-24`.
 
 ## Python Usage
 
@@ -205,7 +205,15 @@ A shared trailing unit has `unit_provenance=shared`, its cited `shared_unit_span
 
 Read verification.payload.goals[].proof for the root, backward_edges, operand_leaves, rule_leaves, unresolved references, hypotheses, declared assumptions, forward_steps and open_obligations when reconstruction was reached. Resolve leaf IDs through evidence_checks. The per-goal proof_verdict is supported, refuted, conditional_supported, conditional_refuted, undetermined for open evidence or unverified for a proof failure. The original formal_comparison and grade retain their existing meanings. The decision lists proof_verdicts and never treats hypotheses as discharged. Inspect escalation_category when no goals were obtained.
 
-## Planner 23 compilation and review
+## Planner 24 precision and answer resolution
+
+Arithmetic and conversions carry bounded rational values between steps. The input boundary is the decimal representation of an admitted value or registered factor. A verified step can expose details.exact_ratio and a conclusion can expose exact_ratio in its reported unit. Decimal display can use a string with 34 significant digits. The ratio survives repeating decimal conversions. A calendar offset must still be a whole number of days. Fractional days are never snapped to integers.
+
+The model can group literal readings of one observation via measurement_group. Gate checks the source spans, units and overlap of intervals implied by the last displayed digit, assuming rounding to nearest with ties away from zero. The same assumption drives goals[].precision for an unambiguous asserted number. Compatibility is diagnostic only. It does not certify measurement uncertainty, semantic co-reference or equality, and does not change policy thresholds.
+
+Read decision.payload.answer_resolution together with objective_progress. A disputed answer can include a separate candidate with grade, assumptions and reproduced flag. Reproduction requires a new proof and successful cross-turn checks. A candidate always needs review, never changes the scored solver response and does not authorize an action. Invalid or disputed semantic mappings do not produce candidates.
+
+## Named proof compilation and review
 
 The built-in planner emits named-proof-1. The model names source facts, provides evidence and groups steps under each goal. Use build_named_schema for the wire contract. The existing build_derivation_plan_schema describes internal artifacts. Single-stage synthesis produces the whole representation. Decomposed synthesis extracts named facts and goals first, then supplies one path per goal in order.
 
@@ -226,7 +234,7 @@ Read decision.payload.objective_progress alongside the formal comparison. A refu
 - The decision records response_status and discrepancies independently of action authorization. The pilot asks for one source-based reconciliation. A refuted second answer is marked hold_refuted_revision for human review and remains the scored solver response. The recomputation is never substituted automatically.
 
 
-The source_rule_review_v3 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
+The source_rule_review_v4 projection omits original claims, goal values, polarity, comparison results, free-form operation descriptions and coverage spans. It keeps sources, admitted facts, goal signatures, conditions, executable expressions and applicability checks. Trace review entries record the projection digest. Objections require a category and exact source quotation. Invalid review output enters the repair budget and unresolved concerns escalate. This checks citation presence only. Meaning remains model-dependent. A model may repeat an answer in a free-text label or in a constant. The reviewer cannot detect a missing goal from the original sentence. Inspect claim coverage separately.
 
 1. The planner names missing evidence with a description. Compatible predicate and field labels are retained. The verifier checks cited premises even when absent from operands.
 2. Steps declare an applicability array. Each guard binds a cited fact_id to an operator (eq, ne, gt, ge, lt, le), value and matching unit. A checked selector contributes to the result grade. Use an empty array for unconditional rules or branches evaluated inside the expression.

@@ -1,0 +1,140 @@
+"""Bounded rational arithmetic and non-authorizing display precision checks."""
+from decimal import Decimal, InvalidOperation, localcontext
+from fractions import Fraction
+import re
+
+
+def rational(value):
+    """Use the declared decimal representation, never the binary float expansion."""
+    if isinstance(value, bool):
+        raise ValueError('Boolean quantity')
+    if isinstance(value, Fraction):
+        result = value
+    else:
+        d = Decimal(str(value))
+        if not d.is_finite() or abs(d.as_tuple().exponent)>1000 or len(d.as_tuple().digits)>1000:
+            raise ValueError('Unsupported decimal magnitude')
+        result = Fraction(d)
+    if max(result.numerator.bit_length(), result.denominator.bit_length()) > 4096:
+        raise ValueError('Exact arithmetic capacity exceeded')
+    return result
+
+
+def display(value):
+    f = rational(value)
+    if f.denominator == 1:
+        return f.numerator
+    with localcontext() as ctx:
+        ctx.prec = 34
+        d = Decimal(f.numerator) / Decimal(f.denominator)
+    approx = float(d)
+    return approx if Decimal(str(approx)) == d else format(d,'f')
+
+
+def node_value(node):
+    """Only derived nodes created by the kernel can supply a rational carry."""
+    ratio = node.metadata.get('exact_ratio') if node.kind == 'derivation' else None
+    if not ratio:
+        return node.value
+    value = rational(Fraction(ratio))
+    if display(value) != node.value:
+        raise ValueError('Inconsistent rational carry')
+    return value
+
+
+def round_half_up(value, places):
+    quantum = Fraction(10) ** -places
+    magnitude = abs(value) / quantum
+    n = (2*magnitude.numerator + magnitude.denominator) // (2*magnitude.denominator)
+    return (-n if value < 0 else n) * quantum
+
+
+TOKEN = re.compile(r'(?<![\w.,+-])[+-]?\d+(?:\.\d+)?(?![\w]|[.,]\d)')
+
+
+def resolution(text, value):
+    """Return a display quantum only for an unambiguous original decimal token."""
+    try:
+        target = rational(value)
+        tokens = [m.group() for m in TOKEN.finditer(text) if rational(m.group()) == target]
+    except (ValueError, InvalidOperation):
+        return None
+    if len(tokens)!=1:
+        return None
+    return Fraction(10) ** Decimal(tokens[0]).as_tuple().exponent
+
+
+def compare_display(value, asserted, original):
+    """Half-away-from-zero is a diagnostic hypothesis, never an equality policy."""
+    step = resolution(original, asserted)
+    if not step:
+        return {'relation':'precision_unavailable'}
+    x, y = rational(value), rational(asserted)
+    rounded = round_half_up(x/step, 0) * step
+    relation = 'equal' if x==y else 'compatible_if_rounded' if rounded==y else 'different'
+    return dict(relation=relation, quantum=str(step), mode='nearest_ties_away_from_zero',
+                rounded=display(rounded), difference=str(x-y))
+
+
+def interval(value, quantum, factor):
+    """Bounds and endpoint closure for a displayed reading, in a shared unit."""
+    center = rational(value)*rational(factor)
+    half = quantum*rational(factor)/2
+    return center-half, center+half, center>0, center<0
+
+
+def overlap(a,b):
+    if a[1]==b[0]:
+        return a[3] and b[2]
+    if b[1]==a[0]:
+        return b[3] and a[2]
+    return max(a[0],b[0]) < min(a[1],b[1])
+
+
+def measurement_groups(records, registry):
+    """The model declares co-reference. Only independently bound literal readings qualify."""
+    from .premise_grounding import _quantity_spans
+    groups = {}
+    for rec in records.values():
+        group = rec.get('measurement_group')
+        if group:
+            groups.setdefault(group,[]).append(rec)
+    reports = []
+    for group, members in groups.items():
+        report = dict(group=group, relation='unresolved', readings=[])
+        reports.append(report)
+        if len(members)<2:
+            continue
+        first = members[0]
+        bounds = []
+        centers = []
+        try:
+            for rec in members:
+                if (rec['kind']!='literal' or rec['unit_provenance']!='explicit'
+                        or rec['polarity']!=1 or not rec['value_fixed_by_source']
+                        or any(first[k]!=rec[k] for k in ('entity','event','scope','conditions','revision_mode'))):
+                    break
+                unit = registry.lookup(rec['unit'])
+                if unit.dimension != registry.lookup(first['unit']).dimension:
+                    break
+                quote = rec['evidence']['quote']
+                factor = rational(unit.factor)
+                center = rational(rec['value'])*factor
+                spans = [quote[a:b] for val,_,(a,b),name,_ in _quantity_spans(quote,registry)
+                         if name==unit.name and rational(val)==center]
+                step = resolution(spans[0],rec['value']) if len(spans)==1 else None
+                if not step:
+                    break
+                bound = interval(rec['value'],step,factor)
+                bounds.append(bound)
+                centers.append(center)
+                report['readings'].append(dict(claim_id=rec['claim_id'],quantum=str(step),
+                    base_unit=registry.base(unit.dimension),base_interval=list(map(str,bound[:2])),
+                    closed=list(bound[2:])))
+            if len(bounds)==len(members):
+                report['relation'] = ('equal' if len(set(centers))==1 else
+                    'compatible_if_rounded' if all(overlap(a,b) for i,a in enumerate(bounds)
+                                                   for b in bounds[i+1:]) else 'inconsistent')
+        except (ValueError,TypeError,ArithmeticError):
+            continue
+    return reports

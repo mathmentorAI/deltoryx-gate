@@ -204,6 +204,36 @@ def _build_human_summary(
     return f"Resultado '{disposition}' ({', '.join(reasons)})."
 
 
+def answer_resolution(vp, disposition, progress, state):
+    """Separate the submitted assertion from a qualified, independently reproduced alternative."""
+    response = dict(status='review_required', candidate=None, automatically_substituted=False)
+    goals = vp.get('goals',[])
+    if (disposition!='INFORM' or vp.get('derivation_status')!='valid'
+            or vp.get('semantic_review')!='no_objection' or len(goals)!=1):
+        return response
+    g = goals[0]
+    response['submitted'] = g['target']
+    response['precision'] = g.get('precision')
+    if g['formal_comparison']=='satisfied':
+        response['status']='supported'
+        return response
+    if g['formal_comparison']!='contradicted':
+        return response
+    response['status']='refuted'
+    if (not state or state['response_kind']!='answer' or not progress
+            or progress['answer_goals']!=[g['goal_id']] or g['target']['conditions']
+            or g['target']['polarity']!=1):
+        return response
+    checks = progress['checks']
+    repeated = (any(c['kind']=='result' and c['current_id']==g['goal_id'] for c in checks)
+                and all(c['status']=='rechecked' for c in checks))
+    response['candidate'] = dict(conclusion=g['conclusion'], grade=(g.get('reliability') or {}).get('grade'),
+                                 assumptions=g['assumptions'], reproduced=repeated, review_required=True)
+    response['status'] = ('rounding_review' if (g.get('precision') or {}).get('relation')=='compatible_if_rounded'
+                          else 'reproduced_discrepancy' if repeated else 'unconfirmed_discrepancy')
+    return response
+
+
 def decide(context: ContextBundle, task: TaskSpec | None, verification: VerificationReceipt, *,
            action_policy: ActionPolicy | None = None, operation: Mapping[str,Any] | None = None,
            infrastructure: bool = False,
@@ -328,6 +358,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
             payload['response_status'] = 'supported_goals'
     if state:
         payload['objective_progress']=progress
+    payload['answer_resolution']=answer_resolution(vp,disposition,progress,state)
     payload['unit_interpretations'] = interpretations
     if interpretations:
         payload['human_summary'] += " Unidades interpretadas por el modelo: " + ", ".join(interpretations) + "."

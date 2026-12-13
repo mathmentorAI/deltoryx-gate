@@ -1,5 +1,7 @@
 """Cross-turn obligations. Prior results constrain a correction but never prove it."""
 from ..semantic.models import digest
+from fractions import Fraction
+from .precision import rational
 from .contracts import ContextBundle, GateResult
 from ._formal_utils import _value_kind, _values_match
 
@@ -115,6 +117,11 @@ def progress(state, vp, review, registry):
             ok = (slot not in used_results and all(old[k]==new[k] for k in ('conditions','scope','revision','polarity'))
                   and bool(old['unit'])==bool(new['unit'])
                   and _values_match(old['value'],old['unit'],new['value'],new['unit'],registry))
+            if ok and old.get('exact_ratio') and new.get('exact_ratio'):
+                def base_value(q):
+                    scale = rational(registry.lookup(q['unit']).factor) if q['unit'] else 1
+                    return Fraction(q['exact_ratio'])*scale
+                ok = base_value(old)==base_value(new)
             used_results.add(slot)
         elif item['kind'] in ('witness','gap') and ref in facts:
             ok = facts[ref]['value'] is not None

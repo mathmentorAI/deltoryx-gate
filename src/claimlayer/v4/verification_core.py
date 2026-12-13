@@ -1,7 +1,6 @@
 """Layer 5: check source bindings and execute structured goals. No LLM or original claim input."""
 from __future__ import annotations
 from dataclasses import asdict
-from decimal import Decimal
 import time
 from typing import Any, Mapping
 from ..semantic.models import EvidenceRef, canonical
@@ -16,7 +15,7 @@ from ._formal_utils import (
     _value_kind,
     _values_match,
 )
-from .operations import DEFAULT_OPERATION_CATALOG, OperationCatalog, _decimal_to_json
+from .operations import DEFAULT_OPERATION_CATALOG, OperationCatalog
 from .justification import ClaimNode, InferenceStep, JustificationGraph, VerificationObligation
 from .evaluation import evaluate_response, VerificationBudget
 from .verifiers import DEFAULT_VERIFIER_REGISTRY, VerifierRegistry, VerifierResult
@@ -25,6 +24,7 @@ from .confidence import compute_verification_confidence, goal_confidence_interva
 
 from .proof_search import backward_slice, proof_verdict
 from .obligations import check_condition, presence_signature
+from .precision import rational, node_value, compare_display, display, measurement_groups
 
 CORE_VERSION='verification-core-3'
 
@@ -118,6 +118,11 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
             source_issues[pid]=bad(str(exc),'Source binding failed','premises',claim_id=pid)
     if canonical(list(records.values()))!=canonical(premises.payload.get('admitted',[])):
         issues.append(bad('PREMISE_ARTIFACT_MISMATCH','Stored premise values do not match independent source checks','premises'))
+    measurements = measurement_groups(records,registry)
+    for check in measurements:
+        if check['relation'] in ('unresolved','inconsistent'):
+            issues.append(bad('MEASUREMENT_GROUP_CONFLICT','Review the grouped readings, precision and cited units.',
+                              'premises',measurement=check))
     if source_issues:
         issues.append(bad('REJECTED_SOURCE_PREMISES','Repair rejected premises even if omitted from operands.',
                           'premises',claim_ids=sorted(source_issues),
@@ -195,7 +200,7 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
     )
     statuses={r['derivation_status'] for r in results}
     aggregate='invalid' if 'invalid' in statuses else 'incomplete' if statuses!={'valid'} else 'valid'
-    payload=dict(derivation_status=aggregate,goals=results,issues=issues,
+    payload=dict(derivation_status=aggregate,goals=results,issues=issues,measurement_groups=measurements,
                  evidence_checks=list(records.values()),source_issues=list(source_issues.values()),proposed_operations=[o.describe() for o in proposed],
                  declared_goal_count=len(results),goals_with_conclusion=sum(r['conclusion'] is not None for r in results),
                  semantic_coverage='not_assessed',semantic_correctness_probability=None,
@@ -404,6 +409,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         if not inherited <= {canonical(c) for c in conditions}:raise ValueError('DROPPED_REQUIRED_CONDITION')
         cid=st['conclusion_id']
         nodes[cid]=ClaimNode(cid,kind='derivation',subject=output['subject'],predicate=output['predicate'],
+                             metadata={'exact_ratio':out.details['exact_ratio']} if 'exact_ratio' in out.details else {},
                              value=out.value,unit=out.unit,polarity=pn[0].polarity if spec.name=='identity' else 1,
                              text=f'{spec.name}({",".join(pids)}) = {out.value}',conditions=tuple(conditions),
                              condition_status='conditional' if conditions else 'unconditional',scope=output.get('scope',{}),
@@ -567,15 +573,26 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         profile.effective_unit_registry(),
         allow_annualized_currency=has_annual_rate_input,
     ) and conc.polarity==goal['polarity']
+    if _value_kind(conc.value)=='number':
+        value = rational(node_value(conc))
+        comparable_units = True
+        if conc.unit and goal['unit']:
+            a, b = registry.lookup(conc.unit), registry.lookup(goal['unit'])
+            comparable_units = a.dimension == b.dimension
+            if comparable_units:
+                value = value * rational(a.factor) / rational(b.factor)
+        if comparable_units:
+            row['conclusion']['exact_ratio'] = str(rational(value))
+            row['precision'] = compare_display(value,goal['value'],goal['original_quote'])
     if conc.unit is not None and goal['unit'] is not None and _value_kind(conc.value)=='number':
         try:
             conc_u=registry.lookup(conc.unit)
             goal_u=registry.lookup(goal['unit'])
             if conc_u.dimension==goal_u.dimension and conc_u.name!=goal_u.name:
-                target_dec=Decimal(str(conc.value))*Decimal(conc_u.factor)/Decimal(goal_u.factor)
+                target_dec=value
                 row['conclusion']={
                     **row['conclusion'],
-                    'value': _decimal_to_json(target_dec),
+                    'value': display(target_dec),
                     'unit': goal_u.name,
                     'base_value': conc.value,
                     'base_unit': conc.unit,

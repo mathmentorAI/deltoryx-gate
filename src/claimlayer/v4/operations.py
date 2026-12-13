@@ -8,6 +8,8 @@ deterministically without executing model-generated code or reading the system c
 from __future__ import annotations
 
 from calendar import monthrange
+from fractions import Fraction
+from .precision import rational, display, node_value
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -178,12 +180,19 @@ def _decimal_to_json(val: Decimal) -> int | float | str:
     return format(norm, "f")
 
 
+def _to_fraction(value):
+    if isinstance(value,Fraction):
+        return rational(value)
+    d = _to_decimal(value)
+    return rational(d) if d is not None else None
+
+
 def _extract_quantity_pair(
     node_or_val: ClaimNode | Mapping[str, Any] | Any,
     default_unit: str | None = None,
-) -> tuple[Decimal | None, str | None]:
+) -> tuple[Fraction | None, str | None]:
     if isinstance(node_or_val, ClaimNode):
-        val = node_or_val.value
+        val = node_value(node_or_val)
         unit = node_or_val.unit
     elif isinstance(node_or_val, Mapping):
         if "value" in node_or_val and ("unit" in node_or_val or default_unit is not None):
@@ -192,22 +201,22 @@ def _extract_quantity_pair(
         else:
             return None, default_unit
     else:
-        return _to_decimal(node_or_val), default_unit
+        return _to_fraction(node_or_val), default_unit
 
     if isinstance(val, Mapping) and "value" in val:
-        return _to_decimal(val.get("value")), val.get("unit") or unit
-    return _to_decimal(val), unit
+        return _to_fraction(val.get("value")), val.get("unit") or unit
+    return _to_fraction(val), unit
 
 
 def _convert_to_base_decimal(
-    value: Decimal,
+    value: Fraction,
     unit_label: str | None,
     registry: UnitRegistry,
-) -> tuple[Decimal, str | None, str | None]:
+) -> tuple[Fraction, str | None, str | None]:
     if not unit_label:
         return value, None, None
     unit_obj = registry.lookup(unit_label)
-    base_val = value * Decimal(unit_obj.factor)
+    base_val = value * rational(unit_obj.factor)
     return base_val, unit_obj.dimension, registry.base(unit_obj.dimension)
 
 
@@ -232,10 +241,10 @@ def normalize_day_offset(
             return None, f"INCOMPATIBLE_OFFSET_UNIT:{unit}"
         if u_obj.dimension != "duration_calendar_days":
             return None, f"INCOMPATIBLE_OFFSET_UNIT:{unit}"
-        scaled = val * Decimal(u_obj.factor)
+        scaled = val * rational(u_obj.factor)
     else:
         scaled = val
-    if scaled != scaled.to_integral_value():
+    if scaled.denominator != 1:
         return None, "NON_INTEGER_DAY_OFFSET"
     return int(scaled), None
 
@@ -295,6 +304,9 @@ class OperationOutput:
         if self.error_kind is not None and self.error_kind not in ERROR_KINDS:
             raise ValueError(f"Unsupported error_kind {self.error_kind!r}; expected one of {ERROR_KINDS}.")
         clean_details = dict(self.details or {})
+        if isinstance(self.value, Fraction):
+            clean_details['exact_ratio'] = str(rational(self.value))
+            object.__setattr__(self, 'value', display(self.value))
         canonical({"value": self.value, "details": clean_details})
         object.__setattr__(self, "details", clean_details)
         object.__setattr__(self, "assumptions", tuple(str(a) for a in (self.assumptions or ())))
@@ -633,7 +645,7 @@ def _exec_temporal_duration(
 
 
 def _select_additive_unit(
-    raw_pairs: Sequence[tuple[Decimal, str | None]],
+    raw_pairs: Sequence[tuple[Fraction, str | None]],
     expected_dim: str,
     parameters: Mapping[str, Any],
     reg: UnitRegistry,
@@ -652,7 +664,7 @@ def _select_additive_unit(
         names = [u.name for u in canon_objs]
         if len(set(names)) == 1:
             return names[0]
-        return min(canon_objs, key=lambda u: Decimal(u.factor)).name
+        return min(canon_objs, key=lambda u: rational(u.factor)).name
     return reg.base(expected_dim)
 
 
@@ -669,9 +681,9 @@ def _exec_additive(
             error_kind="formal_error",
         )
     reg = profile.effective_unit_registry()
-    converted: list[Decimal] = []
+    converted: list[Fraction] = []
     dims: list[str | None] = []
-    raw_pairs: list[tuple[Decimal, str | None]] = []
+    raw_pairs: list[tuple[Fraction, str | None]] = []
     for p in premises:
         val, unit = _extract_quantity_pair(p)
         if val is None:
@@ -704,9 +716,9 @@ def _exec_additive(
 
     expected_dim = next(iter(non_null_dims), None)
     if op == "add":
-        res = sum(converted, Decimal(0))
+        res = sum(converted, rational(0))
     else:
-        res = converted[0] - sum(converted[1:], Decimal(0))
+        res = converted[0] - sum(converted[1:], rational(0))
 
     if expected_dim is not None:
         if op == "sub" and expected_dim == "ratio":
@@ -717,14 +729,14 @@ def _exec_additive(
             res_out = res
         else:
             out_unit = _select_additive_unit(raw_pairs, expected_dim, parameters, reg)
-            res_out = res / Decimal(reg.lookup(out_unit).factor)
+            res_out = res / rational(reg.lookup(out_unit).factor)
     else:
         out_unit = None
         res_out = res
 
     return OperationOutput(
         ok=True,
-        value=_decimal_to_json(res_out),
+        value=res_out,
         unit=out_unit,
         details={
             "operation": op,
@@ -764,7 +776,7 @@ def _exec_mul(
         if dim is not None and not reg.is_rate_or_ratio_dimension(dim)
     ]
     out_unit: str | None = None
-    res = Decimal(1)
+    res = rational(1)
     if len(non_rate_dim_entries) > 1:
         return OperationOutput(ok=False, error_code="UNDECLARED_COMPOUND_UNIT", error_kind="formal_error",
                                details={"dimensions": dims})
@@ -777,25 +789,25 @@ def _exec_mul(
             if reg.is_rate_or_ratio_dimension(dim) and raw_u:
                 factor = reg.rate_factor_to_unitless(raw_u)
                 assert factor is not None
-                res *= raw_v * factor
+                res = rational(res * raw_v * rational(factor))
             else:
-                res *= raw_v
+                res = rational(res * raw_v)
     elif not any(d is not None for d in dims):
         for raw_v, _ in pairs:
             assert raw_v is not None
-            res *= raw_v
+            res = rational(res * raw_v)
     else:
         for (raw_v, raw_u), dim in zip(pairs, dims):
             assert raw_v is not None
             if reg.is_rate_or_ratio_dimension(dim) and raw_u:
                 factor = reg.rate_factor_to_unitless(raw_u)
                 assert factor is not None
-                res *= raw_v * factor
+                res = rational(res * raw_v * rational(factor))
             else:
-                res *= raw_v
+                res = rational(res * raw_v)
     return OperationOutput(
         ok=True,
-        value=_decimal_to_json(res),
+        value=res,
         unit=out_unit,
         details={"computed_exact": str(res), "dimensions": dims},
     )
@@ -823,18 +835,18 @@ def _exec_div(
         res = nb / db
         target_u = parameters.get("target_unit")
         if target_u and reg.lookup(str(target_u)).dimension == "ratio":
-            res = res * Decimal(100)
-            return OperationOutput(ok=True, value=_decimal_to_json(res), unit="percent", details={"computed_exact": str(res)})
-        return OperationOutput(ok=True, value=_decimal_to_json(res), unit=None, details={"computed_exact": str(res)})
+            res = res * rational(100)
+            return OperationOutput(ok=True, value=res, unit="percent", details={"computed_exact": str(res)})
+        return OperationOutput(ok=True, value=res, unit=None, details={"computed_exact": str(res)})
     if ndim is not None and ddim is None:
         assert n_unit is not None
         res = n_val / d_val
-        return OperationOutput(ok=True, value=_decimal_to_json(res), unit=reg.lookup(n_unit).name, details={"computed_exact": str(res)})
+        return OperationOutput(ok=True, value=res, unit=reg.lookup(n_unit).name, details={"computed_exact": str(res)})
     if ddim is not None:
         return OperationOutput(ok=False, error_code="UNDECLARED_COMPOUND_UNIT", error_kind="formal_error",
                                details={"dimensions": [ndim, ddim]})
     res = n_val / d_val
-    return OperationOutput(ok=True, value=_decimal_to_json(res), unit=None, details={"computed_exact": str(res)})
+    return OperationOutput(ok=True, value=res, unit=None, details={"computed_exact": str(res)})
 
 
 def _exec_pct(
@@ -854,13 +866,13 @@ def _exec_pct(
             factor = reg.rate_factor_to_unitless(rate_u)
             if factor is None:
                 return OperationOutput(ok=False, error_code="PERCENTAGE_RATE_INVALID_UNIT", error_kind="formal_error")
-            rate_factor = rate_v * factor
+            rate_factor = rate_v * rational(factor)
         else:
-            rate_factor = rate_v if parameters.get("rate_is_fraction") else rate_v / Decimal(100)
+            rate_factor = rate_v if parameters.get("rate_is_fraction") else rate_v / rational(100)
     except UnmappedProposal as exc:
         return OperationOutput(ok=False, error_code=f"UNKNOWN_UNIT:{exc.detail}", error_kind="formal_error")
     res = conv_base * rate_factor
-    return OperationOutput(ok=True, value=_decimal_to_json(res), unit=base_unit, details={"computed_exact": str(res)})
+    return OperationOutput(ok=True, value=res, unit=base_unit, details={"computed_exact": str(res)})
 
 
 def _exec_comparison(
@@ -876,7 +888,7 @@ def _exec_comparison(
     if len(premises) >= 2:
         r_val, r_unit = _extract_quantity_pair(premises[1])
     elif "threshold" in parameters:
-        r_val, r_unit = _to_decimal(parameters["threshold"]), parameters.get("threshold_unit") or l_unit
+        r_val, r_unit = _to_fraction(parameters["threshold"]), parameters.get("threshold_unit") or l_unit
     else:
         return OperationOutput(ok=False, error_code="MISSING_COMPARISON_RHS", error_kind="missing_input")
     if l_val is None or r_val is None:
@@ -888,7 +900,7 @@ def _exec_comparison(
         return OperationOutput(ok=False, error_code=f"UNKNOWN_COMPARISON_UNIT:{exc.detail}", error_kind="formal_error")
     if ldim is not None and rdim is not None and ldim != rdim:
         return OperationOutput(ok=False, error_code="COMPARISON_UNIT_DIMENSION_MISMATCH", error_kind="formal_error")
-    tol = Decimal("1e-9") * max(Decimal(1), abs(lb), abs(rb))
+    tol = rational("1e-9") * max(rational(1), abs(lb), abs(rb))
     holds = {
         "eq": abs(lb - rb) <= tol,
         "ne": abs(lb - rb) > tol,
@@ -931,10 +943,10 @@ def _exec_unit_conversion(
             error_kind="formal_error",
             details={"source_dimension": src_u.dimension, "target_dimension": tgt_u.dimension},
         )
-    converted = (val * Decimal(src_u.factor)) / Decimal(tgt_u.factor)
+    converted = (val * rational(src_u.factor)) / rational(tgt_u.factor)
     return OperationOutput(
         ok=True,
-        value=_decimal_to_json(converted),
+        value=converted,
         unit=tgt_u.name,
         details={"source_value": str(val), "source_unit": src_u.name, "target_unit": tgt_u.name},
     )
@@ -950,7 +962,7 @@ def _exec_identity(
     p = premises[0]
     return OperationOutput(
         ok=True,
-        value=p.value,
+        value=node_value(p),
         unit=p.unit,
         details={"source_claim_id": p.claim_id},
     )
@@ -1169,7 +1181,7 @@ def build_default_operation_catalog() -> OperationCatalog:
                 name="sub",
                 version="1.0.0",
                 family="arithmetic",
-                description="Subtract premise[1..] from premise[0] using exact Decimal arithmetic and compatible UnitRegistry dimensions.",
+                description="Subtract premise[1..] from premise[0] using exact rational arithmetic and compatible UnitRegistry dimensions.",
                 inputs=(
                     {"role": "minuend", "type": "number_or_quantity", "required": True},
                     {"role": "subtrahend", "type": "number_or_quantity", "required": True},
@@ -1182,7 +1194,7 @@ def build_default_operation_catalog() -> OperationCatalog:
                 name="add",
                 version="1.0.0",
                 family="arithmetic",
-                description="Add two or more numeric or unit-compatible premises using exact Decimal arithmetic.",
+                description="Add two or more numeric or unit-compatible premises using exact rational arithmetic.",
                 inputs=(
                     {"role": "term_0", "type": "number_or_quantity", "required": True},
                     {"role": "term_1", "type": "number_or_quantity", "required": True},
@@ -1195,7 +1207,7 @@ def build_default_operation_catalog() -> OperationCatalog:
                 name="mul",
                 version="1.0.0",
                 family="arithmetic",
-                description="Multiply two or more numeric/rate premises using exact Decimal arithmetic.",
+                description="Multiply two or more numeric/rate premises using exact rational arithmetic.",
                 inputs=(
                     {"role": "factor_0", "type": "number_or_quantity", "required": True},
                     {"role": "factor_1", "type": "number_or_quantity", "required": True},
@@ -1208,7 +1220,7 @@ def build_default_operation_catalog() -> OperationCatalog:
                 name="div",
                 version="1.0.0",
                 family="arithmetic",
-                description="Divide premise[0] by non-zero premise[1] using exact Decimal arithmetic.",
+                description="Divide premise[0] by non-zero premise[1] using exact rational arithmetic.",
                 inputs=(
                     {"role": "numerator", "type": "number_or_quantity", "required": True},
                     {"role": "denominator", "type": "number_or_quantity", "required": True},

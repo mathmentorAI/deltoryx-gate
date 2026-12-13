@@ -1,5 +1,6 @@
 """Compile a named, declarative proof into the existing Gate layer contracts."""
 import ast
+from decimal import Decimal
 import math
 import re
 from graphlib import CycleError, TopologicalSorter
@@ -57,7 +58,8 @@ def formula_tree(text):
     if not isinstance(text, str) or len(text) > 4096:
         fail('Expected a formula string of at most 4096 characters')
     try:
-        root = ast.parse(text.strip(), mode='eval').body
+        text = text.strip()
+        root = ast.parse(text, mode='eval').body
     except (SyntaxError, ValueError, RecursionError):
         fail('Invalid formula syntax. Use named inputs, arithmetic and qty(number,"unit").')
     if sum(1 for _ in ast.walk(root)) > 600:
@@ -79,6 +81,8 @@ def formula_tree(text):
         if isinstance(node, ast.Constant) and type(node.value) in (str,int,float,bool):
             if isinstance(node.value,float) and not math.isfinite(node.value):
                 fail('Nonfinite constant')
+            if type(node.value) is float and Decimal(ast.get_source_segment(text,node)) != Decimal(str(node.value)):
+                fail('Lossy decimal literal. Express the constant as an exact ratio of integers.')
             return {'const':node.value}
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return {'op':'neg','args':[child(node.operand)]}

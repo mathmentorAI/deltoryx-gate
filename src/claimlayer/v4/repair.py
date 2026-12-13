@@ -137,7 +137,7 @@ def validation_state(event):
     """
     artifacts = event.get('artifacts', {})
     verification = event.get('verification', {}).get('payload', {})
-    proposal = event.get('effective_proposal', event.get('merged_proposal', event['raw_proposal']))
+    proposal = event.get('effective_proposal', event.get('merged_proposal', event.get('normalized_proposal',event['raw_proposal'])))
     issues = event.get('issues', [])
     state = dict(proposed=digest(proposal), validated=None,
                  rejected=[i['code'] for i in issues if i.get('code') != 'UNCOVERED_CLAIM_SPANS'])

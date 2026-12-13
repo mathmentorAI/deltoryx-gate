@@ -9,6 +9,7 @@ from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
 from .repair import validation_state, restore_validated, fills_units, same_frozen_goals
 from .intermediate import compile_named, merge_named
+from .structural import normalize_named
 from .equivalence import certify
 from .continuity import bind_objective, progress, EXTRA_FIELDS
 from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, repair_requirements,
@@ -228,15 +229,20 @@ class ClaimVerifier:
             try:
                 if not isinstance(raw,dict):
                     raise ValueError('Expected proposal object')
+                named = isinstance(active_planner,ClaimDerivationPlanner)
+                if named:
+                    audit = event['normalization'] = {}
+                    raw = normalize_named(raw,base=repair_base if allow_patch else None,audit=audit)
+                    if audit['before']!=audit['after']:
+                        event['normalized_proposal']=raw
                 if raw.get('patch') is True:
                     if not allow_patch:
                         raise ValueError('NO_REPAIR_BASE')
                     raw=merge_named(repair_base,raw)
                     event['merged_proposal']=raw
-                named = isinstance(active_planner,ClaimDerivationPlanner)
                 if named:
                     named_source=resolve_handles(raw,concepts)
-                    if named_source!=raw:
+                    if 'normalized_proposal' in event or named_source!=raw:
                         event['effective_proposal']=named_source
                     if repair_base is not None and not fresh_escalation:
                         audit=event['repair_contract']=dict(base_digest=digest(repair_base))
@@ -391,7 +397,11 @@ class ClaimVerifier:
                 if not needs_repair:break
             except (ContractError,ValueError,TypeError,KeyError,IndexError) as exc:
                 issue=exc.to_dict() if isinstance(exc,ContractError) else problem('MALFORMED_PROPOSAL',str(exc),stage='planning',detected_by='layer_contracts',repair_owner='planning')
-                event.update(status='rejected',issues=[issue]);traces.append(event);feedback=[issue]
+                failure=digest([issue.get('code'),issue.get('message')])
+                event.update(status='rejected',issues=[issue],repeated_defect=last_failure==failure)
+                last_failure=failure
+                traces.append(event)
+                feedback=[issue]
                 if isinstance(active_planner,ClaimDerivationPlanner):
                     event['validation_state']=validation_state(event)
                     # Contract rejection cannot promote any part of this proposal.

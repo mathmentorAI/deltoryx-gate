@@ -231,7 +231,7 @@ def compile_named(raw, context):
         edges, compiled = {}, {}
         for name, item in steps.items():
             extra=set(item)-{'name','operation','args','formula','unit','parameters','output',
-                             'assumptions','rule_sources','applicability'}
+                             'assumptions','rule_sources','applicability','selector_source'}
             if extra:
                 fail(f'{name}: unsupported step fields {sorted(extra)}')
             cid = local[name]
@@ -283,6 +283,11 @@ def compile_named(raw, context):
                                   conclusion_id=cid,parameters=params,output=item.get('output'),
                                   assumptions=sequence(item.get('assumptions',[])),
                                   applicability=guards,rule_sources=[names[r] for r in rules])
+            source = item.get('selector_source')
+            if source is not None:
+                if not formula or symbol(source) not in names:
+                    fail(f'{name}: selector_source requires a named observation and a formula')
+                compiled[name]['selector_source'] = names[source]
         order = dependency_order(edges) if edges else []
         for name in order:
             step = compiled[name]

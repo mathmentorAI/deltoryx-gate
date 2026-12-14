@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-37`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-38`.
 
 ## Python Usage
 
@@ -289,3 +289,7 @@ A presence witness may preserve a previous calculation for inspection even under
 For a bound objective, a refuted absence claim and an unanswered question have different proof obligations. Repeated reviews citing the same other missing requirement can justify abstention. When the decision instead requests `next_action=derive_question`, use the original question verbatim with `response_kind=question` and the same objective and sources. A single refuted absence or a failed planning attempt can trigger this search. Make a fresh linked pair of calls, using the repeat result as the parent of the first call. The continuation cannot recursively trigger another search. Check the objective key before using the resolution. A question has a null asserted value. Its receipt uses `formal_comparison=not_evaluated` and can record `proof_verdict=derived`. No claim has been accepted and no action is authorized.
 
 The compiler expands bounded integer powers of named inputs. Registered product and quotient labels with known components use an exact rational factor. Opaque components retain the interpreted treatment. The review identifies static selectors and the verifier checks them against executed guards. The model remains responsible for identifying which branches exist. The independent resolution can publish the exact reproduced value even when the submitted decimal is compatible with rounding. The original comparison remains unchanged.
+
+### Conditional proof metadata
+
+For formula steps, selector_source is an optional observation name on a computed selector. Use a separate applicability guard on the consuming rule to retain the literal source threshold. The compiled step links to the source fact ID. In exact-expression-3, operation_certificate.decisions records the executed branches and selector_nonzero retains local domain checks. A reproduced conclusion can expose branch_proofs, equivalence_scope and interpretations. In source_rule_review_v16 each interpreted unitless text fact receives a fact_id, a verbatim quote and a reason. The source-side assessment remains conditional on model interpretation.

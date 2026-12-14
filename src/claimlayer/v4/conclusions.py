@@ -100,6 +100,19 @@ def offer_conclusion(previous, context, verification, decision, registry, *, sup
                        scope='conditional_on_cited_sources_and_model_interpretation',
                        review_required=True, authorized=False, automatically_substituted=False,
                        previous_decision=state['previous_decision'], proofs=proofs)
+    readings = [v.payload.get('interpretations',[]) for v in (previous.verification,verification)]
+    if any(readings):
+        certificate['interpretations'] = readings
+    paths = []
+    for receipt in (previous.verification,verification):
+        operation = receipt.payload['goals'][0].get('operation_certificate') or {}
+        paths.append(dict(fingerprint=operation.get('fingerprint'),decisions=operation.get('decisions',[]),
+                          selector_nonzero=operation.get('selector_nonzero',{})))
+    if any(p['decisions'] for p in paths):
+        certificate['branch_proofs'] = paths
+        certificate['equivalence_scope'] = 'executed_branches_under_verified_conditions'
+        if any('corroboration' in d for p in paths for d in p['decisions']):
+            certificate['grade'] = weakest([certificate['grade'],'E'])
     bridges = [a for c in checks for a in c.get('alignments',[])]
     if bridges:
         certificate['selector_alignments'] = bridges

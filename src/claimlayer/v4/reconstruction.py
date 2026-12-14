@@ -269,7 +269,7 @@ def evaluate_expression(
     unit_registry: UnitRegistry | None = None,
     return_unit: bool = False,
     exact: bool = False,
-    output_unit=None, conversions=None,
+    output_unit=None, conversions=None, decisions=None,
 ) -> Any:
     """Interpret a validated expression over input values. Pure; no I/O; bounded."""
 
@@ -293,7 +293,13 @@ def evaluate_expression(
         op, args = node["op"], node["args"]
         if op == "if":
             cond_v, _ = ev(args[0], cur_env, cur_units)
-            return ev(args[1], cur_env, cur_units) if _bool(cond_v) else ev(args[2], cur_env, cur_units)
+            selected = 1 if _bool(cond_v) else 2
+            if decisions is not None:
+                decisions.append(dict(node=digest(node),operation=op,selected=selected,
+                                      condition=args[0],truth=selected==1,
+                                      readings={k:dict(value=str(v) if isinstance(v,Fraction) else v,
+                                                       unit=cur_units.get(k)) for k,v in cur_env.items()}))
+            return ev(args[selected], cur_env, cur_units)
         if op == "and":
             return all(_bool(ev(a, cur_env, cur_units)[0]) for a in args), None
         if op == "or":
@@ -333,9 +339,12 @@ def evaluate_expression(
                 return sum((_num(v) for v in vals), rational(0)), out_u
             if op == "sub":
                 return _num(vals[0]) - _num(vals[1]), out_u
-            if op == "min":
-                return min(_num(v) for v in vals), out_u
-            return max(_num(v) for v in vals), out_u
+            numbers = [_num(v) for v in vals]
+            chosen = (min if op=="min" else max)(numbers)
+            if decisions is not None:
+                decisions.append(dict(node=digest(node),operation=op,selected=numbers.index(chosen),
+                                      operands=list(map(str,numbers)),unit=out_u))
+            return chosen, out_u
 
         if op == "mul":
             r = rational(1)
@@ -709,10 +718,10 @@ def _make_executor(op: ProposedOperation):
             env = {name: node_value(p) for name, p in zip(op.inputs, premises)}
             units_env = {name: p.unit for name, p in zip(op.inputs, premises)}
         try:
-            conversions = []
+            conversions, decisions = [], []
             value, inferred = evaluate_expression(op.expression, env, units_env=units_env, unit_registry=reg,
                                                   return_unit=True, exact=True, output_unit=op.output_unit,
-                                                  conversions=conversions)
+                                                  conversions=conversions, decisions=decisions)
         except ExpressionError as exc:
             msg = str(exc)
             if "UNIT_MISMATCH_IN_PROPOSED_EXPRESSION" in msg:
@@ -753,7 +762,7 @@ def _make_executor(op: ProposedOperation):
         if compound:
             assumptions.append(f"compound_unit_interpreted_by_model:{unit}")
         return OperationOutput(ok=True, value=value, unit=unit,
-                               details={"proposed_operation": op.name, "exact_conversions": conversions, "product_factor":product_factor, "grade": "E" if compound else "C",
+                               details={"proposed_operation": op.name, "decisions": decisions, "exact_conversions": conversions, "product_factor":product_factor, "grade": "E" if compound else "C",
                                         "inputs": {k:_out(v) for k,v in env.items()}, "unit_interpreted": compound},
                                assumptions=tuple(assumptions))
     return _exec

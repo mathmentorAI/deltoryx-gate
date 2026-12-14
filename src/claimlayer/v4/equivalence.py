@@ -9,6 +9,8 @@ from functools import reduce
 
 from ..semantic.models import canonical, digest
 from .precision import rational
+from .branch_proof import specialize
+from .proof_search import expression_dependencies
 from .semantic_identity import guard_signature
 from .quantities import scale, cited_ratio, additive_scales, product_scale
 
@@ -194,6 +196,8 @@ def signature(goal, facts, plan, registry):
             fixed[pid] = registered
     env, guards, domain, steps = {}, [], set(), []
     symbols = set()
+    producers, branches, domains, dependencies = {}, [], {}, {}
+    observations = {}
     for pid in goal['proof']['operand_leaves']:
         f = facts[pid]
         if pid in fixed:
@@ -207,11 +211,15 @@ def signature(goal, facts, plan, registry):
             unit = f['unit']
             factor = rational(registry.lookup(unit).factor) if unit else 1
             env[pid] = times(variable(key),constant(rational(1)/factor)),unit
+            observations[key] = f['value']
     routes = {key:digest([terms(poly),unit]) for key,(poly,unit) in env.items()}
     assumptions = list(plan.get('assumptions',[]))
     for st in goal['verified_steps']:
         op = st['operation']
         raw = meta[st['step_id']]
+        cid = st['conclusion_id']
+        dependencies[cid] = set(st['premises'])
+        local_domain = domains[cid] = set()
         assumptions.extend(raw.get('assumptions',[]))
         for guard in st['applicability']:
             # Each guard was checked on the executed path. Conjunction is idempotent.
@@ -224,7 +232,20 @@ def signature(goal, facts, plan, registry):
             if spec.get('input_units') or st['details'].get('unit_interpreted'):
                 raise ValueError('Unresolved unit interpretation')
             expr = spec['expression']
-            value, inferred = normalize(expr,dict(zip(spec['inputs'],args,strict=True)),registry,domain,unit)
+            refs = dict(zip(spec['inputs'],st['premises'],strict=True))
+            inputs = dict(zip(spec['inputs'],args,strict=True))
+            bindings = {k:[terms(p),u] for k,(p,u) in inputs.items()}
+            selected, checks = specialize(expr,st,refs,bindings,producers,facts,registry)
+            branches.extend(checks)
+            for check in checks:
+                if 'guard_key' in check:
+                    guards.append(('dynamic',check['guard_key']))
+            if checks and all('corroboration' in c for c in checks):
+                # Dedicated selector arithmetic remains in the receipt. Only the
+                # selected expression contributes to the common result domain.
+                dependencies[cid] = expression_dependencies(selected,refs)
+            preferred = None if expr.get('op')=='if' else unit
+            value, inferred = normalize(selected,inputs,registry,local_domain,preferred)
             if inferred=='__compound__' and st['details'].get('product_factor'):
                 bindings = {k:u for k,(_,u) in zip(spec['inputs'],args,strict=True)}
                 factor = product_scale(expr,bindings,unit,registry)
@@ -246,13 +267,29 @@ def signature(goal, facts, plan, registry):
             # Preserve the domain of catalog nodes even if algebra cancels them.
             symbols.add(opaque)
             steps.append(digest([opaque,sources]))
+        producers[cid] = st,raw.get('selector_source')
         env[st['conclusion_id']] = value,unit
         routes[st['conclusion_id']] = steps[-1]
     value,unit = env[goal['proof']['root']]
-    form = dict(version='exact-expression-2', terms=terms(value), unit=unit,
+    active = {goal['proof']['root']}
+    for cid in reversed(dependencies):
+        if cid in active:
+            active.update(dependencies[cid])
+            domain.update(domains[cid])
+    conditional = set().union(*(v for k,v in domains.items() if k not in active)) - domain
+    if conditional and not any('corroboration' in c for c in branches):
+        raise ValueError('Unbound selector domain')
+    local_nonzero = {}
+    for key in sorted(conditional):
+        observed = rational(observations[key])
+        if not observed:
+            raise ValueError('Undefined selector')
+        local_nonzero[key] = str(observed)
+    form = dict(version='exact-expression-3', terms=terms(value), unit=unit,
                 nonzero=sorted(domain), inputs=sorted(symbols), guards=sorted(key for _,key in set(guards)),
                 assumptions=sorted(map(canonical,assumptions)))
-    return dict(form=form, fingerprint=digest(form), route=routes[goal['proof']['root']], registered_scales=fixed)
+    return dict(form=form, fingerprint=digest(form), route=routes[goal['proof']['root']], registered_scales=fixed,
+                decisions=branches, selector_nonzero=local_nonzero)
 
 
 def certify(vp,plan,registry):

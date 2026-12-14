@@ -14,6 +14,7 @@ Additionally return alignments, one object per selector_pairs entry with pair_id
 equivalent (boolean), quote (copy the literal anchor exactly), reason (specific justification).
 Judge whether both labels denote the same category for the cited observation under
 the applicable source rule. Check entity, event, context, exceptions and branch.
+Ordinary translations can be justified by language knowledge. Explain the translation.
 A shared field or a plausible association is insufficient. If uncertain, ambiguous
 or different, return false. A prior label is untrusted and cannot establish a fact.
 Continue to link the earlier input independently in links."""
@@ -112,4 +113,37 @@ def reviewed_pairs(state, facts, review):
                 for f,v in ((prior,pair['before']), (fact,pair['after']))]
         result.setdefault(item['owner'], []).append(dict(pair, reason=row['reason'],
                                                          old_key=keys[0], new_key=keys[1]))
+    return result
+
+
+READING_SCHEMA = {'type':'array','items':{'type':'object','additionalProperties':False,
+    'required':['fact_id','quote','reason'],
+    'properties':{k:{'type':'string'} for k in ('fact_id','quote','reason')}}}
+READING_PROMPT = """
+Also return interpretations, an array with one object per interpretation_ids entry.
+Give fact_id, quote (exact original words from the cited fact evidence, in the
+source language) and reason (explain the meaning and contextual justification).
+An ordinary translation is a model interpretation, never a new literal. No separate
+translation rule is needed. Report doubtful or wrong readings in issues. If issues
+is nonempty, interpretations may be empty."""
+
+
+def reviewed_readings(payload, rows):
+    """Bind the independent reviewer's interpretation to the precise admitted reading."""
+    expected = set(payload['interpretation_ids'])
+    facts = {f['claim_id']:f for f in payload['facts']}
+    if not isinstance(rows,list) or len(rows)!=len(expected):
+        raise ValueError('Each interpreted category requires one justification')
+    result = []
+    for row in rows:
+        if (not isinstance(row,dict) or set(row)!={'fact_id','quote','reason'}
+                or not all(isinstance(v,str) and v.strip() for v in row.values())
+                or row['fact_id'] not in expected):
+            raise ValueError('Unknown, duplicate or incomplete reading')
+        expected.remove(row['fact_id'])
+        fact = facts[row['fact_id']]
+        if row['quote'] not in fact['evidence']['quote']:
+            raise ValueError('Interpretation must quote its own evidence')
+        result.append(dict(row,document_id=fact['evidence']['document_id'],
+                           interpreted_value=fact['value'],responsibility='model'))
     return result

@@ -13,6 +13,7 @@ from .intermediate import compile_named, merge_named
 from .structural import normalize_named
 from .equivalence import certify
 from .continuity import bind_objective, progress, EXTRA_FIELDS
+from .selector_alignment import reviewed_readings
 from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, repair_requirements,
                               extend_registry, public_registry)
 from .obligations import selector_findings, review_findings, REVIEW_MODE, review_payload
@@ -338,6 +339,10 @@ class ClaimVerifier:
                         infrastructure=review.error_kind=='provider_error'
                         try:
                             proposal=review.proposal
+                            if review.ok and review_input.get('interpretation_ids') and isinstance(proposal,dict):
+                                if not proposal.get('issues'):
+                                    trial['interpretations'] = reviewed_readings(review_input,proposal.get('interpretations'))
+                                proposal = {k:v for k,v in proposal.items() if k!='interpretations'}
                             if continuity and review.ok:
                                 optional = {'alignments'} if review_input.get('selector_pairs') else set()
                                 if not isinstance(proposal,dict) or set(proposal)-optional != {'issues',*EXTRA_FIELDS}:

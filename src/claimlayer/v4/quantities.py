@@ -13,6 +13,14 @@ def scale(source, target, registry):
     return rational(a.factor) / rational(b.factor)
 
 
+def additive_scales(units, registry, preferred=None):
+    """Exact common scale for a mixed sum or difference. Never assume a unit."""
+    if not units or not all(units) or '__compound__' in units:
+        raise ValueError('Missing or compound additive unit')
+    target = registry.lookup(preferred or units[0]).name
+    return target, [scale(u,target,registry) for u in units]
+
+
 def exact_quantity(item):
     if item.get('exact_ratio'):
         return rational(Fraction(item['exact_ratio']))

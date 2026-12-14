@@ -54,7 +54,7 @@ def dependency_order(edges):
     return order
 
 
-def formula_tree(text):
+def formula_tree(text, *, allow_quantity=False):
     """Parse a bounded expression into data. No evaluation, attributes or arbitrary calls."""
     if not isinstance(text, str) or len(text) > 4096:
         fail('Expected a formula string of at most 4096 characters')
@@ -102,7 +102,7 @@ def formula_tree(text):
         fail('Unsupported formula element. Only arithmetic, comparisons, qty and declared primitives are allowed.')
 
     expr = visit(root)
-    if not inputs:
+    if not inputs and not (allow_quantity and 'const' in expr and 'unit' in expr):
         fail('A formula needs a source-dependent input')
     return expr, inputs
 
@@ -126,6 +126,58 @@ def compile_facts(items, sources):
         raw.update(claim_id=names[name],revision=revisions[doc],predicate=fact.get('predicate') or name)
         records.append(raw)
     return records, names
+
+
+def bind_quantities(steps):
+    """Inline only unconditional cited qty literals into dependent formulas."""
+    literals, parsed = {}, {}
+    for key, step in steps.items():
+        if not step.get('formula'):
+            continue
+        tree, args = formula_tree(step['formula'], allow_quantity=True)
+        parsed[key] = tree, args
+        if args:
+            continue
+        allowed = {'name','formula','unit','rule_sources','assumptions','applicability','args','parameters','output','operation'}
+        if (set(step)-allowed or step.get('unit') != tree['unit']
+                or any(step.get(k) not in (None,[]) for k in ('args','assumptions','applicability'))
+                or step.get('parameters') not in (None,{}) or step.get('output') is not None
+                or step.get('operation') is not None or not sequence(step.get('rule_sources'))):
+            fail(f'{key}: expected an unconditional cited quantity with matching unit')
+        literals[key] = tree
+    if not literals:
+        return steps, {}
+    used = {}
+    result = {}
+    for key,step in steps.items():
+        if key in literals:
+            continue
+        if key in parsed:
+            tree, args = parsed[key]
+            refs = [arg for arg in args if arg in literals]
+            if refs:
+                if (len(refs)==len(args) or not sequence(step.get('rule_sources'))
+                        or step.get('args',[]) not in ([],args)):
+                    fail(f'{key}: a cited calculation needs a source-dependent input')
+                rules = list(step['rule_sources'])
+                for ref in refs:
+                    used.setdefault(ref,[]).append(key)
+                    for rule in steps[ref]['rule_sources']:
+                        if symbol(rule) not in rules:
+                            rules.append(rule)
+                step = dict(step, rule_sources=rules, args=[a for a in args if a not in literals])
+        result[key] = step
+    if used.keys()!=literals.keys():
+        fail('Standalone quantities must feed a source-dependent formula. Use a literal source fact for catalog inputs.')
+    return result, used
+
+
+def substitute_quantities(node, literals):
+    if 'input' in node:
+        return literals.get(node['input'],node)
+    if 'args' in node:
+        return dict(node,args=[substitute_quantities(x,literals) for x in node['args']])
+    return node
 
 
 def compile_named(raw, context):
@@ -167,6 +219,9 @@ def compile_named(raw, context):
                 fail('Rename the fact direct_fact')
         if not steps and not missing:
             fail(f'{gid}: supply a derivation or name missing evidence')
+        original_steps = steps
+        steps, bindings = bind_quantities(steps)
+        literals = {k:formula_tree(original_steps[k]['formula'],allow_quantity=True)[0] for k in bindings}
         local = {name:f'c{pos}_{i}' for i,name in enumerate(sorted(steps),1)}
         refs = {**names,**local}
         edges, compiled = {}, {}
@@ -188,6 +243,9 @@ def compile_named(raw, context):
                 fail(f'{name}: parameters must be an object')
             if formula:
                 expr, inferred = formula_tree(formula)
+                if literals:
+                    expr = substitute_quantities(expr,literals)
+                    inferred = [a for a in inferred if a not in literals]
                 if params or (args and args != inferred):
                     fail(f'{name}: omit args and parameters on formulas')
                 args = inferred
@@ -227,7 +285,7 @@ def compile_named(raw, context):
             if step['output'] is None and step['operation'].startswith('formula_') and name!=order[-1]:
                 step['output'] = dict(subject=goal.get('subject'),predicate=name,revision=goal.get('revision','source'),
                                       conditions=goal.get('conditions',[]),scope=goal.get('scope',{}))
-        trace[gid] = dict(order=order, conclusions=local, steps={k:v['step_id'] for k,v in compiled.items()})
+        trace[gid] = dict(bound_quantities=bindings, order=order, conclusions=local, steps={k:v['step_id'] for k,v in compiled.items()})
         plans.append(dict(goal_id=gid,steps=[compiled[n] for n in order],missing_premises=missing,
                           conclusion_id=local[order[-1]] if order else None))
     result = dict(task=dict(goals=goals,ambiguities=raw.get('ambiguities',[])),premises=facts,

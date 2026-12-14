@@ -111,3 +111,34 @@ def offer_conclusion(previous, context, verification, decision, registry):
                        review_required=True, authorized=False, automatically_substituted=False,
                        previous_decision=state['previous_decision'], proofs=proofs)
     return dict(certificate, digest=digest(certificate)), 'offered'
+
+
+def prior_answer_for_review(previous, context, verification, decision):
+    """Retain a linked proof for inspection. A witness never re-proves a calculation."""
+    state = context.payload.get('continuity')
+    if (previous is None or not state or state['response_kind'] != 'abstention'
+            or decision['answer_resolution']['status'] != 'refuted'
+            or decision['authorized'] or not (decision.get('claim_coverage') or {}).get('complete')
+            or not verification.depends_on(context) or not context.depends_on(previous.decision)
+            or state['previous_decision'] != previous.decision.content_digest
+            or not previous.decision.depends_on(previous.context)
+            or not previous.decision.depends_on(previous.verification)):
+        return None
+    goal = verification.payload['goals'][0]
+    target = goal['target']
+    if (not str(target['predicate']).startswith('present:') or target['value'] is not False
+            or target['conditions'] or target['polarity'] != 1
+            or (goal.get('conclusion') or {}).get('value') is not True
+            or goal.get('proof_verdict') != 'refuted' or goal['derivation_status'] != 'valid'):
+        return None
+    prior = proof_record(previous.context, previous.verification, previous.decision.payload)
+    if (not prior or prior['objective_key'] != state['key'] or prior['turn']+1 != state['turn']
+            or not any(p['kind']=='result' and p['turn']==prior['turn']
+                       and p['derived']==prior['derived'] for p in state['prior'])):
+        return None
+    record = dict(status='previous_calculation_only', proof=prior,
+                  previous_decision=state['previous_decision'], witness_goal=goal['goal_id'],
+                  witness_verification=verification.content_digest, objective=state['objective'],
+                  reproduced=False, review_required=True, authorized=False,
+                  automatically_substituted=False)
+    return dict(record,digest=digest(record))

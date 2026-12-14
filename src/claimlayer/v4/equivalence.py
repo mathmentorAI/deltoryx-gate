@@ -9,7 +9,7 @@ from functools import reduce
 
 from ..semantic.models import canonical, digest
 from .precision import rational
-from .quantities import scale, cited_ratio
+from .quantities import scale, cited_ratio, additive_scales
 
 
 def constant(n):
@@ -58,7 +58,7 @@ def terms(poly):
     return [[[list(pair) for pair in key],str(n)] for key,n in sorted(poly.items())]
 
 
-def normalize(node, env, registry, domain):
+def normalize(node, env, registry, domain, output_unit=None):
     if 'input' in node:
         return env[node['input']]
     if 'const' in node:
@@ -68,7 +68,11 @@ def normalize(node, env, registry, domain):
     pairs = [normalize(x,env,registry,domain) for x in node['args']]
     polys, units = zip(*pairs)
     if op in ('add','sub','neg'):
-        if len(set(units))!=1 or '__compound__' in units:
+        if len(set(units))!=1 or (op!='neg' and output_unit and output_unit!=units[0]):
+            target, factors = additive_scales(units,registry,output_unit)
+            polys = [times(poly,constant(f)) for poly,f in zip(polys,factors,strict=True)]
+            units = (target,)
+        if '__compound__' in units:
             raise ValueError('Unresolved additive units')
         if op=='add':
             return reduce(combine,polys),units[0]
@@ -200,7 +204,8 @@ def signature(goal, facts, plan, registry):
         raw = meta[st['step_id']]
         assumptions.extend(raw.get('assumptions',[]))
         for guard in st['applicability']:
-            guards.append(guard_key(atom(facts[guard['fact_id']]),guard))
+            # Each guard was checked on the executed path. Conjunction is idempotent.
+            guards.append((guard['fact_id'],guard_key(atom(facts[guard['fact_id']]),guard)))
         args = [env[p] for p in st['premises']]
         unit = st['recomputed_unit']
         sources = [routes[p] for p in st['premises']]
@@ -209,7 +214,7 @@ def signature(goal, facts, plan, registry):
             if spec.get('input_units') or st['details'].get('unit_interpreted'):
                 raise ValueError('Unresolved unit interpretation')
             expr = spec['expression']
-            value, inferred = normalize(expr,dict(zip(spec['inputs'],args,strict=True)),registry,domain)
+            value, inferred = normalize(expr,dict(zip(spec['inputs'],args,strict=True)),registry,domain,unit)
             if inferred!=unit:
                 raise ValueError('Unresolved result dimension')
             steps.append(digest([route_expression(expr,dict(zip(spec['inputs'],sources))),unit]))
@@ -229,7 +234,7 @@ def signature(goal, facts, plan, registry):
         routes[st['conclusion_id']] = steps[-1]
     value,unit = env[goal['proof']['root']]
     form = dict(version='exact-expression-1', terms=terms(value), unit=unit,
-                nonzero=sorted(domain), inputs=sorted(symbols), guards=sorted(guards),
+                nonzero=sorted(domain), inputs=sorted(symbols), guards=sorted(key for _,key in set(guards)),
                 assumptions=sorted(map(canonical,assumptions)))
     return dict(form=form, fingerprint=digest(form), route=routes[goal['proof']['root']], registered_scales=fixed)
 

@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-32`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-33`.
 
 ## Python Usage
 
@@ -271,3 +271,9 @@ The model can declare a stable, unit-neutral `concept` on observations and goals
 For a Boolean presence goal use `present:<label>`, a matching concept, optional requested_unit and a `witness` containing the local name of one literal. Leave steps and missing empty. Gate compiles the reference to is_present and checks binding, polarity, scope and conversion. Without an explicit concept the exact predicate contract still applies. Unknown or conflicting references fail closed. Never infer identity by stripping units from text.
 
 Validated source anchors may follow a renamed literal only when the property, document, value, unit, polarity and revision are unchanged and the match is unique. Rebinding and verification remain mandatory. Cross-turn witness links require a fresh source check, exact equivalent values and the same document revision. Explicitly matched properties can appear in different spans. The semantic reviewer receives the concepts, events and original labels to check the mapping.
+
+### Planner 33
+
+A refuted absence claim may carry `decision.payload.prior_answer_for_review`. It links a single earlier calculation and the current presence witness under the same objective and sources. It never satisfies the original objective, changes authorization or counts as a reproduced `gate_conclusion`. Inspect the grade, assumptions and pending checks before using it.
+
+Mixed sums and differences use exact registered scale factors, recorded under `details.exact_conversions`. An additive root uses the declared unit when present. Nested sums use the first operand's unit. Unconditional quoted quantities may be embedded in dependent formulas. The compiler records their consumers in `bound_quantities` and transfers every citation. Repeated checks on the same fact count once in a conjunction certificate. Each original check still executes.

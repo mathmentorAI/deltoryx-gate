@@ -77,7 +77,7 @@ def _goal(goal, path, changes):
             changes.append(dict(path=where,action='conversion_parameter'))
         if step.get('formula') and step.get('args'):
             args = [symbol(x) for x in sequence(step['args'])]
-            _, inferred = formula_tree(step['formula'])
+            _, inferred = formula_tree(step['formula'],allow_quantity=True)
             # Formula syntax binds each symbol. Catalog arguments stay positional.
             if args!=inferred and set(args)==set(inferred):
                 step['args']=inferred
@@ -136,7 +136,7 @@ def _explicit_references(goals):
         steps = goal.get('steps',[])
         local = {s['name'] for s in steps}
         for step in steps:
-            args = formula_tree(step['formula'])[1] if step.get('formula') else step.get('args',[])
+            args = formula_tree(step['formula'],allow_quantity=True)[1] if step.get('formula') else step.get('args',[])
             names.update(symbol(x) for x in args if x not in local)
             names.update(symbol(x) for x in step.get('rule_sources',[]))
             for guard in step.get('applicability',[]):

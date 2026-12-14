@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 import math
+from .quantities import additive_scales
 from .precision import rational, display, node_value, round_half_up
 import re
 from typing import Any, Mapping, Sequence
@@ -268,6 +269,7 @@ def evaluate_expression(
     unit_registry: UnitRegistry | None = None,
     return_unit: bool = False,
     exact: bool = False,
+    output_unit=None, conversions=None,
 ) -> Any:
     """Interpret a validated expression over input values. Pure; no I/O; bounded."""
 
@@ -308,6 +310,18 @@ def evaluate_expression(
                 resolved = [_lookup_unit_opt(u, unit_registry) for u in units_list if u is not None]
                 if resolved:
                     names = [uo.name for uo in resolved]
+                    preferred = output_unit if node is expr and output_unit!='inherit' else None
+                    if (len(resolved)==len(pairs) and op in ('add','sub')
+                            and (len(set(names)) > 1 or (preferred and preferred != names[0]))):
+                        try:
+                            target, factors = additive_scales(names,unit_registry,preferred)
+                            vals = [rational(_num(v)*f) for v,f in zip(vals,factors,strict=True)]
+                        except ValueError as exc:
+                            raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {exc}") from exc
+                        if conversions is not None:
+                            conversions.append(dict(operation=op,units=names,target=target,
+                                                    factors=list(map(str,factors))))
+                        names = [target]
                     if len(set(names)) > 1 or len(resolved) != len(pairs):
                         raise ExpressionError(
                             f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: operands of '{op}' have differing units "
@@ -697,7 +711,10 @@ def _make_executor(op: ProposedOperation):
             env = {name: node_value(p) for name, p in zip(op.inputs, premises)}
             units_env = {name: p.unit for name, p in zip(op.inputs, premises)}
         try:
-            value, inferred = evaluate_expression(op.expression, env, units_env=units_env, unit_registry=reg, return_unit=True, exact=True)
+            conversions = []
+            value, inferred = evaluate_expression(op.expression, env, units_env=units_env, unit_registry=reg,
+                                                  return_unit=True, exact=True, output_unit=op.output_unit,
+                                                  conversions=conversions)
         except ExpressionError as exc:
             msg = str(exc)
             if "UNIT_MISMATCH_IN_PROPOSED_EXPRESSION" in msg:
@@ -726,7 +743,7 @@ def _make_executor(op: ProposedOperation):
         if compound:
             assumptions.append(f"compound_unit_interpreted_by_model:{unit}")
         return OperationOutput(ok=True, value=value, unit=unit,
-                               details={"proposed_operation": op.name, "grade": "E" if compound else "C",
+                               details={"proposed_operation": op.name, "exact_conversions": conversions, "grade": "E" if compound else "C",
                                         "inputs": {k:_out(v) for k,v in env.items()}, "unit_interpreted": compound},
                                assumptions=tuple(assumptions))
     return _exec

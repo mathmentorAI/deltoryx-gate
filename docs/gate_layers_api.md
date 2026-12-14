@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-35`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-36`.
 
 ## Python Usage
 

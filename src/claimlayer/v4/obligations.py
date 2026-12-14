@@ -2,6 +2,7 @@
 from decimal import Decimal
 from .contracts import ContractError
 from .continuity import reminders
+from .selector_alignment import pairs
 
 INTERNAL_GAPS = {'derivation','unexecuted_model_assertion','pending_formal_obligations','formal_obligation'}
 
@@ -60,7 +61,7 @@ def presence_signature(record):
                 revision=record['revision_mode'], conditions=record['conditions'], scope=record['scope'])
 
 
-REVIEW_MODE = 'source_rule_review_v13'
+REVIEW_MODE = 'source_rule_review_v14'
 REVIEW_KINDS = ['source_mapping', 'rule_mapping', 'missing_selector', 'unit_mapping', 'scope']
 REVIEW_FIELDS = ['kind', 'field', 'document_id', 'quote', 'description']
 
@@ -88,6 +89,10 @@ def review_payload(context, task, premises, plan):
     facts = [select(f, 'claim_id concept event measurement_group kind entity subject predicate value unit polarity conditions scope evidence grade unit_provenance')
              for f in premises['admitted']]
     extra = reminders(context)
+    if extra:
+        candidates = [p for p,_,_ in pairs(context['continuity'],premises['admitted'])]
+        if candidates:
+            extra['selector_pairs'] = candidates
     if extra and plan.get('repair_checks'):
         extra['prior_obligations'].extend(plan['repair_checks'])
     return dict(**extra, sources=context['sources'], questions=goals, facts=facts,

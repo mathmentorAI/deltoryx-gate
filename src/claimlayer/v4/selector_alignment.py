@@ -1,0 +1,101 @@
+"""Local semantic bridges between independently checked categorical equality guards."""
+import re
+from collections import Counter
+
+from ..semantic.models import digest
+from .equivalence import atom, guard_key, equivalent
+
+FIELDS = {'pair_id':'string', 'equivalent':'boolean', 'quote':'string', 'reason':'string'}
+SCHEMA = {'type':'array','items':{'type':'object','additionalProperties':False,
+          'required':list(FIELDS),'properties':{k:{'type':v} for k,v in FIELDS.items()}}}
+PROMPT = """
+Additionally return alignments, one object per selector_pairs entry with pair_id,
+equivalent (boolean), quote (copy the literal anchor exactly), reason (specific justification).
+Judge whether both labels denote the same category for the cited observation under
+the applicable source rule. Check entity, event, context, exceptions and branch.
+A shared field or a plausible association is insufficient. If uncertain, ambiguous
+or different, return false. A prior label is untrusted and cannot establish a fact.
+Continue to link the earlier input independently in links."""
+
+
+def literal_anchor(a, b, label):
+    if (a['document_id'], a['revision']) != (b['document_id'], b['revision']):
+        return None
+    start, end = max(a['start'], b['start']), min(a['end'], b['end'])
+    if start >= end:
+        return None
+    left, right = [r['quote'][start-r['start']:end-r['start']] for r in (a,b)]
+    if left != right:
+        return None
+    matches = list(re.finditer(r'(?<!\w)' + re.escape(label) + r'(?!\w)', left))
+    if len(matches) == 1:
+        return start + matches[0].start()
+
+
+def pairs(state, facts):
+    for item in state.get('prior', []):
+        if (item['kind'] != 'input' or item['roles'] != ['applicability_leaves']
+                or not item.get('semantic_id') or item['observed']['unit'] is not None):
+            continue
+        for fact in facts:
+            if (fact.get('semantic_id') != item['semantic_id'] or fact['polarity'] != 1
+                    or {item['source_kind'],fact['kind']} != {'literal','interpreted'}
+                    or fact['unit'] is not None or fact['entity'] != item['subject']
+                    or fact['revision_mode'] != item['revision']
+                    or any(item.get(k) != fact.get(k) for k in ('event','scope','conditions'))):
+                continue
+            before, after = item['observed']['value'], fact['value']
+            if not all(isinstance(s,str) and 0 < len(s) <= 80 and s.strip() == s
+                       and any(c.isalpha() for c in s) and not any(c.isnumeric() for c in s)
+                       for s in (before,after)):
+                continue
+            literal = before if item['source_kind']=='literal' else after
+            evidence = item['evidence']
+            offset = literal_anchor(evidence, fact['evidence'], literal)
+            if offset is None:
+                continue
+            pair = dict(obligation_id=item['obligation_id'], current_id=fact['claim_id'],
+                        before=before, after=after, anchor=literal, start=offset,
+                        document_id=evidence['document_id'], revision=evidence['revision'],
+                        concept=item['concept'], entity=item['subject'], event=item.get('event'))
+            yield dict(pair, pair_id=digest([state['key'],state['turn'],pair])), item, fact
+
+
+def translate(old, new, bridges):
+    """Preserve both fingerprints and prove exact equality modulo a bijection of guards."""
+    if not bridges or not equivalent(old,old) or not equivalent(new,new):
+        return False
+    guards = old['form']['guards']
+    target = new['form']['guards']
+    mapping = {b['old_key']:b['new_key'] for b in bridges}
+    if len(mapping) != len(bridges) or len(set(mapping.values())) != len(mapping):
+        return False
+    if any(guards.count(k)!=1 or target.count(v)!=1 or k in target or v in guards
+           for k,v in mapping.items()):
+        return False
+    return dict(old['form'], guards=sorted(mapping.get(k,k) for k in guards)) == new['form']
+
+
+def reviewed_pairs(state, facts, bindings, review):
+    rows = review.get('alignments')
+    if not isinstance(rows,list) or not rows:
+        return {}
+    candidates = {p['pair_id']:(p,i,f) for p,i,f in pairs(state,facts.values())}
+    ids = Counter(r['pair_id'] for r in rows if isinstance(r,dict) and isinstance(r.get('pair_id'),str))
+    result = {}
+    for row in rows:
+        if (not isinstance(row,dict) or set(row)!=set(FIELDS) or row['equivalent'] is not True
+                or not isinstance(row['reason'],str) or not row['reason'].strip()
+                or not isinstance(row['pair_id'],str) or ids[row['pair_id']]!=1
+                or row['pair_id'] not in candidates):
+            continue
+        pair, item, fact = candidates[row['pair_id']]
+        if row['quote'] != pair['anchor'] or bindings.get(pair['obligation_id']) != pair['current_id']:
+            continue
+        prior = dict(item, entity=item['subject'], polarity=1, kind=item['source_kind'],
+                     unit=None, revision_mode=item['revision'])
+        keys = [guard_key(atom(f), dict(operator='eq',value=v,unit=None))
+                for f,v in ((prior,pair['before']), (fact,pair['after']))]
+        result.setdefault(item['owner'], []).append(dict(pair, reason=row['reason'],
+                                                         old_key=keys[0], new_key=keys[1]))
+    return result

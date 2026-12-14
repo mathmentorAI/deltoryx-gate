@@ -327,7 +327,8 @@ class ClaimVerifier:
                         try:
                             proposal=review.proposal
                             if continuity and review.ok:
-                                if not isinstance(proposal,dict) or set(proposal)!={'issues',*EXTRA_FIELDS}:
+                                optional = {'alignments'} if review_input.get('selector_pairs') else set()
+                                if not isinstance(proposal,dict) or set(proposal)-optional != {'issues',*EXTRA_FIELDS}:
                                     raise ValueError('Missing objective review fields')
                                 findings=review_findings({'issues':proposal['issues']},bundle.payload['sources'])
                                 if not findings:

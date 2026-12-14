@@ -4,6 +4,7 @@ from .semantic_identity import same_field, same_role, same_property
 from .reasoning_state import INPUT_SCHEMA, public_registry
 from .quantities import equal_quantities, scale
 from .equivalence import equivalent
+from .selector_alignment import reviewed_pairs, translate
 from .contracts import ContextBundle, GateResult
 from ._formal_utils import _value_kind, _values_match
 
@@ -170,6 +171,8 @@ def progress(state, vp, review, registry):
     used_results = set()
     verified_results = set()
     equivalent_results = set()
+    bridges = reviewed_pairs(state, facts, bindings, review)
+    aligned = {}
     for item in prior:
         oid = item['obligation_id']
         ref = bindings.get(oid)
@@ -197,11 +200,21 @@ def progress(state, vp, review, registry):
             old = item['certificate']
             new = current.get('operation_certificate',{})
             ok = owner in verified_results and equivalent(old,new)
+            contextual = []
+            if not ok and owner in verified_results:
+                proof = current['proof']
+                contextual = [b for b in bridges.get(owner,[])
+                              if b['current_id'] in proof['applicability_leaves']
+                              and b['current_id'] not in proof['operand_leaves']]
+                ok = translate(old,new,contextual)
             if ok:
                 equivalent_results.add(owner)
             detail = dict(previous=old.get('fingerprint'),current=new.get('fingerprint'),
                           comparison=('same_route' if old.get('route')==new.get('route') else 'equivalent_route')
                           if ok else 'not_proven')
+            if ok and contextual:
+                detail.update(comparison='contextual_selector', alignments=contextual)
+                aligned.update({b['obligation_id']:b for b in contextual})
         elif item['kind']=='scale' and current:
             ref = linked
             conversion = item['conversion']
@@ -221,11 +234,13 @@ def progress(state, vp, review, registry):
                 a, b = item['evidence'], facts[ref]['evidence']
                 observed = item['observed']
                 fact = facts[ref]
-                ok = (ok and fact['kind']==item['source_kind']
+                if oid in aligned:
+                    detail['alignment_id'] = aligned[oid]['pair_id']
+                ok = (ok and (oid in aligned or fact['kind']==item['source_kind'])
                       and any(all(ref in g['proof'][k] for k in item['roles']) for g in candidates)
                       and bool(observed['unit'])==bool(fact['unit'])
-                      and (equal_quantities(observed, fact, registry) if _value_kind(observed['value'])=='number'
-                           else _values_match(observed['value'],observed['unit'],fact['value'],fact['unit'],registry))
+                      and (oid in aligned or (equal_quantities(observed, fact, registry) if _value_kind(observed['value'])=='number'
+                           else _values_match(observed['value'],observed['unit'],fact['value'],fact['unit'],registry)))
                       and item['subject']==fact['entity'] and item['scope']==fact['scope']
                       and item['conditions']==fact['conditions'] and item['revision']==fact['revision_mode']
                       and a['document_id']==b['document_id'] and a['revision']==b['revision']

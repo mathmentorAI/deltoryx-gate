@@ -120,6 +120,10 @@ def offer_conclusion(previous, context, verification, decision, registry, *, sup
                        scope='conditional_on_cited_sources_and_model_interpretation',
                        review_required=True, authorized=False, automatically_substituted=False,
                        previous_decision=state['previous_decision'], proofs=proofs)
+    bridges = [a for c in checks for a in c.get('alignments',[])]
+    if bridges:
+        certificate['selector_alignments'] = bridges
+        certificate['grade'] = weakest([certificate['grade'],'E'])
     return dict(certificate, digest=digest(certificate)), 'offered'
 
 
@@ -211,6 +215,20 @@ def resolve_objective(previous, context, verification, decision, registry):
     if certificate:
         return dict(result,status='reproduced',certificate=certificate,
                     display_comparison=verification.payload['goals'][0].get('precision'))
+    progress = decision.get('objective_progress') or {}
+    pending = [c for c in progress.get('checks',[]) if c['status']=='open']
+    if (pending and state['response_kind'] in ('answer','question')
+            and all(c['kind'] in ('input','operation') for c in pending)
+            and any(c['kind']=='result' and c['status']=='rechecked' for c in progress['checks'])):
+        supported = decision['answer_resolution']['status']=='supported'
+        before = proof_record(previous.context, previous.verification, previous.decision.payload, supported=supported)
+        after = proof_record(context, verification, decision, supported=supported)
+        if (before and after and before['turn']+1==after['turn']
+                and same_proposition(before['submitted'],after['submitted'])
+                and same_value(before['derived'],after['derived'],registry)):
+            result['provisional'] = dict(calculation=after['derived'], reproduced=False,
+                                         pending=pending, review_required=True,
+                                         verifications=[before['verification_digest'],after['verification_digest']])
     pair = [(decision, verification.payload), (previous.decision.payload, previous.verification.payload)]
     refuted = any(d['disposition']=='INFORM' and v.get('semantic_review')=='no_objection'
                   and v['goals'] and all(is_absence_refuted(g) for g in v['goals']) for d,v in pair)

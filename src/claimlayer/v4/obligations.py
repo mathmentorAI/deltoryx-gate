@@ -116,11 +116,18 @@ def review_findings(output, sources=()):
     return issues
 
 
+def checked_selectors(goals):
+    """The executed verdict belongs to the proof, not to the step declaration."""
+    return {(check['step_id'], check['fact_id']) for goal in goals
+            for check in goal.get('proof',{}).get('applicability_checks',[])
+            if check.get('passed') is True}
+
+
 def selector_findings(items, verification, sources):
     """Match independently identified static branch selectors to executed guards."""
     if not isinstance(items,list) or len(items)>128:
         raise ValueError('Expected a bounded selector list')
-    steps = {s['step_id']:s for goal in verification['goals'] for s in goal['verified_steps']}
+    checked = checked_selectors(verification['goals'])
     docs = {s['document']['document_id']:s['document']['text'] for s in sources}
     findings = []
     for item in items:
@@ -128,8 +135,7 @@ def selector_findings(items, verification, sources):
                 or any(not isinstance(x,str) or not x.strip() for x in item.values())
                 or item['quote'] not in docs.get(item['document_id'],'')):
             raise ValueError('Expected step and fact IDs with a verbatim selector rule')
-        step = steps.get(item['step_id'],{})
-        if not any(g['fact_id']==item['fact_id'] and g['passed'] for g in step.get('applicability',[])):
+        if (item['step_id'],item['fact_id']) not in checked:
             findings.append(dict(kind='missing_selector',field=item['step_id'],
                                  document_id=item['document_id'],quote=item['quote'],
                                  description=f"Attach the cited applicability condition for {item['fact_id']} to {item['step_id']}"))

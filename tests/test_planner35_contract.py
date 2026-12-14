@@ -45,3 +45,21 @@ def test_question_cannot_supply_an_assertion():
         validate_asserted_value({'value':123},'question',state)
     with pytest.raises(ValueError):
         bind_objective(ctx,dict(obj,question='different'),'question',None,'u')
+
+
+def test_turn_prompt_binding_is_exclusive():
+    from claimlayer.v4.plan_synthesis import turn_instruction
+    def instruction(kind):
+        return turn_instruction(dict(continuity=dict(response_kind=kind)))
+    assert 'value=null' in instruction('question')
+    assert 'value=null' not in instruction('answer')
+    assert 'asserted value' in instruction('answer')
+    assert 'present:' in instruction('abstention')
+    assert not turn_instruction({})
+
+
+def test_selector_metadata_uses_only_executed_checks():
+    from claimlayer.v4.obligations import checked_selectors
+    keys = [dict(step_id='s',fact_id='x',passed=True),dict(step_id='s',fact_id='y',passed=False),
+            dict(step_id='s',fact_id='z')]
+    assert checked_selectors([dict(proof=dict(applicability_checks=keys)),{}])=={('s','x')}

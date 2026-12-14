@@ -63,3 +63,19 @@ def test_selector_metadata_uses_only_executed_checks():
     keys = [dict(step_id='s',fact_id='x',passed=True),dict(step_id='s',fact_id='y',passed=False),
             dict(step_id='s',fact_id='z')]
     assert checked_selectors([dict(proof=dict(applicability_checks=keys)),{}])=={('s','x')}
+
+
+@pytest.mark.parametrize('kind,refuted,categories,reason',[
+    ('abstention', True, [None,'planner_defect'], 'absence_refuted'),
+    ('abstention', True, [None,None], 'absence_refuted'),
+    ('answer', False, [None,'planner_defect'], 'incomplete_planning'),
+    ('question', False, ['planner_defect',None], None),
+    ('answer', False, ['objective_unresolved',None], None),
+    ('answer', False, [None,None], None),
+    ('abstention', True, ['infrastructure_error',None], None),
+    ('abstention', True, ['confidence_threshold',None], None),
+    ('abstention', False, ['insufficient_evidence',None], None),
+])
+def test_search_budget(kind,refuted,categories,reason):
+    from claimlayer.v4.conclusions import continuation_reason
+    assert continuation_reason(kind,refuted,categories)==reason

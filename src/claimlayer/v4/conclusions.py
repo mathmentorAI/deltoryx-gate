@@ -211,9 +211,24 @@ def resolve_objective(previous, context, verification, decision, registry):
     if certificate:
         return dict(result,status='reproduced',certificate=certificate,
                     display_comparison=verification.payload['goals'][0].get('precision'))
-    if state['response_kind']=='abstention' and all(
-            d['disposition']=='INFORM' and v.get('semantic_review')=='no_objection'
-            and v['goals'] and all(is_absence_refuted(g) for g in v['goals'])
-            for d,v in [(decision,verification.payload),(previous.decision.payload,previous.verification.payload)]):
-        return dict(result, reason='absence_refuted', next_action='derive_question')
+    pair = [(decision, verification.payload), (previous.decision.payload, previous.verification.payload)]
+    refuted = any(d['disposition']=='INFORM' and v.get('semantic_review')=='no_objection'
+                  and v['goals'] and all(is_absence_refuted(g) for g in v['goals']) for d,v in pair)
+    trigger = continuation_reason(state['response_kind'], refuted,
+                                  [d['escalation_category'] for d,_ in pair])
+    if trigger:
+        return dict(result, reason=trigger, next_action='derive_question')
     return dict(result,reason=reason)
+
+
+
+def continuation_reason(kind, refuted, categories):
+    """Search once more without turning a failed attempt into evidence."""
+    categories = set(categories)
+    if kind not in ('answer','abstention') or categories - {None,'planner_defect','insufficient_evidence'}:
+        return None
+    if kind=='abstention' and refuted:
+        return 'absence_refuted'
+    if 'planner_defect' in categories:
+        return 'incomplete_planning'
+    return None

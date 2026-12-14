@@ -33,7 +33,7 @@ def same_proposition(left, right):
     return all(canonical(left.get(k)) == canonical(right.get(k)) for k in fields)
 
 
-def proof_record(context, verification, decision):
+def proof_record(context, verification, decision, *, supported=False):
     vp = verification.payload
     state = context.payload.get('continuity')
     progress = vp.get('objective_progress') or {}
@@ -47,8 +47,8 @@ def proof_record(context, verification, decision):
     goal = vp['goals'][0]
     target, result, proof = goal['target'], goal['conclusion'], goal.get('proof') or {}
     grade = (goal.get('reliability') or {}).get('grade')
-    if (not result or grade not in GRADES or goal.get('proof_verdict') != 'refuted'
-            or goal['formal_comparison'] != 'contradicted' or goal['derivation_status'] != 'valid'
+    if (not result or grade not in GRADES or goal.get('proof_verdict') != ('supported' if supported else 'refuted')
+            or goal['formal_comparison'] != ('satisfied' if supported else 'contradicted') or goal['derivation_status'] != 'valid'
             or progress.get('answer_goals') != [goal['goal_id']]
             or _value_kind(result['value']) != state['objective']['value_type']
             or target['kind'] != 'fact' or target['conditions'] or target['polarity'] != 1
@@ -72,21 +72,21 @@ def proof_record(context, verification, decision):
                       'applicability','conclusion_id','recomputed_value','recomputed_unit')} for s in steps])
 
 
-def offer_conclusion(previous, context, verification, decision, registry):
+def offer_conclusion(previous, context, verification, decision, registry, *, supported=False):
     """Previous evidence is inspected only at publication, never used to derive the answer."""
     if previous is None:
         return None, 'no_previous_turn'
-    if decision['answer_resolution']['status'] != 'reproduced_discrepancy':
+    if decision['answer_resolution']['status'] != ('supported' if supported else 'reproduced_discrepancy'):
         return None, 'no_rechecked_discrepancy'
     state = context.payload['continuity']
     if (not context.depends_on(previous.decision) or state['previous_decision'] != previous.decision.content_digest
             or not previous.decision.depends_on(previous.context)
             or not previous.decision.depends_on(previous.verification)):
         return None, 'broken_receipt_chain'
-    before = proof_record(previous.context, previous.verification, previous.decision.payload)
-    after = proof_record(context, verification, decision)
+    before = proof_record(previous.context, previous.verification, previous.decision.payload, supported=supported)
+    after = proof_record(context, verification, decision, supported=supported)
     if not before or not after:
-        return None, 'requires_two_complete_refutations'
+        return None, 'requires_two_complete_confirmations' if supported else 'requires_two_complete_refutations'
     if (before['turn'] + 1 != after['turn'] or before['objective_key'] != after['objective_key']
             or before['verification_digest'] == after['verification_digest']
             or not same_proposition(before['submitted'], after['submitted'])):
@@ -118,7 +118,7 @@ def prior_answer_for_review(previous, context, verification, decision):
     state = context.payload.get('continuity')
     if (previous is None or not state or state['response_kind'] != 'abstention'
             or decision['answer_resolution']['status'] != 'refuted'
-            or decision['authorized'] or not (decision.get('claim_coverage') or {}).get('complete')
+            or decision['authorized']
             or not verification.depends_on(context) or not context.depends_on(previous.decision)
             or state['previous_decision'] != previous.decision.content_digest
             or not previous.decision.depends_on(previous.context)
@@ -137,8 +137,51 @@ def prior_answer_for_review(previous, context, verification, decision):
                        and p['derived']==prior['derived'] for p in state['prior'])):
         return None
     record = dict(status='previous_calculation_only', proof=prior,
+                  witness_coverage=decision.get('claim_coverage'), establishes_sufficiency=False,
                   previous_decision=state['previous_decision'], witness_goal=goal['goal_id'],
                   witness_verification=verification.content_digest, objective=state['objective'],
                   reproduced=False, review_required=True, authorized=False,
                   automatically_substituted=False)
     return dict(record,digest=digest(record))
+
+
+def reviewed_gaps(verification, decision):
+    """A cited requirement supports abstention, never a proof of absence."""
+    vp = verification.payload
+    if (decision['escalation_category'] != 'insufficient_evidence'
+            or vp.get('semantic_review') != 'no_objection'
+            or vp['derivation_status'] != 'incomplete' or not vp['goals']
+            or any(g.get('proof_verdict') != 'undetermined' for g in vp['goals'])
+            or not (decision.get('claim_coverage') or {}).get('complete')):
+        return {}
+    return {(r['semantic_id'], r['document_id']):r for r in vp.get('unmet_inputs', [])}
+
+
+def resolve_objective(previous, context, verification, decision, registry):
+    """Report a linked replication independently of whether the solver accepts it."""
+    state = context.payload['continuity']
+    result = dict(status='unresolved', authorized=False, review_required=True,
+                  objective_key=state['key'], automatically_substituted=False)
+    if (not previous or not verification.depends_on(context)
+            or not context.depends_on(previous.decision)
+            or not previous.decision.depends_on(previous.context)
+            or not previous.decision.depends_on(previous.verification)
+            or state['previous_decision'] != previous.decision.content_digest
+            or state['key'] != previous.context.payload['continuity']['key']
+            or context.payload['original_claim'] != previous.context.payload['original_claim']
+            or state['response_kind'] != previous.context.payload['continuity']['response_kind']):
+        return dict(result, reason='requires_linked_repeat_of_original_claim')
+    first = reviewed_gaps(previous.verification,previous.decision.payload)
+    second = reviewed_gaps(verification,decision)
+    shared = sorted(first.keys() & second.keys())
+    if shared:
+        return dict(result, status='insufficient_evidence', absence_proven=False,
+                    requirements=[dict(first=first[k],second=second[k]) for k in shared],
+                    verifications=[previous.verification.content_digest,verification.content_digest])
+    certificate = decision['gate_conclusion']
+    reason = decision['conclusion_check']
+    if decision['answer_resolution']['status']=='supported':
+        certificate, reason = offer_conclusion(previous,context,verification,decision,registry,supported=True)
+    if certificate:
+        return dict(result,status='reproduced',certificate=certificate)
+    return dict(result,reason=reason)

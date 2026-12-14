@@ -60,7 +60,7 @@ def presence_signature(record):
                 revision=record['revision_mode'], conditions=record['conditions'], scope=record['scope'])
 
 
-REVIEW_MODE = 'source_rule_review_v11'
+REVIEW_MODE = 'source_rule_review_v12'
 REVIEW_KINDS = ['source_mapping', 'rule_mapping', 'missing_selector', 'unit_mapping', 'scope']
 REVIEW_FIELDS = ['kind', 'field', 'document_id', 'quote', 'description']
 

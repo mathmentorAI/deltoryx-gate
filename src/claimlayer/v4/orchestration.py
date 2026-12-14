@@ -1,6 +1,7 @@
 """Bounded live synthesis/repair over the six explicit layer contracts."""
 from __future__ import annotations
 from dataclasses import replace
+from copy import deepcopy
 import json
 import time
 from typing import Any
@@ -310,31 +311,41 @@ class ClaimVerifier:
                     or any(g.get('proof_verdict')=='unverified' for g in vp['goals']))
                 needs_repair=vp['derivation_status']=='invalid' or repairable_incomplete
                 if not needs_repair and isinstance(active_planner,ClaimDerivationPlanner):
-                    review=active_planner.review(bundle,task,premises,plan)
-                    review_input=review_payload(bundle.payload,task.payload,premises.payload,plan.payload)
-                    event['review']=dict(mode=REVIEW_MODE,input_digest=digest(review_input),raw_proposal=review.proposal,provider_response=review.provider_response,
-                                         response_model=review.raw_model,usage=review.usage,latency_ms=round(review.latency_ms,3),
-                                         error_kind=review.error_kind)
                     event['synthesis_usage']=event['usage']
-                    event['usage']={k:int(event['usage'].get(k) or 0)+int(review.usage.get(k) or 0)
-                                    for k in ('prompt_tokens','completion_tokens','total_tokens')}
-                    event['planning_latency_ms']+=round(review.latency_ms,3)
-                    infrastructure=review.error_kind=='provider_error'
-                    try:
-                        proposal=review.proposal
-                        if continuity and review.ok:
-                            if not isinstance(proposal,dict) or set(proposal)!={'issues',*EXTRA_FIELDS}:
-                                raise ValueError('Missing objective review fields')
-                            findings=review_findings({'issues':proposal['issues']},bundle.payload['sources'])
-                            if not findings:
-                                vp['unmet_inputs']=unmet_inputs(proposal['unmet_inputs'],bundle.payload['sources'])
-                                certify(vp,plan.payload,profile.effective_unit_registry())
-                                vp['repair_checks']=list(pending)
-                                vp['objective_progress']=progress(continuity,vp,proposal,profile.effective_unit_registry())
-                        else:
-                            findings=review_findings(proposal,bundle.payload["sources"]) if review.ok else None
-                    except ValueError:
-                        findings=None
+                    # One fresh review of the unchanged graph on malformed output only.
+                    for review_index in range(1+max_format_retries):
+                        trial = deepcopy(vp)
+                        review=active_planner.review(bundle,task,premises,plan)
+                        review_input=review_payload(bundle.payload,task.payload,premises.payload,plan.payload)
+                        event['review']=dict(mode=REVIEW_MODE,input_digest=digest(review_input),raw_proposal=review.proposal,provider_response=review.provider_response,
+                                             response_model=review.raw_model,usage=review.usage,latency_ms=round(review.latency_ms,3),
+                                             error_kind=review.error_kind)
+                        event['usage']={k:int(event['usage'].get(k) or 0)+int(review.usage.get(k) or 0)
+                                        for k in ('prompt_tokens','completion_tokens','total_tokens')}
+                        event['planning_latency_ms']+=round(review.latency_ms,3)
+                        infrastructure=review.error_kind=='provider_error'
+                        try:
+                            proposal=review.proposal
+                            if continuity and review.ok:
+                                if not isinstance(proposal,dict) or set(proposal)!={'issues',*EXTRA_FIELDS}:
+                                    raise ValueError('Missing objective review fields')
+                                findings=review_findings({'issues':proposal['issues']},bundle.payload['sources'])
+                                if not findings:
+                                    trial['unmet_inputs']=unmet_inputs(proposal['unmet_inputs'],bundle.payload['sources'])
+                                    certify(trial,plan.payload,profile.effective_unit_registry())
+                                    trial['repair_checks']=list(pending)
+                                    trial['objective_progress']=progress(continuity,trial,proposal,profile.effective_unit_registry())
+                            else:
+                                findings=review_findings(proposal,bundle.payload["sources"]) if review.ok else None
+                        except ValueError as exc:
+                            event['review']['validation_error']=str(exc)
+                            findings=None
+                        if findings is not None:
+                            vp=trial
+                            break
+                        if infrastructure or review_index==max_format_retries or review.error_kind=='capacity_limit':
+                            break
+                        event.setdefault('rejected_reviews',[]).append(event['review'])
                     if findings is None:
                         issues.append(problem(review.error_kind or 'INVALID_SEMANTIC_REVIEW',
                             review.error_message or 'Malformed review findings',
@@ -437,8 +448,8 @@ class ClaimVerifier:
                    infrastructure_error=feedback[0] if infrastructure and feedback else None,
                    capacity_advisory=cap_advisories,
                    capacity_remediation=format_capacity_remediation(cap_advisories) if cap_advisories else '',
-                   calls=len(traces)+sum('review' in t for t in traces),
-                   semantic_review_calls=sum('review' in t for t in traces),retries=max(0,len(traces)-1),attempts=traces,
+                   calls=len(traces)+sum(int('review' in t)+len(t.get('rejected_reviews',[])) for t in traces),
+                   semantic_review_calls=sum(int('review' in t)+len(t.get('rejected_reviews',[])) for t in traces),retries=max(0,len(traces)-1),attempts=traces,
                    unit_profile=label,unit_registry_fingerprint=unit_fp,
                    planning_latency_ms=round(sum(t['planning_latency_ms'] for t in traces),3),
                    verifier_latency_ms=round(sum(t.get('verification',{}).get('payload',{}).get('verifier_latency_ms',0) for t in traces),3),

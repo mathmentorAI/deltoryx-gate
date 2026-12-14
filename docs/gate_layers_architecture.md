@@ -30,7 +30,7 @@ All layers live in the same library — they are not separate microservices or a
 | 1. Context | `context.py` | `ContextBundle` | Preserves original claim, source texts, hashes, external revisions, file paths, and available coordinates. Does not guarantee corpus completeness or external truth. |
 | 2. Interpretation | `task_interpretation.py` | `TaskSpec` | Captures structured goals (`subject`, `predicate`, `value`, `polarity`, `revision`, `conditions`, `scope`) and computes mechanical `claim_coverage` — treating pure location spans already represented in `goal.scope` as covered. Semantic equivalence remains attributed to the LLM. |
 | 3. Premises | `premise_builder.py`, `premise_grounding.py` | `PremiseSet` | Distinguishes `quote`, `diff_presence`, `literal`, and `interpreted`, re-checks references, separates own-source tokens from other documents (*anti-entity-swap*), and inherits colon-terminated block headers (`event_source_overlap`). |
-| 4. Synthesis | `plan_synthesis.py` | `DerivationPlan` | The LLM links premises and operations per goal under prompt **`gate-layers-planner-33`**, declaring missing premises (`conclusion_id=null`) and runtime `proposed_operations`. Composition relevance belongs to the model. |
+| 4. Synthesis | `plan_synthesis.py` | `DerivationPlan` | The LLM links premises and operations per goal under prompt **`gate-layers-planner-34`**, declaring missing premises (`conclusion_id=null`) and runtime `proposed_operations`. Composition relevance belongs to the model. |
 | 5. Core | `verification_core.py`, `_formal_utils.py`, `confidence.py` | `VerificationReceipt` | Re-verifies references, dependencies, types, units, conditions, and execution; supports annualized currency compatibility (`annual_period_currency_unit_assumed`); emits formal `[0, 1]` bounds plus optional 95% Wilson empirical calibration. |
 | 6. Decision | `decision_policy.py` | `DecisionReceipt` | Defaults to informative mode (`policy-3`). Evaluates optional confidence/width thresholds, explicit `escalation_category` (`insufficient_evidence`, `planner_defect`, `confidence_threshold`, `policy_requirement`, `capacity_limit`, `infrastructure_error`), `capacity_advisory`, and plain-language `human_summary`. |
 
@@ -59,7 +59,7 @@ When `file` or `side` is omitted in `diff_presence`, they are inferred solely if
 
 The core re-verifies every reference. An invalid premise compromises only the goals depending on it, leaving independent goals diagnosable.
 
-`identity` preserves subject, predicate, conditions, and scope — preserving explicit revision qualifiers under `gate-layers-planner-33` — and cannot coerce `text_present` into a claim about unit-test assertions. `count_lines` records range, filter, diff side, and newline convention inside the computed proposition `scope`, ensuring partial or filtered counts never match unqualified total-file goals without an application-supplied `CountDefinition`. Incompatible dimensions or unknown units remain formal defects rather than source refutations.
+`identity` preserves subject, predicate, conditions, and scope — preserving explicit revision qualifiers under `gate-layers-planner-34` — and cannot coerce `text_present` into a claim about unit-test assertions. `count_lines` records range, filter, diff side, and newline convention inside the computed proposition `scope`, ensuring partial or filtered counts never match unqualified total-file goals without an application-supplied `CountDefinition`. Incompatible dimensions or unknown units remain formal defects rather than source refutations.
 
 The core exposes a minimal deterministic catalog of 19 operations (`operations.py`: 4 temporal operations, 5 exact `Decimal` arithmetic operations, `count_lines`, 6 unit-aligned comparisons, `unit_conversion`, `identity`, and `rule_application`) alongside a closed expression language (`reconstruction.py`). Arbitrary Python execution and open-ended semantic lookups are disabled inside the verifier.
 
@@ -67,7 +67,7 @@ For domain-specific or conditional logic outside the minimal catalog, Gate compi
 
 ## Active Synthesis Prompt & Validated Default Profile
 
-The active synthesis prompt is **`gate-layers-planner-33`** (`plan_synthesis.py`):
+The active synthesis prompt is **`gate-layers-planner-34`** (`plan_synthesis.py`):
 
 - The wire format uses facts and goals with nested steps. The compiler constructs the internal task, premises, proposed operations and plans.
 - A local patch explicitly selects validated facts and resubmits all goals and steps. Full responses must preserve the goal signatures unless reinterpretation is explicit.

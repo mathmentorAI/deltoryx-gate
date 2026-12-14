@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-33`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-34`.
 
 ## Python Usage
 
@@ -277,3 +277,9 @@ Validated source anchors may follow a renamed literal only when the property, do
 A refuted absence claim may carry `decision.payload.prior_answer_for_review`. It links a single earlier calculation and the current presence witness under the same objective and sources. It never satisfies the original objective, changes authorization or counts as a reproduced `gate_conclusion`. Inspect the grade, assumptions and pending checks before using it.
 
 Mixed sums and differences use exact registered scale factors, recorded under `details.exact_conversions`. An additive root uses the declared unit when present. Nested sums use the first operand's unit. Unconditional quoted quantities may be embedded in dependent formulas. The compiler records their consumers in `bound_quantities` and transfers every citation. Repeated checks on the same fact count once in a conjunction certificate. Each original check still executes.
+
+### Planner 34
+
+With a bound objective, repeat the original claim using a fresh `verify_claim` call linked through `previous_result`. The current `decision.payload.objective_resolution` is separate from the solver response. It can return a reproduced calculation after two matching complete proofs with rechecked obligations, an evidence gap when both reviews cite the same missing concept in the same source, or an unresolved result. An evidence gap leaves the objective open. It does not prove absence. No resolution authorizes an action.
+
+A presence witness may preserve a previous calculation for inspection even under partial coverage. Its coverage and lack of sufficiency are explicit. A malformed review permits one review retry on the same input. The original response stays in `rejected_reviews`. Objections and provider failures are never treated as formatting errors.

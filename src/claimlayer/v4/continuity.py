@@ -14,7 +14,7 @@ empty for an abstention or an unrelated claim) and links (array of objects with
 obligation_id and current_id). For each earlier result link the corresponding new
 answer goal ID (not the conclusion ID or the step ID). For each earlier input, witness, requirement or gap link the new source fact ID used in
 the answer proof that re-establishes the field or supplies the missing input.
-When response_kind is abstention, audit the asserted absence. A witness can refute that reason.
+Check every preselected branch against explicit applicability selectors or a test within the formula. Flag an ungrounded selector as missing_selector. When response_kind is abstention, audit the asserted absence separately from whether the original objective is computable. A witness can refute that reason.
 Leave answer_goals empty and report other unmet inputs. Do not demand a calculation or a new answer goal.
 For a rule link its current quote ID in the executed rule sources. Semantic obligations preserve the requested result. Evidence obligations require fresh citations in the relevant answer proof. Gate compares operations independently. Omit links if unresolved. Never link an unrelated field or use a rule quote as a measurement. A proof
 about presence alone does not answer a request for a quantity. Review the current

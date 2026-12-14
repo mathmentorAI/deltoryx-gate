@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import math
 from typing import Any, Mapping, Sequence
 from ..semantic.models import digest
-from .conclusions import offer_conclusion, prior_answer_for_review
+from .conclusions import offer_conclusion, prior_answer_for_review, resolve_objective
 from .vocabulary import STANDARD_UNITS
 from .contracts import GateResult, ContextBundle, TaskSpec, VerificationReceipt, DecisionReceipt
 from .reconstruction import GRADES, grade_at_least
@@ -370,11 +370,13 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     conclusion, check = offer_conclusion(previous_result, context, verification, payload, unit_registry)
     payload['gate_conclusion'] = conclusion
     payload['conclusion_check'] = check
+    if state:
+        payload['objective_resolution'] = resolve_objective(previous_result, context, verification, payload, unit_registry)
     retained = prior_answer_for_review(previous_result,context,verification,payload)
     if retained:
         payload['prior_answer_for_review'] = retained
         payload['human_summary'] += (
-            " La abstención fue refutada. Se conserva el cálculo anterior para revisión humana. "
+            " Se refutó el motivo de la abstención. Se conserva el cálculo anterior para revisión humana. "
             "Este turno no volvió a demostrar el cálculo.")
     if conclusion:
         answer = conclusion['answer']

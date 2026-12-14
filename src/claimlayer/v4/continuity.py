@@ -1,12 +1,12 @@
 """Cross-turn obligations. Prior results constrain a correction but never prove it."""
 from ..semantic.models import digest
-from .semantic_identity import same_field, same_role, same_property
+from .semantic_identity import same_field, same_role, same_property, same_value
 from .reasoning_state import INPUT_SCHEMA, public_registry
-from .quantities import equal_quantities, scale
+from .quantities import scale
 from .equivalence import equivalent
-from .selector_alignment import reviewed_pairs, translate
+from .selector_alignment import reviewed_pairs, translate, selector_link
 from .contracts import ContextBundle, GateResult
-from ._formal_utils import _value_kind, _values_match
+from ._formal_utils import _value_kind
 
 KINDS = ('number', 'date', 'boolean', 'text', 'weekday', 'structured')
 OBJECTIVE_REVIEW = """
@@ -28,7 +28,7 @@ including other inputs besides the one tested. Do not list unused branches, conv
 data, or inputs supplied by derivation. Each item must have entity, concept (resolved
 unit-neutral name, never @ref), event (empty string if none), description, document_id,
 quote (exact source substring requiring this input). If an answer omits a required
-available input, flag it in issues. For each preselected coefficient or rule branch list the actual selector in selectors with step_id, fact_id, document_id and quote (exact rule excerpt). Check even implicit default branches. Use the source fact ID of the selector. If the fact or guard is absent report a missing_selector issue. Do not list branches tested dynamically inside an expression. Always return all five arrays, for example
+available input, flag it in issues. For each preselected coefficient or rule branch list the actual selector in selectors with step_id, fact_id, document_id and quote (exact rule excerpt). Check even implicit default branches. Use the source fact ID of the selector in both selectors and links, even if a separate literal mention exists. If the fact or guard is absent report a missing_selector issue. Do not list branches tested dynamically inside an expression. Always return all five arrays, for example
 {"issues":[],"answer_goals":[],"links":[],"unmet_inputs":[],"selectors":[]}."""
 EXTRA_FIELDS = {
     "unmet_inputs": INPUT_SCHEMA,
@@ -171,7 +171,8 @@ def progress(state, vp, review, registry):
     used_results = set()
     verified_results = set()
     equivalent_results = set()
-    bridges = reviewed_pairs(state, facts, bindings, review)
+    bridges = reviewed_pairs(state, facts, review)
+    all_facts = {f['claim_id']:f for f in vp['evidence_checks']}
     aligned = {}
     for item in prior:
         oid = item['obligation_id']
@@ -187,11 +188,8 @@ def progress(state, vp, review, registry):
             # One new result cannot discharge multiple independent goals in one turn.
             slot = (item['turn'], ref)
             ok = (slot not in used_results and all(old[k]==new[k] for k in ('conditions','scope','revision','polarity'))
-                  and bool(old['unit'])==bool(new['unit'])
-                  and _values_match(old['value'],old['unit'],new['value'],new['unit'],registry))
-            ok = ok and same_field(old,new) and same_role(old,new)
-            if ok and _value_kind(old['value']) == 'number':
-                ok = equal_quantities(old, new, registry)
+                  and same_field(old,new) and same_role(old,new)
+                  and same_value(old,new,registry))
             used_results.add(slot)
             if ok:
                 verified_results.add(oid)
@@ -206,7 +204,11 @@ def progress(state, vp, review, registry):
                 contextual = [b for b in bridges.get(owner,[])
                               if b['current_id'] in proof['applicability_leaves']
                               and b['current_id'] not in proof['operand_leaves']]
-                ok = translate(old,new,contextual)
+                # A reviewed pair may point at a literal mention instead of the
+                # executed selector. Only repair a unique, anchored reference.
+                contextual = [b for b in contextual if selector_link(b, bindings, all_facts)]
+                ok = (len({b['obligation_id'] for b in contextual}) == len(contextual)
+                      and translate(old,new,contextual))
             if ok:
                 equivalent_results.add(owner)
             detail = dict(previous=old.get('fingerprint'),current=new.get('fingerprint'),
@@ -214,7 +216,11 @@ def progress(state, vp, review, registry):
                           if ok else 'not_proven')
             if ok and contextual:
                 detail.update(comparison='contextual_selector', alignments=contextual)
-                aligned.update({b['obligation_id']:b for b in contextual})
+                for bridge in contextual:
+                    key = bridge['obligation_id']
+                    bridge['submitted_id'] = bindings.get(key)
+                    bindings[key] = bridge['current_id']
+                    aligned[key] = bridge
         elif item['kind']=='scale' and current:
             ref = linked
             conversion = item['conversion']
@@ -229,7 +235,7 @@ def progress(state, vp, review, registry):
         elif item['kind'] in ('input','witness','gap','requirement') and ref in facts:
             ok = facts[ref]['value'] is not None
             if item.get('semantic_id') and (item['kind'] in ('input','witness','requirement') or item['predicate'].startswith('present:')):
-                ok = ok and item['semantic_id']==facts[ref].get('semantic_id')
+                ok = ok and same_property(item,facts[ref])
             if item['kind'] in ('input','witness'):
                 a, b = item['evidence'], facts[ref]['evidence']
                 observed = item['observed']
@@ -238,9 +244,7 @@ def progress(state, vp, review, registry):
                     detail['alignment_id'] = aligned[oid]['pair_id']
                 ok = (ok and (oid in aligned or fact['kind']==item['source_kind'])
                       and any(all(ref in g['proof'][k] for k in item['roles']) for g in candidates)
-                      and bool(observed['unit'])==bool(fact['unit'])
-                      and (oid in aligned or (equal_quantities(observed, fact, registry) if _value_kind(observed['value'])=='number'
-                           else _values_match(observed['value'],observed['unit'],fact['value'],fact['unit'],registry)))
+                      and (oid in aligned or same_value(observed,fact,registry))
                       and item['subject']==fact['entity'] and item['scope']==fact['scope']
                       and item['conditions']==fact['conditions'] and item['revision']==fact['revision_mode']
                       and a['document_id']==b['document_id'] and a['revision']==b['revision']

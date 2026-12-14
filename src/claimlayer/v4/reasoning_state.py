@@ -1,7 +1,7 @@
 """Objective-local concept handles and proof requirements. No answer cache."""
 from copy import deepcopy
 
-from .semantic_identity import property_identity
+from .semantic_identity import property_identity, obligation_key
 
 INPUT_KEYS = ('entity', 'concept', 'event', 'description', 'document_id', 'quote')
 INPUT_SCHEMA = dict(type='array', items=dict(type='object', additionalProperties=False,
@@ -99,7 +99,7 @@ def repair_requirements(history, snapshot):
         for goal, links in snapshot.get('required',{}).items():
             curr = merged.setdefault(goal,[])
             for link in links:
-                if link not in curr:
+                if not any(k==link[0] and obligation_key(k,v)==obligation_key(*link) for k,v in curr):
                     curr.append(deepcopy(link))
         snapshot['required'] = deepcopy(merged)
     return merged

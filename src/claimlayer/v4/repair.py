@@ -3,7 +3,7 @@ from copy import deepcopy
 
 from ..semantic.models import canonical, digest
 from .contracts import ContractError
-from .semantic_identity import property_identity, same_property, same_role
+from .semantic_identity import property_identity, same_property, same_role, obligation_key, same_value
 from .intermediate import index, sequence
 
 ANCHOR = ('quote', 'line_start', 'line_end')
@@ -48,7 +48,7 @@ def obligations(goal):
     for step in goal.get('steps', []):
         for key in ('rule_sources', 'applicability', 'assumptions'):
             for item in sequence(step.get(key, [])):
-                result.add((key, canonical(item)))
+                result.add((key, obligation_key(key,item)))
     return result
 
 
@@ -75,7 +75,10 @@ def preserve(base, proposal, audit):
             reject(f'{path}: expected an object')
         inherit(old, new, SIGNATURE, path, restored)
         if isinstance(old.get('original_quote'), str) and old['original_quote'] and old['original_quote'] != new.get('original_quote'):
-            reject(f'{path}: preserve original_quote')
+            if not (audit.get('allow_quote_extension') and not explicit
+                    and isinstance(new.get('original_quote'),str) and old['original_quote'] in new['original_quote']):
+                reject(f'{path}: preserve original_quote')
+            audit.setdefault('extended_quotes',[]).append(path)
         if old.get('original_quote') and any(canonical(old[k]) != canonical(new.get(k))
                                              for k in ('scope', 'conditions', 'polarity', 'revision')
                                              if k in old and old[k] is not None):
@@ -230,22 +233,27 @@ def restore_validated(base, proposal, audit):
         required = base.get('required', {}).get(f'g{pos}', [])
         current_links = obligations(goal)
         for key, value in required:
-            if (key, canonical(value)) not in current_links:
+            if (key, obligation_key(key,value)) not in current_links:
                 if not audit['reinterpretation']:
                     reject('Resubmit checked rule links or explicitly reinterpret the goal')
                 audit.setdefault('reconsidered', []).append([f'goal[{pos}]', key, value])
     return result
 
 
-def same_frozen_goals(before, after, registry):
+def same_frozen_goals(before, after, registry, *, allow_extension=False):
     """Allow label aliases without changing a frozen value, scale or signature."""
     if len(before) != len(after):
         return False
     for old, new in zip(before, after):
         if canonical(old) == canonical(new):
             continue
+        if (allow_extension and old.get('original_quote')
+                and old['original_quote'] in new.get('original_quote','')):
+            new = {**new,'original_quote':old['original_quote']}
         if same_property(old,new) and same_role(old,new):
             new = {**new,'predicate':old['predicate']}
+            if old.get('unit') == new.get('unit') and same_value(old,new,registry):
+                new['value'] = old['value']
             if canonical(old)==canonical(new):
                 continue
         if canonical({**new, 'unit':old.get('unit')}) != canonical(old):

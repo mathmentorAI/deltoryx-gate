@@ -27,13 +27,18 @@ def exact_quantity(item):
     return rational(item['value'])
 
 
+def quantity_key(item, registry):
+    """Exact reading in the registry's base dimension, with no display tolerance."""
+    value = exact_quantity(item)
+    if item.get('unit') is None:
+        return None, value
+    unit = registry.lookup(item['unit'])
+    return unit.dimension, rational(value * rational(unit.factor))
+
+
 def equal_quantities(left, right, registry):
-    a, b = left.get('unit'), right.get('unit')
-    if (a is None) != (b is None):
-        return False
     try:
-        multiplier = scale(a, b, registry) if a is not None else 1
-        return exact_quantity(left) * multiplier == exact_quantity(right)
+        return quantity_key(left,registry) == quantity_key(right,registry)
     except (ValueError, KeyError, InvalidOperation, OverflowError, ZeroDivisionError):
         return False
 

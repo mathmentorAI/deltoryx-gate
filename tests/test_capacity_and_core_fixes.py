@@ -1300,7 +1300,7 @@ def test_capture_task_accepts_unit_equivalent_goal_and_rejects_hallucinated() ->
     assert exc.value.code == "GOAL_VALUE_NOT_IN_CLAIM"
 
 
-def test_dimensionless_values_match_and_eq_apply_1e9_tolerance() -> None:
+def test_dimensionless_values_match_and_eq_require_exact_identity() -> None:
     from decimal import Decimal
     from claimlayer.v4._formal_utils import _values_match
     from claimlayer.v4.domain_profile import DomainProfile
@@ -1308,7 +1308,7 @@ def test_dimensionless_values_match_and_eq_apply_1e9_tolerance() -> None:
     from claimlayer.v4.operations import build_default_operation_catalog
     from claimlayer.v4.vocabulary import STANDARD_UNITS
 
-    assert _values_match(1, None, Decimal("0.9999999999"), None, STANDARD_UNITS) is True
+    assert _values_match(1, None, Decimal("0.9999999999"), None, STANDARD_UNITS) is False
     assert _values_match(1, None, Decimal("0.999999"), None, STANDARD_UNITS) is False
 
     cat = build_default_operation_catalog()
@@ -1316,9 +1316,9 @@ def test_dimensionless_values_match_and_eq_apply_1e9_tolerance() -> None:
     a = ClaimNode("a", value=1)
     b_close = ClaimNode("b", value=0.9999999999)
     b_far = ClaimNode("b2", value=0.999999)
-    assert cat.execute("eq", [a, b_close], {}, prof).value is True
+    assert cat.execute("eq", [a, b_close], {}, prof).value is False
     assert cat.execute("eq", [a, b_far], {}, prof).value is False
-    assert cat.execute("ne", [a, b_close], {}, prof).value is False
+    assert cat.execute("ne", [a, b_close], {}, prof).value is True
     assert cat.execute("ne", [a, b_far], {}, prof).value is True
 
 

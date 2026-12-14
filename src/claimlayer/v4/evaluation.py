@@ -373,29 +373,14 @@ def _claims_contradict(a: ClaimNode, b: ClaimNode, profile: DomainProfile) -> bo
     """Typed three-valued contradiction check respecting UnitRegistry and temporal windows."""
     if not a.subject or not b.subject or not a.predicate or not b.predicate:
         return False
-    if label_key(a.subject) != label_key(b.subject) or a.predicate != b.predicate:
+    from .semantic_identity import same_value, same_field, same_role
+    left, right = [dict(predicate=n.predicate, semantic_id=n.metadata.get('semantic_id'),
+                        value=n.value, unit=n.unit, exact_ratio=n.metadata.get('exact_ratio')) for n in (a,b)]
+    if (a.subject != b.subject or not same_field(left,right) or not same_role(left,right)
+            or a.scope != b.scope or a.conditions != b.conditions or not _temporal_windows_overlap(a,b)):
         return False
-    if not _temporal_windows_overlap(a, b):
-        return False
-
-    reg = profile.effective_unit_registry()
-    na, nb = _to_decimal(a.value), _to_decimal(b.value)
-    if na is not None and nb is not None:
-        try:
-            ba, da, _ = _convert_to_base_decimal(na, a.unit, reg)
-            bb, db, _ = _convert_to_base_decimal(nb, b.unit, reg)
-            rel_tol = Decimal("1e-9") * max(Decimal(1), abs(ba), abs(bb))
-            same_val = (da == db) and (abs(ba - bb) <= rel_tol)
-        except UnmappedProposal:
-            same_val = canonical(a.value) == canonical(b.value) and a.unit == b.unit
-        if a.polarity != b.polarity:
-            return same_val
-        return not same_val
-
-    same_canonical = canonical(a.value) == canonical(b.value) and a.unit == b.unit
-    if a.polarity != b.polarity:
-        return same_canonical
-    return not same_canonical
+    equal = same_value(left,right,profile.effective_unit_registry())
+    return equal if a.polarity != b.polarity else not equal
 
 
 def _normalize_evidence_inputs(

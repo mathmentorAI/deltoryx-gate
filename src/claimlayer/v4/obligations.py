@@ -3,6 +3,8 @@ from decimal import Decimal
 from .contracts import ContractError
 from .continuity import reminders
 from .selector_alignment import pairs
+from .semantic_identity import value_key
+from .quantities import quantity_key
 
 INTERNAL_GAPS = {'derivation','unexecuted_model_assertion','pending_formal_obligations','formal_obligation'}
 
@@ -20,7 +22,7 @@ def normalize_gap(item, path):
     raise ContractError('INVALID_MISSING_PREMISE', f'{path} requires a nonempty evidence description or predicate.', 'planning')
 
 
-def check_condition(condition, records):
+def check_condition(condition, records, registry=None):
     """Compare a separately cited fact to the model's declared applicability criterion."""
     if not isinstance(condition, dict) or set(condition) != {'fact_id','operator','value','unit'}:
         raise ValueError('Expected fact_id, operator, value and unit')
@@ -30,22 +32,34 @@ def check_condition(condition, records):
         raise ValueError('Expected an admitted positive literal or interpreted premise')
     if fact['scope'] or fact['conditions'] or fact['revision_mode'] != 'source':
         raise ValueError('Qualified evidence cannot discharge an unconditional guard')
-    if fact['unit'] != condition['unit']:
-        raise ValueError('Use the same canonical unit for the fact and its threshold')
     lhs, rhs, op = fact['value'], condition['value'], condition['operator']
     if type(lhs) in (float,int) and type(rhs) in (float,int):
-        lhs, rhs = Decimal(str(lhs)), Decimal(str(rhs))
-        if not lhs.is_finite() or not rhs.is_finite():
-            raise ValueError('Nonfinite comparison')
+        if registry is None and fact['unit'] != condition['unit']:
+            raise ValueError('Guard conversion requires a registry')
+        if registry is not None:
+            left_dim, lhs = quantity_key(fact,registry)
+            right_dim, rhs = quantity_key(condition,registry)
+            if left_dim != right_dim:
+                raise ValueError('Incompatible guard dimensions')
+        else:
+            lhs, rhs = Decimal(str(lhs)), Decimal(str(rhs))
+            if not lhs.is_finite() or not rhs.is_finite():
+                raise ValueError('Nonfinite comparison')
+    elif fact['unit'] != condition['unit']:
+        raise ValueError('Incompatible guard units')
     elif type(lhs) is type(rhs) and type(lhs) in (str,bool) and op in ('eq','ne'):
         if isinstance(lhs,str) and (not lhs.strip() or not rhs.strip()):
             raise ValueError('Empty category')
+
     else:
         raise ValueError('Incompatible value types or nonnumeric ordering')
     if op not in ('eq','ne','gt','ge','lt','le'):
         raise ValueError('Unsupported comparator')
-    passed = {'eq':lhs==rhs, 'ne':lhs!=rhs, 'gt':lhs>rhs, 'ge':lhs>=rhs,
-              'lt':lhs<rhs, 'le':lhs<=rhs}[op]
+    if op in ('eq','ne'):
+        equal = value_key(lhs) == value_key(rhs)
+        passed = equal if op=='eq' else not equal
+    else:
+        passed = {'gt':lhs>rhs, 'ge':lhs>=rhs, 'lt':lhs<rhs, 'le':lhs<=rhs}[op]
     return {**condition, 'observed':fact['value'], 'passed':passed, 'grade':fact['grade']}
 
 
@@ -61,7 +75,7 @@ def presence_signature(record):
                 revision=record['revision_mode'], conditions=record['conditions'], scope=record['scope'])
 
 
-REVIEW_MODE = 'source_rule_review_v14'
+REVIEW_MODE = 'source_rule_review_v15'
 REVIEW_KINDS = ['source_mapping', 'rule_mapping', 'missing_selector', 'unit_mapping', 'scope']
 REVIEW_FIELDS = ['kind', 'field', 'document_id', 'quote', 'description']
 

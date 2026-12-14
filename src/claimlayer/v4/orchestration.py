@@ -247,15 +247,15 @@ class ClaimVerifier:
                         event['effective_proposal']=named_source
                     if repair_base is not None and not fresh_escalation:
                         audit=event['repair_contract']=dict(base_digest=digest(repair_base))
+                        audit['allow_quote_extension'] = bool(task and task.payload['claim_coverage']['uncovered_spans'])
                         named_source=restore_validated(repair_base,named_source,audit)
                         audit['candidate_digest']=digest(named_source)
                         if audit['restored']:
                             event['effective_proposal']=named_source
-                    if continuity:
-                        for item in [*named_source.get('goals',[]),
-                                     *(f for f in named_source.get('facts',[]) if f.get('kind')=='literal')]:
-                            if not item.get('concept'):
-                                raise ValueError('Supply concept for each goal and literal. Reuse scoped registry refs where applicable.')
+                    for item in [*named_source.get('goals',[]),
+                                 *(f for f in named_source.get('facts',[]) if f.get('kind','literal') in ('literal','interpreted'))]:
+                        if not item.get('concept'):
+                            raise ValueError('Supply concept for each goal and each literal or interpreted observation. Reuse scoped registry refs where applicable.')
                     raw, event['compilation']=compile_named(named_source,bundle.payload)
                 raw_task = raw.get('task')
                 eff_unit_reg = profile.effective_unit_registry()
@@ -267,7 +267,9 @@ class ClaimVerifier:
                             event['invalidated_artifacts']=[a.artifact_id for a in (task,premises,plan,verification) if a is not None]
                             task=candidate
                             premises=plan=verification=None
-                        elif not same_frozen_goals(task.payload['goals'],candidate.payload['goals'],eff_unit_reg):
+                        elif not same_frozen_goals(task.payload['goals'],candidate.payload['goals'],eff_unit_reg,
+                                allow_extension=bool(task.payload['claim_coverage']['uncovered_spans']
+                                                     and candidate.payload['claim_coverage']['complete'])):
                             raise ContractError(
                                 'TASK_CHANGED_IN_REPAIR',
                                 'Preserve frozen_goals exactly. For a corrected interpretation use reinterpretation=true with complete goals.',
@@ -310,6 +312,16 @@ class ClaimVerifier:
                     premises.payload.get('rejected') or vp.get('source_issues')
                     or any(g.get('proof_verdict')=='unverified' for g in vp['goals']))
                 needs_repair=vp['derivation_status']=='invalid' or repairable_incomplete
+                if (continuity and cov.get('uncovered_spans') and not needs_repair
+                        and semantic_attempts <= self.max_retries and named):
+                    # Only synthesis sees the claim. The independent source reviewer stays blind.
+                    issues.append(problem('INCOMPLETE_OBJECTIVE_COVERAGE',
+                        'Some clauses of the original objective have no goal.',
+                        stage='interpretation',detected_by='task_capture',repair_owner='interpretation',
+                        spans=[sp['text'] for sp in cov['uncovered_spans']],
+                        required_change='Preserve every goal and its evidence. Extend its original_quote only '
+                        'to cover the actual claim dependency it represents. Do not mask an unrelated clause.'))
+                    needs_repair=True
                 if not needs_repair and isinstance(active_planner,ClaimDerivationPlanner):
                     event['synthesis_usage']=event['usage']
                     # One fresh review of the unchanged graph on malformed output only.

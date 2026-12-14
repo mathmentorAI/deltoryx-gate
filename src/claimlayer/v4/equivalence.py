@@ -9,6 +9,7 @@ from functools import reduce
 
 from ..semantic.models import canonical, digest
 from .precision import rational
+from .semantic_identity import guard_signature
 from .quantities import scale, cited_ratio, additive_scales, product_scale
 
 
@@ -97,10 +98,14 @@ def normalize(node, env, registry, domain, output_unit=None):
     raise ValueError('Non-polynomial primitive')
 
 
-def atom(f):
+def atom(f, registry=None):
+    # A proof variable binds a scoped property to evidence. Provenance is
+    # checked separately from the property's unit-neutral semantic identity.
     ref = f['evidence']
+    unit = f['unit']
+    dimension = registry.lookup(unit).dimension if registry and unit else unit
     return digest([f['semantic_id'] or f['predicate'], f['entity'], f['polarity'],
-                   f['kind'], f['unit'], f['revision_mode'], f['scope'], f['conditions'],
+                   f['kind'], dimension, f['revision_mode'], f['scope'], f['conditions'],
                    ref['document_id'],ref['revision']])
 
 
@@ -155,11 +160,8 @@ def route_expression(node, bindings):
     return {'op':node['op'],'args':[route_expression(arg,bindings) for arg in node['args']]}
 
 
-def guard_key(identity, guard):
-    value = guard['value']
-    # Preserve the type boundaries used by check_condition, including Boolean vs 1.
-    threshold = ['number',str(rational(value))] if type(value) in (int,float) else ['literal',value]
-    return digest([identity,guard['operator'],threshold,guard['unit']])
+def guard_key(identity, guard, registry=None):
+    return digest([identity,guard_signature(guard,registry)])
 
 
 def registry_citation(rule,uses,registry):
@@ -197,11 +199,14 @@ def signature(goal, facts, plan, registry):
         if pid in fixed:
             env[pid] = constant(f['value']), f['unit']
         else:
-            key = atom(f)
+            key = atom(f,registry)
             if key in symbols:
                 raise ValueError('Nonunique operand identity')
             symbols.add(key)
-            env[pid] = variable(key),f['unit']
+            # Symbols denote base quantities. Recover the local scale for each expression.
+            unit = f['unit']
+            factor = rational(registry.lookup(unit).factor) if unit else 1
+            env[pid] = times(variable(key),constant(rational(1)/factor)),unit
     routes = {key:digest([terms(poly),unit]) for key,(poly,unit) in env.items()}
     assumptions = list(plan.get('assumptions',[]))
     for st in goal['verified_steps']:
@@ -210,7 +215,7 @@ def signature(goal, facts, plan, registry):
         assumptions.extend(raw.get('assumptions',[]))
         for guard in st['applicability']:
             # Each guard was checked on the executed path. Conjunction is idempotent.
-            guards.append((guard['fact_id'],guard_key(atom(facts[guard['fact_id']]),guard)))
+            guards.append((guard['fact_id'],guard_key(atom(facts[guard['fact_id']],registry),guard,registry)))
         args = [env[p] for p in st['premises']]
         unit = st['recomputed_unit']
         sources = [routes[p] for p in st['premises']]
@@ -244,7 +249,7 @@ def signature(goal, facts, plan, registry):
         env[st['conclusion_id']] = value,unit
         routes[st['conclusion_id']] = steps[-1]
     value,unit = env[goal['proof']['root']]
-    form = dict(version='exact-expression-1', terms=terms(value), unit=unit,
+    form = dict(version='exact-expression-2', terms=terms(value), unit=unit,
                 nonzero=sorted(domain), inputs=sorted(symbols), guards=sorted(key for _,key in set(guards)),
                 assumptions=sorted(map(canonical,assumptions)))
     return dict(form=form, fingerprint=digest(form), route=routes[goal['proof']['root']], registered_scales=fixed)

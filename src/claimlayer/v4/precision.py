@@ -94,6 +94,7 @@ def overlap(a,b):
 def measurement_groups(records, registry):
     """The model declares co-reference. Only independently bound literal readings qualify."""
     from .premise_grounding import _quantity_spans
+    from .semantic_identity import same_property
     groups = {}
     for rec in records.values():
         group = rec.get('measurement_group')
@@ -112,7 +113,7 @@ def measurement_groups(records, registry):
             for rec in members:
                 if (rec['kind']!='literal' or rec['unit_provenance']!='explicit'
                         or rec['polarity']!=1 or not rec['value_fixed_by_source']
-                        or first.get('semantic_id')!=rec.get('semantic_id')
+                        or not same_property(first,rec)
                         or any(first[k]!=rec[k] for k in ('entity','event','scope','conditions','revision_mode'))):
                     break
                 unit = registry.lookup(rec['unit'])

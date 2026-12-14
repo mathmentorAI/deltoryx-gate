@@ -10,6 +10,7 @@ from __future__ import annotations
 from calendar import monthrange
 from fractions import Fraction
 from .precision import rational, display, node_value
+from .semantic_identity import value_key
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -900,10 +901,10 @@ def _exec_comparison(
         return OperationOutput(ok=False, error_code=f"UNKNOWN_COMPARISON_UNIT:{exc.detail}", error_kind="formal_error")
     if ldim is not None and rdim is not None and ldim != rdim:
         return OperationOutput(ok=False, error_code="COMPARISON_UNIT_DIMENSION_MISMATCH", error_kind="formal_error")
-    tol = rational("1e-9") * max(rational(1), abs(lb), abs(rb))
+    equal = value_key(lb) == value_key(rb)
     holds = {
-        "eq": abs(lb - rb) <= tol,
-        "ne": abs(lb - rb) > tol,
+        "eq": equal,
+        "ne": not equal,
         "lt": lb < rb,
         "le": lb <= rb,
         "gt": lb > rb,

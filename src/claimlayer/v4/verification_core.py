@@ -24,7 +24,7 @@ from .confidence import compute_verification_confidence, goal_confidence_interva
 
 from .proof_search import backward_slice, proof_verdict
 from .obligations import check_condition, presence_signature
-from .semantic_identity import check_observation, same_property, same_role
+from .semantic_identity import check_observation, same_property, same_role, same_value
 from .quantities import measurement_witness, contextual_witness
 from .precision import rational, node_value, compare_display, display, measurement_groups
 
@@ -46,7 +46,11 @@ class _CatalogVerifier:
         if spec is None or spec.family!=self.family:
             return self.base.verify(obligation,context)
         out=self.catalog.execute(context.step.operation,context.premises,{**context.step.parameters,**obligation.parameters},context.domain_profile)
-        matched=out.ok and _values_match(out.value,out.unit,context.conclusion.value,context.conclusion.unit,context.domain_profile.effective_unit_registry())
+        matched=out.ok and same_value(
+            dict(value=out.value,unit=out.unit,exact_ratio=out.details.get('exact_ratio')),
+            dict(value=context.conclusion.value,unit=context.conclusion.unit,
+                 exact_ratio=context.conclusion.metadata.get('exact_ratio')),
+            context.domain_profile.effective_unit_registry())
         return VerifierResult(obligation.obligation_id,context.step.step_id,self.family,
                               'verified' if matched else 'unknown' if out.error_kind=='missing_input' else 'refuted',
                               'deterministic_formal',evidence=out.to_dict(),
@@ -237,6 +241,8 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
     nodes={};sem={};grades={};graph_steps=[]
     for pid,r in records.items():
         md={'premise_kind':r['kind'],'event':r['event'],'direction':r['direction'],'anchor_reference':r['anchor_reference']}
+        if r.get('semantic_id'):
+            md['semantic_id'] = r['semantic_id']
         if r['diff']:md['diff']=r['diff']
         nodes[pid]=ClaimNode(pid,subject=r['entity'],predicate=r['predicate'],value=r['value'],unit=r['unit'],
                             polarity=r['polarity'],text=r['evidence']['quote'],evidence=(EvidenceRef(**r['evidence']),),
@@ -265,7 +271,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             return
         for index, condition in enumerate(checks):
             try:
-                checked=check_condition(condition, records)
+                checked=check_condition(condition, records, registry)
                 row['proof']['applicability_checks'].append(dict(step_id=sid, **checked))
                 if not checked['passed']:
                     raise ValueError('Source fact does not satisfy this rule selector')
@@ -428,8 +434,13 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         conditions=_norm_conditions(output.get('conditions',[]))
         if not inherited <= {canonical(c) for c in conditions}:raise ValueError('DROPPED_REQUIRED_CONDITION')
         cid=st['conclusion_id']
+        metadata = {k:out.details[k] for k in ('exact_ratio',) if k in out.details}
+        if cid==gp.get('conclusion_id') and goal.get('semantic_id'):
+            metadata['semantic_id'] = goal['semantic_id']
+        elif spec.name=='identity' and pn[0].metadata.get('semantic_id'):
+            metadata['semantic_id'] = pn[0].metadata['semantic_id']
         nodes[cid]=ClaimNode(cid,kind='derivation',subject=output['subject'],predicate=output['predicate'],
-                             metadata={'exact_ratio':out.details['exact_ratio']} if 'exact_ratio' in out.details else {},
+                             metadata=metadata,
                              value=out.value,unit=out.unit,polarity=pn[0].polarity if spec.name=='identity' else 1,
                              text=f'{spec.name}({",".join(pids)}) = {out.value}',conditions=tuple(conditions),
                              condition_status='conditional' if conditions else 'unconditional',scope=output.get('scope',{}),
@@ -633,6 +644,8 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                 value = value * rational(a.factor) / rational(b.factor)
         if comparable_units:
             row['conclusion']['exact_ratio'] = str(rational(value))
+            matched = (conc.polarity==goal['polarity'] and same_value(
+                dict(value=display(value),exact_ratio=str(value),unit=goal['unit']),goal,registry))
             row['precision'] = compare_display(value,goal['value'],goal['original_quote'])
     if conc.unit is not None and goal['unit'] is not None and _value_kind(conc.value)=='number':
         try:

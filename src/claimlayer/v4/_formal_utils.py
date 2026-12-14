@@ -1,13 +1,12 @@
 """Pure source normalization, unit selection and formal comparison utilities."""
 from __future__ import annotations
 from dataclasses import replace
-from decimal import Decimal, InvalidOperation
 import re
 from typing import Any, Mapping, Sequence
-from ..semantic.models import SourceDocument, canonical, digest
+from ..semantic.models import SourceDocument, digest
 from .domain_profile import DomainProfile
-from .operations import normalize_weekday
-from .vocabulary import STANDARD_UNITS, UNIT_PROFILES, UnitRegistry, UnmappedProposal, label_key, normalize_date
+from .semantic_identity import same_value, _value_kind
+from .vocabulary import STANDARD_UNITS, UNIT_PROFILES, UnitRegistry, UnmappedProposal
 
 def normalize_sources(
     sources: (
@@ -64,15 +63,6 @@ def normalize_sources(
 
     raise ValueError("sources must be a mapping or sequence of SourceDocuments/strings.")
 
-def _to_decimal_safe(val: Any) -> Decimal | None:
-    if isinstance(val, bool) or val is None:
-        return None
-    try:
-        d = Decimal(str(val).strip())
-        return d if d.is_finite() else None
-    except (InvalidOperation, ValueError):
-        return None
-
 def _rate_spread_dimensions_compatible(dim_a: str | None, dim_b: str | None) -> bool:
     """Allow explicit spread comparisons between ratio_difference (pp/bps) and annual_rate_difference (pp/bps p.a.)."""
     return {dim_a, dim_b} == {"ratio_difference", "annual_rate_difference"}
@@ -101,86 +91,24 @@ def _values_match(
     unit_b: str | None,
     registry: UnitRegistry,
     *,
-    claim_text: str | None = None,
     allow_annualized_currency: bool = False,
 ) -> bool:
-    wa = normalize_weekday(val_a) if isinstance(val_a, str) else None
-    wb = normalize_weekday(val_b) if isinstance(val_b, str) else None
-    if wa is not None and wb is not None:
-        return wa[0] == wb[0]
-    if (wa is not None) != (wb is not None):
-        return False
-
-    if isinstance(val_a, bool) or isinstance(val_b, bool):
-        return isinstance(val_a, bool) and isinstance(val_b, bool) and (val_a is val_b)
-
-    da = _to_decimal_safe(val_a)
-    db = _to_decimal_safe(val_b)
-    if da is not None and db is not None:
-        # Check units carefully: if both units provided, dimensions must match; if claim_text states foreign currency/unit, reject
-        eff_ub = unit_b
-        if eff_ub is None and unit_a is not None and claim_text:
-            low_claim = claim_text.casefold()
-            try:
-                ua_obj = registry.lookup(unit_a)
-                for other_u in registry._units.values():
-                    if other_u.dimension == ua_obj.dimension:
-                        continue
-                    for alias in (other_u.name, *other_u.aliases):
-                        al_low = alias.casefold()
-                        if al_low and al_low in low_claim and not (
-                            ua_obj.name.casefold() in low_claim or any(a.casefold() in low_claim for a in ua_obj.aliases)
-                        ):
-                            return False
-            except UnmappedProposal:
-                pass
-        if unit_a is not None and eff_ub is not None:
-            try:
-                ua_obj = registry.lookup(unit_a)
-                ub_obj = registry.lookup(eff_ub)
-                if ua_obj.dimension != ub_obj.dimension and not (
-                    _rate_spread_dimensions_compatible(ua_obj.dimension, ub_obj.dimension)
-                    or _annualized_currency_dimensions_compatible(
-                        ua_obj.dimension,
-                        ub_obj.dimension,
-                        has_annual_rate_input=allow_annualized_currency,
-                    )
-                ):
-                    return False
-                ba = da * Decimal(ua_obj.factor)
-                bb = db * Decimal(ub_obj.factor)
-                tol = Decimal("1e-9") * max(Decimal(1), abs(ba), abs(bb))
-                return abs(ba - bb) <= tol
-            except UnmappedProposal:
-                return label_key(unit_a) == label_key(eff_ub) and da == db
-        tol = Decimal("1e-9") * max(Decimal(1), abs(da), abs(db))
-        return abs(da - db) <= tol
-
-    if isinstance(val_a, str) and isinstance(val_b, str):
+    left = dict(value=val_a,unit=unit_a)
+    right = dict(value=val_b,unit=unit_b)
+    if unit_a and unit_b and _value_kind(val_a)=='number' and _value_kind(val_b)=='number':
         try:
-            na = normalize_date(val_a)
-            nb = normalize_date(val_b)
-            return na == nb
-        except ValueError:
-            pass
-        return label_key(val_a) == label_key(val_b)
+            a, b = registry.lookup(unit_a), registry.lookup(unit_b)
+        except UnmappedProposal:
+            return False
+        # These explicit domain assumptions apply only at the assertion boundary.
+        if (_rate_spread_dimensions_compatible(a.dimension,b.dimension)
+                or _annualized_currency_dimensions_compatible(a.dimension,b.dimension,
+                                                              has_annual_rate_input=allow_annualized_currency)):
+            from .precision import rational
+            left.update(unit=None,exact_ratio=str(rational(val_a)*rational(a.factor)))
+            right.update(unit=None,exact_ratio=str(rational(val_b)*rational(b.factor)))
+    return same_value(left,right,registry)
 
-    return canonical(val_a) == canonical(val_b) and unit_a == unit_b
-
-def _value_kind(val: Any) -> str:
-    if isinstance(val, bool):
-        return "boolean"
-    if isinstance(val, str) and normalize_weekday(val) is not None:
-        return "weekday"
-    if _to_decimal_safe(val) is not None:
-        return "number"
-    if isinstance(val, str):
-        try:
-            normalize_date(val)
-            return "date"
-        except ValueError:
-            return "text"
-    return "structured" if val is not None else "null"
 
 def _comparable(val_a: Any, val_b: Any) -> bool:
     """A computed conclusion can only confirm or contradict a claim value of the same kind.

@@ -2,28 +2,8 @@
 
 from ..semantic.models import canonical, digest
 from ._formal_utils import _value_kind
-from .semantic_identity import same_field, same_role
-from .quantities import equal_quantities
-from .vocabulary import STANDARD_UNITS, normalize_date
+from .semantic_identity import same_field, same_role, same_value
 from .reconstruction import GRADES, weakest
-
-
-def same_value(left, right, registry=STANDARD_UNITS):
-    """Equality for publication is stricter than the numeric comparison tolerance."""
-    a, b = left.get('value'), right.get('value')
-    kind = _value_kind(a)
-    if kind == 'null' or kind != _value_kind(b):
-        return False
-    if kind == 'number':
-        return equal_quantities(left, right, registry)
-    if left.get('unit') is not None or right.get('unit') is not None:
-        return False
-    try:
-        if kind == 'date':
-            return normalize_date(a) == normalize_date(b)
-        return canonical(a) == canonical(b)
-    except ValueError:
-        return False
 
 
 def same_proposition(left, right):

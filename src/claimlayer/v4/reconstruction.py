@@ -367,10 +367,9 @@ def evaluate_expression(
 
         if op in ("eq", "ne"):
             a, b = vals
-            if isinstance(a, bool) or isinstance(b, bool):
-                same = isinstance(a, bool) and isinstance(b, bool) and a is b
-            elif isinstance(a, str) and isinstance(b, str):
-                same = label_key(a) == label_key(b)
+            from .semantic_identity import value_key
+            if isinstance(a, bool) or isinstance(b, bool) or (isinstance(a,str) and isinstance(b,str)):
+                same = value_key(a) == value_key(b)
             else:
                 da, db = _num(a), _num(b)
                 if unit_registry is not None and units_list[0] is not None and units_list[1] is not None:
@@ -383,8 +382,7 @@ def evaluate_expression(
                         )
                     da = da * rational(u0.factor)
                     db = db * rational(u1.factor)
-                tol = rational("1e-9") * max(rational(1), abs(da), abs(db))
-                same = abs(da - db) <= tol
+                same = value_key(da) == value_key(db)
             return (same if op == "eq" else not same), None
 
         if op in ("lt", "le", "gt", "ge"):

@@ -4,6 +4,7 @@ from collections import Counter
 
 from ..semantic.models import digest
 from .equivalence import atom, guard_key, equivalent
+from .semantic_identity import same_property, same_value
 
 FIELDS = {'pair_id':'string', 'equivalent':'boolean', 'quote':'string', 'reason':'string'}
 SCHEMA = {'type':'array','items':{'type':'object','additionalProperties':False,
@@ -38,7 +39,7 @@ def pairs(state, facts):
                 or not item.get('semantic_id') or item['observed']['unit'] is not None):
             continue
         for fact in facts:
-            if (fact.get('semantic_id') != item['semantic_id'] or fact['polarity'] != 1
+            if (not same_property(fact,item) or fact['polarity'] != 1
                     or {item['source_kind'],fact['kind']} != {'literal','interpreted'}
                     or fact['unit'] is not None or fact['entity'] != item['subject']
                     or fact['revision_mode'] != item['revision']
@@ -76,7 +77,20 @@ def translate(old, new, bridges):
     return dict(old['form'], guards=sorted(mapping.get(k,k) for k in guards)) == new['form']
 
 
-def reviewed_pairs(state, facts, bindings, review):
+def selector_link(pair, bindings, facts):
+    ref = bindings.get(pair['obligation_id'])
+    if ref is None or ref == pair['current_id']:
+        return True
+    mention = facts.get(ref)
+    if not mention or mention['kind'] != 'literal' or mention['polarity'] != 1:
+        return False
+    selector = facts[pair['current_id']]
+    return (same_property(mention,selector)
+            and same_value(mention,dict(value=pair['anchor'],unit=None))
+            and literal_anchor(mention['evidence'],selector['evidence'],pair['anchor']) == pair['start'])
+
+
+def reviewed_pairs(state, facts, review):
     rows = review.get('alignments')
     if not isinstance(rows,list) or not rows:
         return {}
@@ -90,7 +104,7 @@ def reviewed_pairs(state, facts, bindings, review):
                 or row['pair_id'] not in candidates):
             continue
         pair, item, fact = candidates[row['pair_id']]
-        if row['quote'] != pair['anchor'] or bindings.get(pair['obligation_id']) != pair['current_id']:
+        if row['quote'] != pair['anchor']:
             continue
         prior = dict(item, entity=item['subject'], polarity=1, kind=item['source_kind'],
                      unit=None, revision_mode=item['revision'])

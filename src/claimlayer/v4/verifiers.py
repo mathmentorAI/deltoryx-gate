@@ -2288,21 +2288,13 @@ class ExplicitLogicVerifier:
     @staticmethod
     def _values_equivalent(prem: ClaimNode, conc: ClaimNode, profile: DomainProfile) -> bool:
         """Compare explicit-logic premise and conclusion values modulo weekdays and convertible units."""
-        w_p = normalize_weekday(prem.value)
-        w_c = normalize_weekday(conc.value)
-        if w_p is not None and w_c is not None:
-            return w_p[0] == w_c[0]
-        np, up = _extract_quantity_pair(prem)
-        nc, uc = _extract_quantity_pair(conc)
-        if np is not None and nc is not None:
-            reg = profile.effective_unit_registry()
-            try:
-                bp, dp, _ = _convert_to_base_decimal(np, up, reg)
-                bc, dc, _ = _convert_to_base_decimal(nc, uc, reg)
-                return (dp == dc) and (bp == bc)
-            except UnmappedProposal:
-                return canonical(prem.value) == canonical(conc.value) and prem.unit == conc.unit
-        return canonical(prem.value) == canonical(conc.value) and prem.unit == conc.unit
+        from .semantic_identity import same_value
+        def reading(node):
+            number, unit = _extract_quantity_pair(node)
+            if number is not None:
+                return dict(value=number, unit=unit, exact_ratio=node.metadata.get('exact_ratio'))
+            return dict(value=node.value,unit=node.unit)
+        return same_value(reading(prem),reading(conc),profile.effective_unit_registry())
 
     def _verify_identity(
         self,

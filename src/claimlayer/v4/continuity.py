@@ -96,8 +96,18 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
                 for f in vp['evidence_checks']:
                     conversion = cert.get('registered_scales',{}).get(f['claim_id'])
                     if owner and conversion:
-                        prior.append(dict(turn=turn-1,kind='scale',owner=owner,conversion=conversion,
-                                          evidence=f['evidence']))
+                        if 'conversions' in conversion:
+                            for sub_conv in conversion['conversions']:
+                                prior.append(dict(
+                                    turn=turn-1,
+                                    kind='scale',
+                                    owner=owner,
+                                    conversion={k: v for k, v in sub_conv.items() if k != 'evidence'},
+                                    evidence=sub_conv['evidence'],
+                                ))
+                        else:
+                            prior.append(dict(turn=turn-1,kind='scale',owner=owner,conversion=conversion,
+                                              evidence=f['evidence']))
                         continue
                     if f['claim_id'] in g['proof']['rule_leaves'] and f['kind']=='quote':
                         prior.append(dict(base,kind='rule',owner=owner,document_id=f['evidence']['document_id'],

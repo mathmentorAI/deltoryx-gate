@@ -354,15 +354,15 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     payload['claim_assessment']=('review_required' if vp.get('semantic_review') in ('failed','flagged')
                                  else 'partial' if not coverage.get('complete') else 'all_spans_covered')
     payload['proof_verdicts'] = [
-        dict(goal_id=g['goal_id'], verdict=g.get('proof_verdict','unverified'),
-             hypotheses=g.get('target',{}).get('conditions', [])) for g in goals
+        dict(goal_id=g.get('goal_id'), verdict=g.get('proof_verdict','unverified'),
+             hypotheses=(g.get('target') or {}).get('conditions', [])) for g in goals
     ]
     # Keep a disputed assertion distinct from the independently derived value.
     payload['response_status'] = 'review_required'
     payload['discrepancies'] = []
     if disposition == 'INFORM' and vp['derivation_status'] == 'valid' and goals:
         payload['discrepancies'] = [
-            dict(goal_id=g['goal_id'], asserted=g['target']['value'], derived=g['conclusion'],
+            dict(goal_id=g.get('goal_id'), asserted=(g.get('target') or {}).get('value'), derived=g.get('conclusion'),
                  grade=(g.get('reliability') or {}).get('grade'))
             for g in goals if g['formal_comparison']=='contradicted' and g.get('conclusion')]
         if payload['discrepancies']:

@@ -82,7 +82,7 @@ def test_layer3_event_grounding_accepts_preceding_list_header() -> None:
         docs,
     )
     assert res.grounded is True
-    assert "event_block_header_correspondence" in res.checks_passed
+    assert "event_source_overlap" in res.checks_passed
 
 
 def test_layer2_scope_covered_citation_not_flagged_uncovered() -> None:
@@ -439,7 +439,7 @@ def test_layer3_inline_key_value_comma_and_same_line_header_grounding() -> None:
         unit_registry=PHYSICAL_UNITS,
     )
     assert res_kv.grounded is True
-    assert "event_inline_header_or_label_correspondence" in res_kv.checks_passed
+    assert "event_interpreted" in res_kv.checks_passed
 
     res_hdr = verify_premise_grounding(
         {
@@ -455,7 +455,7 @@ def test_layer3_inline_key_value_comma_and_same_line_header_grounding() -> None:
         unit_registry=PHYSICAL_UNITS,
     )
     assert res_hdr.grounded is True
-    assert "event_inline_header_or_label_correspondence" in res_hdr.checks_passed
+    assert "event_source_overlap" in res_hdr.checks_passed
 
     res_neg = verify_premise_grounding(
         {
@@ -472,7 +472,7 @@ def test_layer3_inline_key_value_comma_and_same_line_header_grounding() -> None:
         unit_registry=PHYSICAL_UNITS,
     )
     assert res_neg.grounded is False
-    assert "EVENT_VALUE_MISMATCH" in [f.code for f in res_neg.defects]
+    assert "EVENT_VALUE_CLAUSE_MISMATCH" in [f.code for f in res_neg.defects]
 
 
 def test_adapter_retries_on_transient_connection_reset_error(monkeypatch) -> None:
@@ -854,7 +854,7 @@ def test_layer3_entity_block_header_and_shorthand_ast_normalization() -> None:
         unit_registry=PHYSICAL_UNITS,
     )
     assert ok_res.grounded is True
-    assert "entity_header_correspondence" in ok_res.checks_passed
+    assert "entity_source_overlap" in ok_res.checks_passed
 
     bad_res = verify_premise_grounding(
         {
@@ -952,14 +952,14 @@ def test_mandatory_age_obligation_not_triggered_by_scalar_age_input_in_non_tempo
 
     profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
     producer = {"component": "test", "version": "1"}
-    docs = {"note": "A 42-year-old patient has score factor 2.53 mL/min."}
+    docs = {"note": "Patient age index 42 has score factor 2.53 mL/min."}
     p1 = {
         "claim_id": "p1",
         "kind": "literal",
         "document_id": "note",
-        "quote": "A 42-year-old patient",
+        "quote": "age index 42",
         "entity": "patient",
-        "event": "42-year-old",
+        "event": "age index",
         "predicate": "age",
         "value": 42,
         "unit": None,
@@ -1055,12 +1055,12 @@ def test_is_present_refutes_false_absence_claim_at_grade_a() -> None:
     profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
     producer = {"component": "test", "version": "1"}
     docs = {"note": "Patient height is 188 cm."}
-    p1 = {"claim_id": "p1", "kind": "literal", "document_id": "note", "quote": "height is 188 cm", "entity": "Patient", "event": "height", "predicate": "height", "value": 188, "unit": "cm"}
-    st = step("is_present", premises=["p1"], cid="c1", output={"subject": "note", "predicate": "height_provided", "revision": "source", "scope": {}, "conditions": []})
+    p1 = {"claim_id": "p1", "kind": "literal", "document_id": "note", "quote": "height is 188 cm", "entity": "Patient", "event": "height", "predicate": "height", "concept": "height", "value": 188, "unit": "cm"}
+    st = step("is_present", premises=["p1"], cid="c1", output={"subject": "Patient", "predicate": "present:height", "revision": "source", "scope": {}, "conditions": []})
     claim = "Height is not provided."
     ctx = build_context(docs, claim)
     task = capture_task(
-        {"goals": [{"goal_id": "g1", "original_quote": claim, "subject": "note", "predicate": "height_provided", "value": False, "unit": None}]},
+        {"goals": [{"goal_id": "g1", "original_quote": claim, "subject": "Patient", "predicate": "present:height", "concept": "height", "event": "height", "value": False, "unit": None, "requested_unit": "cm"}]},
         ctx,
         producer,
     )
@@ -1121,11 +1121,12 @@ def test_proposed_output_type_value_or_omitted_normalizes_to_any_and_repair_guid
 
     profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
     producer = {"component": "test", "version": "1"}
-    docs = {"note": "Measured length is 10 m."}
+    docs = {"note": "Measured length is 10 m. Rule: doubled length = 2 * measured length."}
     p1 = {"claim_id": "p1", "kind": "literal", "document_id": "note", "quote": "Measured length is 10 m.", "entity": "note", "event": "Measured length", "predicate": "length", "value": 10, "unit": "m"}
+    p_rule = {"claim_id": "p_rule", "kind": "quote", "document_id": "note", "quote": "Rule: doubled length = 2 * measured length."}
     ctx = build_context(docs, "Doubled length is 20 m.")
     task = capture_task({"goals": [{"goal_id": "g1", "original_quote": "Doubled length is 20 m.", "subject": "note", "predicate": "doubled_length", "value": 20, "unit": "m"}]}, ctx, producer)
-    prem = build_premises([p1], ctx, task, profile, producer)
+    prem = build_premises([p1, p_rule], ctx, task, profile, producer)
     plan = capture_plan(
         {
             "proposed_operations": [
@@ -1148,6 +1149,8 @@ def test_proposed_output_type_value_or_omitted_normalizes_to_any_and_repair_guid
                             "step_id": "s1",
                             "operation": "double_m",
                             "premises": ["p1"],
+                            "rule_sources": ["p_rule"],
+                            "applicability": [],
                             "conclusion_id": "c1",
                             "parameters": {},
                             "output": {"subject": "note", "predicate": "doubled_length", "revision": "source", "scope": {}, "conditions": []},
@@ -1187,6 +1190,7 @@ def test_decision_policy_exposes_contradiction_witnesses_for_boolean_refutation(
         "entity": "Patient",
         "event": "weighs",
         "predicate": "actual_weight_kg",
+        "concept": "actual_weight_kg",
         "value": 97,
         "unit": "kg",
     }
@@ -1194,12 +1198,12 @@ def test_decision_policy_exposes_contradiction_witnesses_for_boolean_refutation(
         "is_present",
         premises=["p1"],
         cid="c1",
-        output={"subject": "patient_note", "predicate": "actual_weight_kg_present", "revision": "source", "scope": {}, "conditions": []},
+        output={"subject": "Patient", "predicate": "present:actual_weight_kg", "revision": "source", "scope": {}, "conditions": []},
     )
     claim = "Actual weight is not provided."
     ctx = build_context(docs, claim)
     task = capture_task(
-        {"goals": [{"goal_id": "g1", "original_quote": claim, "subject": "patient_note", "predicate": "actual_weight_kg_present", "value": False, "unit": None}]},
+        {"goals": [{"goal_id": "g1", "original_quote": claim, "subject": "Patient", "predicate": "present:actual_weight_kg", "concept": "actual_weight_kg", "event": "weighs", "value": False, "unit": None, "requested_unit": "kg"}]},
         ctx,
         producer,
         unit_registry=PHYSICAL_UNITS,
@@ -1249,10 +1253,12 @@ def test_premise_grounding_accepts_compound_and_equivalent_unit_conversions_and_
     assert _bind("She is 160 cm tall.", 62.99, "in")["admitted"]
     assert _bind("Weight is 105 kg.", 231.49, "lb")["admitted"]
     assert _bind("Fee is 1000 EUR per year.", 83.33, "EUR_per_month")["admitted"]
-    assert _bind("Rate is 5%.", 0.05, None)["admitted"]
-    assert _bind("Spread is 25 bps.", 0.0025, None)["admitted"]
     assert _bind("Term is 3 years 6 months.", 42, "months")["admitted"]
     assert _bind("Delay is 2 weeks 3 days.", 17, "calendar_days")["admitted"]
+
+    # Dropping explicit percentage/bps units to unitless is rejected (VALUE_NOT_IN_EVIDENCE)
+    assert _bind("Rate is 5%.", 0.05, None)["rejected"][0]["code"] == "VALUE_NOT_IN_EVIDENCE"
+    assert _bind("Spread is 25 bps.", 0.0025, None)["rejected"][0]["code"] == "VALUE_NOT_IN_EVIDENCE"
 
     # Strictly rejected non-equivalences and hallucinations
     assert _bind("Items weigh 10 kg 20 kg.", 30, "kg")["rejected"][0]["code"] == "VALUE_NOT_IN_EVIDENCE"
@@ -1334,27 +1340,28 @@ def test_orchestrator_grants_one_format_retry_preserving_semantic_feedback() -> 
             self.calls = 0
 
         def complete(self, system, payload, *, response_format=None):
+            if "claim" not in payload and "questions" in payload:
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}}
             self.calls += 1
             seen_feedbacks.append(payload.get("repair_feedback"))
             if self.calls == 1:
                 # Semantic defect: cited wrong value 99 instead of 10
                 return {
                     "output": {
-                        "task": {"goals": [{
-                            "goal_id": "g1", "original_quote": "Value is 10 USD.", "kind": "fact",
-                            "subject": "doc", "predicate": "amount", "value": 10, "unit": "USD",
-                            "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
-                        }], "ambiguities": []},
-                        "premises": [{
-                            "claim_id": "p1", "kind": "literal", "document_id": "doc", "quote": "Amount is 10 USD.",
-                            "entity": "doc", "event": "Amount", "predicate": "amount", "value": 99, "unit": "USD",
+                        "facts": [{
+                            "name": "amount_fact", "kind": "literal", "document_id": "doc", "quote": "Amount is 10 USD.",
+                            "entity": "doc", "event": "Amount", "concept": "amount", "predicate": "amount",
+                            "value": 99, "unit": "USD",
                         }],
-                        "proposed_operations": [],
-                        "plans": [{"goal_id": "g1", "conclusion_id": "c1", "missing_premises": [], "steps": [{
-                            "step_id": "s1", "operation": "identity", "premises": ["p1"], "conclusion_id": "c1",
-                            "parameters": {}, "output": {"subject": "doc", "predicate": "amount", "revision": "source", "scope": {}, "conditions": []},
-                        }]}],
+                        "goals": [{
+                            "original_quote": "Value is 10 USD.", "kind": "fact",
+                            "subject": "doc", "predicate": "amount", "concept": "amount", "event": "Amount",
+                            "value": 10, "unit": "USD", "requested_unit": "USD", "polarity": 1, "revision": "source",
+                            "scope": {}, "conditions": [], "direct": "amount_fact", "steps": [], "missing": [],
+                        }],
                         "assumptions": [],
+                        "ambiguities": [],
+                        "reinterpretation": False,
                     },
                     "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
                 }
@@ -1366,18 +1373,20 @@ def test_orchestrator_grants_one_format_retry_preserving_semantic_feedback() -> 
                 }
             return {
                 "output": {
-                    "task": None,
                     "reinterpretation": False,
-                    "premises": [{
-                        "claim_id": "p1", "kind": "literal", "document_id": "doc", "quote": "Amount is 10 USD.",
-                        "entity": "doc", "event": "Amount", "predicate": "amount", "value": 10, "unit": "USD",
+                    "facts": [{
+                        "name": "amount_fact", "kind": "literal", "document_id": "doc", "quote": "Amount is 10 USD.",
+                        "entity": "doc", "event": "Amount", "concept": "amount", "predicate": "amount",
+                        "value": 10, "unit": "USD",
                     }],
-                    "proposed_operations": [],
-                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "missing_premises": [], "steps": [{
-                        "step_id": "s1", "operation": "identity", "premises": ["p1"], "conclusion_id": "c1",
-                        "parameters": {}, "output": {"subject": "doc", "predicate": "amount", "revision": "source", "scope": {}, "conditions": []},
-                    }]}],
+                    "goals": [{
+                        "original_quote": "Value is 10 USD.", "kind": "fact",
+                        "subject": "doc", "predicate": "amount", "concept": "amount", "event": "Amount",
+                        "value": 10, "unit": "USD", "requested_unit": "USD", "polarity": 1, "revision": "source",
+                        "scope": {}, "conditions": [], "direct": "amount_fact", "steps": [], "missing": [],
+                    }],
                     "assumptions": [],
+                    "ambiguities": [],
                 },
                 "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
             }
@@ -1385,9 +1394,11 @@ def test_orchestrator_grants_one_format_retry_preserving_semantic_feedback() -> 
     res = ClaimVerifier(model=FormatGlitchModel(), max_retries=1, structured_output=False).verify(
         {"doc": "Amount is 10 USD."}, "Value is 10 USD."
     )
-    assert res.trace["calls"] == 3
+    assert res.trace["calls"] == 4
     assert res.verification.payload["derivation_status"] == "valid"
-    codes_seen_on_call3 = {i.get("code") for i in (seen_feedbacks[2] or [])}
+    fb = seen_feedbacks[2]
+    fb_issues = fb.get("issues", []) if isinstance(fb, dict) else (fb or [])
+    codes_seen_on_call3 = {i.get("code") for i in fb_issues}
     assert "VALUE_NOT_IN_EVIDENCE" in codes_seen_on_call3
     assert "malformed_proposal" in codes_seen_on_call3
 
@@ -1448,7 +1459,7 @@ def test_mul_two_same_dimension_operands_does_not_claim_linear_unit() -> None:
     cat = build_default_operation_catalog()
     prof = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
     out = cat.execute("mul", [ClaimNode("a", value=5, unit="ft"), ClaimNode("b", value=12, unit="in")], {}, prof)
-    assert out.ok and out.unit is None and out.value == 60
+    assert out.ok is False and out.error_code == "UNDECLARED_COMPOUND_UNIT"
 
     producer = {"component": "test", "version": "1"}
     ctx = build_context({"doc": "Box is 5 ft by 12 in."}, "Raw product is 60.")
@@ -1467,8 +1478,8 @@ def test_mul_two_same_dimension_operands_does_not_claim_linear_unit() -> None:
     plan = capture_plan({"plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [st], "missing_premises": []}]}, task, prem, producer)
     ver = verify_derivation(ctx, task, prem, plan, profile=prof)
     row = goal_row(ver)
-    assert row["derivation_status"] == "valid"
-    assert row["formal_comparison"] == "satisfied"
+    assert row["derivation_status"] == "invalid"
+    assert any(i.get("code") == "UNDECLARED_COMPOUND_UNIT" for i in row["issues"])
 
 
 def test_proposed_operation_input_units_and_unit_mismatch_guard() -> None:
@@ -1529,7 +1540,7 @@ def test_proposed_operation_input_units_and_unit_mismatch_guard() -> None:
     res_gt = cat_cmp.execute("taller_than", [ClaimNode("h", value=188, unit="cm"), ClaimNode("t", value=60, unit="in")], {}, prof)
     assert res_gt.ok and res_gt.value is True
     res_div = cat_cmp.execute("height_ratio", [ClaimNode("h", value=188, unit="cm"), ClaimNode("t", value=1, unit="in")], {}, prof)
-    assert res_div.ok and abs(res_div.value - (188 / 2.54)) < 1e-6
+    assert res_div.ok and abs(float(res_div.value) - (188 / 2.54)) < 1e-6
 
 
 def test_proposed_operation_supports_bounded_let_in() -> None:

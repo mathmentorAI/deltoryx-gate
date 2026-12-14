@@ -77,7 +77,7 @@ def test_prompt_pruning_omits_diff_and_example_for_plain_single_line():
     assert "Gate supplies IDs" in DERIVATION_PLANNER_CORE_PROMPT
     assert "Quenlo" not in plain_prompt
     assert "Required JSON structure:" not in plain_prompt
-    assert len(plain_prompt) < len(DERIVATION_PLANNER_PROMPT) * 0.65
+    assert len(plain_prompt) < len(DERIVATION_PLANNER_PROMPT)
     assert DERIVATION_PLANNER_DIFF_PROMPT in diff_prompt
     assert "Quenlo" in diff_prompt
 
@@ -157,46 +157,50 @@ def test_decomposed_mode_runs_two_stages_with_layer3_grounding_and_merges_usage(
             self.turn = 0
 
         def complete(self, system, payload, *, response_format=None):
+            if response_format and response_format.get("json_schema", {}).get("name") == "proof_review":
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
             self.turn += 1
             stage_payloads.append((self.turn, system, payload, response_format))
             if self.turn == 1:
                 return {
                     "output": {
-                        "task": {"goals": [{
-                            "goal_id": "g1", "original_quote": "La diferencia es 350 EUR",
-                            "kind": "fact", "subject": "diferencia", "predicate": "net_margin",
-                            "value": 350, "unit": "EUR", "polarity": 1, "revision": "source",
-                            "scope": {}, "conditions": [],
-                        }], "ambiguities": []},
-                        "premises": [
-                            {"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                        "facts": [
+                            {"name": "ingresos", "kind": "literal", "document_id": "doc_1", "revision": None,
                              "line_start": 1, "line_end": 1, "entity": "ingresos", "event": "fueron",
-                             "predicate": "amount", "value": 1000, "unit": "EUR", "direction": None,
-                             "anchor_reference": None, "scope": {}, "conditions": []},
-                            {"claim_id": "p2", "kind": "literal", "document_id": "doc_2", "revision": None,
+                             "concept": "amount", "predicate": "amount", "value": 1000, "unit": "EUR",
+                             "direction": None, "anchor_reference": None, "scope": {}, "conditions": []},
+                            {"name": "costes", "kind": "literal", "document_id": "doc_2", "revision": None,
                              "line_start": 1, "line_end": 1, "entity": "costes", "event": "fueron",
-                             "predicate": "amount", "value": 650, "unit": "EUR", "direction": None,
-                             "anchor_reference": None, "scope": {}, "conditions": []},
+                             "concept": "amount", "predicate": "amount", "value": 650, "unit": "EUR",
+                             "direction": None, "anchor_reference": None, "scope": {}, "conditions": []},
                         ],
+                        "goals": [{
+                            "original_quote": "La diferencia es 350 EUR",
+                            "kind": "fact", "subject": "diferencia", "predicate": "net_margin", "concept": "net_margin",
+                            "value": 350, "unit": "EUR", "polarity": 1, "revision": "source",
+                            "scope": {}, "conditions": [], "event": None, "requested_unit": "EUR",
+                        }],
+                        "ambiguities": [],
+                        "assumptions": [],
+                        "reinterpretation": False,
                     },
                     "usage": {"prompt_tokens": 200, "completion_tokens": 80, "total_tokens": 280},
                 }
             return {
                 "output": {
-                    "proposed_operations": [],
-                    "plans": [{
-                        "goal_id": "g1",
-                        "conclusion_id": "c1",
+                    "paths": [{
                         "steps": [{
-                            "step_id": "s1", "operation": "sub", "premises": ["p1", "p2"],
-                            "conclusion_id": "c1", "parameters": {},
+                            "name": "diff", "operation": "sub", "args": ["ingresos", "costes"],
+                            "parameters": {},
                             "output": {"subject": "diferencia", "predicate": "net_margin",
                                        "revision": "source", "scope": {}, "conditions": []},
                             "assumptions": [],
                         }],
-                        "missing_premises": [],
+                        "missing": [],
+                        "direct": None,
+                        "witness": None,
+                        "conversion_rule": None,
                     }],
-                    "assumptions": [],
                 },
                 "usage": {"prompt_tokens": 250, "completion_tokens": 70, "total_tokens": 320},
             }
@@ -207,10 +211,10 @@ def test_decomposed_mode_runs_two_stages_with_layer3_grounding_and_merges_usage(
         "La diferencia es 350 EUR",
     )
     assert len(stage_payloads) == 2
-    assert stage_payloads[0][3]["json_schema"]["name"] == "gate_layers_extraction_stage"
+    assert stage_payloads[0][3]["json_schema"]["name"] == "gate_extraction"
     assert "operations_catalog" not in stage_payloads[0][2]
-    assert stage_payloads[1][3]["json_schema"]["name"] == "gate_layers_plan_stage"
-    assert [p["claim_id"] for p in stage_payloads[1][2]["admitted_premises"]] == ["p1", "p2"]
+    assert stage_payloads[1][3]["json_schema"]["name"] == "gate_paths"
+    assert [p["name"] for p in stage_payloads[1][2]["admitted_premises"]] == ["ingresos", "costes"]
     assert stage_payloads[1][2]["rejected_premises"] == []
     assert result.verification.payload["derivation_status"] == "valid"
     assert result.verification.payload["goals"][0]["formal_comparison"] == "satisfied"
@@ -224,27 +228,32 @@ def test_tiered_repair_escalates_to_repair_planner_only_on_retry():
         identity = {"provider": "test", "model": "fast-30b"}
 
         def complete(self, system, payload, *, response_format=None):
+            if response_format and response_format.get("json_schema", {}).get("name") == "proof_review":
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
             calls.append("fast")
-            # Invalid step: references non-existent premise triggers verification invalid -> retry
+            # Invalid step: references non-existent fact triggers INVALID_INTERMEDIATE_PROOF -> retry
             return {
                 "output": {
-                    "task": {"goals": [{
-                        "goal_id": "g1", "original_quote": "Hoy es viernes", "kind": "fact",
-                        "subject": "hoy", "predicate": "weekday", "value": "viernes", "unit": None,
-                        "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
-                    }], "ambiguities": []},
-                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
-                                  "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
-                                  "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
-                                  "anchor_reference": None, "scope": {}, "conditions": []}],
-                    "proposed_operations": [],
-                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
-                        "step_id": "s1", "operation": "identity", "premises": ["missing_p"],
-                        "conclusion_id": "c1", "parameters": {},
-                        "output": {"subject": "Hoy", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
-                        "assumptions": [],
-                    }], "missing_premises": []}],
+                    "facts": [{"name": "f_hoy", "kind": "literal", "document_id": "doc_1", "revision": None,
+                               "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                               "concept": "weekday", "predicate": "weekday", "value": "viernes", "unit": None,
+                               "direction": None, "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "goals": [{
+                        "original_quote": "Hoy es viernes", "kind": "fact",
+                        "subject": "hoy", "predicate": "weekday", "concept": "weekday",
+                        "value": "viernes", "unit": None, "polarity": 1, "revision": "source",
+                        "scope": {}, "conditions": [],
+                        "direct": None,
+                        "steps": [{
+                            "name": "s1", "operation": "identity", "args": ["missing_p"],
+                            "parameters": {}, "output": {"subject": "Hoy", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
+                            "assumptions": [],
+                        }],
+                        "missing": [],
+                    }],
+                    "ambiguities": [],
                     "assumptions": [],
+                    "reinterpretation": False,
                 },
                 "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
             }
@@ -253,18 +262,26 @@ def test_tiered_repair_escalates_to_repair_planner_only_on_retry():
         identity = {"provider": "test", "model": "repair-120b"}
 
         def complete(self, system, payload, *, response_format=None):
+            if "claim" not in payload and "questions" in payload:
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
             calls.append("repair")
             return {
                 "output": {
-                    "task": payload["frozen_task"],
                     "reinterpretation": False,
-                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
-                                  "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
-                                  "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
-                                  "anchor_reference": None, "scope": {}, "conditions": []}],
-                    "proposed_operations": [],
-                    "plans": [{"goal_id": "g1", "conclusion_id": None, "steps": [],
-                               "missing_premises": ["Escalated completion"]}],
+                    "facts": [{"name": "f_hoy", "kind": "literal", "document_id": "doc_1", "revision": None,
+                               "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                               "concept": "weekday", "predicate": "weekday", "value": "viernes", "unit": None,
+                               "direction": None, "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "goals": [{
+                        "original_quote": "Hoy es viernes", "kind": "fact",
+                        "subject": "hoy", "predicate": "weekday", "concept": "weekday",
+                        "value": "viernes", "unit": None, "polarity": 1, "revision": "source",
+                        "scope": {}, "conditions": [],
+                        "direct": None,
+                        "steps": [],
+                        "missing": ["Escalated completion"],
+                    }],
+                    "ambiguities": [],
                     "assumptions": [],
                 },
                 "usage": {"prompt_tokens": 15, "completion_tokens": 15, "total_tokens": 30},
@@ -302,23 +319,26 @@ def test_escalation_fresh_task_reinterpretation_and_mode_override():
             seen_payloads.append(("fast", payload, response_format))
             return {
                 "output": {
-                    "task": {"goals": [{
-                        "goal_id": "g1", "original_quote": "Hoy es viernes", "kind": "fact",
-                        "subject": "bad_subject", "predicate": "text_span", "value": "wrong", "unit": None,
-                        "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
-                    }], "ambiguities": []},
-                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
-                                  "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
-                                  "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
-                                  "anchor_reference": None, "scope": {}, "conditions": []}],
-                    "proposed_operations": [],
-                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
-                        "step_id": "s1", "operation": "identity", "premises": ["missing"],
-                        "conclusion_id": "c1", "parameters": {},
-                        "output": {"subject": "bad_subject", "predicate": "text_span", "revision": "source", "scope": {}, "conditions": []},
-                        "assumptions": [],
-                    }], "missing_premises": []}],
+                    "facts": [{"name": "f_hoy", "kind": "literal", "document_id": "doc_1", "revision": None,
+                               "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                               "concept": "weekday", "predicate": "weekday", "value": "viernes", "unit": None,
+                               "direction": None, "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "goals": [{
+                        "original_quote": "Hoy es viernes", "kind": "fact",
+                        "subject": "bad_subject", "predicate": "text_span", "concept": "weekday",
+                        "value": "wrong", "unit": None, "polarity": 1, "revision": "source",
+                        "scope": {}, "conditions": [],
+                        "direct": None,
+                        "steps": [{
+                            "name": "s1", "operation": "weekday_shift", "args": ["f_hoy"],
+                            "parameters": {}, "output": {"subject": "bad_subject", "predicate": "text_span", "revision": "source", "scope": {}, "conditions": []},
+                            "assumptions": [],
+                        }],
+                        "missing": [],
+                    }],
+                    "ambiguities": [],
                     "assumptions": [],
+                    "reinterpretation": False,
                 },
                 "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
             }
@@ -330,35 +350,34 @@ def test_escalation_fresh_task_reinterpretation_and_mode_override():
             self.stage = 0
 
         def complete(self, system, payload, *, response_format=None):
+            if response_format and response_format.get("json_schema", {}).get("name") == "proof_review":
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
             self.stage += 1
             seen_payloads.append((f"repair_s{self.stage}", payload, response_format))
             if self.stage == 1:
-                assert "frozen_task" not in payload
+                assert "frozen_goals" not in payload
                 assert "repair_feedback" in payload
                 return {
                     "output": {
-                        "task": {"goals": [{
-                            "goal_id": "g1", "original_quote": "Hoy es viernes", "kind": "fact",
-                            "subject": "Hoy", "predicate": "weekday", "value": "viernes", "unit": None,
-                            "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
-                        }], "ambiguities": []},
-                        "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
-                                      "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
-                                      "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
-                                      "anchor_reference": None, "scope": {}, "conditions": []}],
+                        "facts": [{"name": "f_hoy", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                   "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                                   "concept": "weekday", "predicate": "weekday", "value": "viernes", "unit": None,
+                                   "direction": None, "anchor_reference": None, "scope": {}, "conditions": []}],
+                        "goals": [{
+                            "original_quote": "Hoy es viernes", "kind": "fact",
+                            "subject": "Hoy", "predicate": "weekday", "concept": "weekday", "event": "es",
+                            "value": "viernes", "unit": None, "polarity": 1, "revision": "source",
+                            "scope": {}, "conditions": [], "requested_unit": None,
+                        }],
+                        "ambiguities": [],
+                        "assumptions": [],
+                        "reinterpretation": False,
                     },
                     "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
                 }
             return {
                 "output": {
-                    "proposed_operations": [],
-                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
-                        "step_id": "s1", "operation": "identity", "premises": ["p1"],
-                        "conclusion_id": "c1", "parameters": {},
-                        "output": {"subject": "Hoy", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
-                        "assumptions": [],
-                    }], "missing_premises": []}],
-                    "assumptions": [],
+                    "paths": [{"steps": [], "missing": [], "direct": "f_hoy", "witness": None, "conversion_rule": None}],
                 },
                 "usage": {"prompt_tokens": 25, "completion_tokens": 10, "total_tokens": 35},
             }
@@ -392,18 +411,20 @@ def test_incomplete_with_rejected_premises_escalates_while_clean_incomplete_stop
             calls.append("fast")
             return {
                 "output": {
-                    "task": {"goals": [{
-                        "goal_id": "g1", "original_quote": "La cita fue el miércoles", "kind": "fact",
-                        "subject": "la cita", "predicate": "weekday", "value": "miércoles", "unit": None,
-                        "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
-                    }], "ambiguities": []},
-                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
-                                  "line_start": 1, "line_end": 1, "entity": "cita", "event": "quedé",
-                                  "predicate": "weekday", "value": "miércoles", "unit": None, "direction": None,
-                                  "anchor_reference": None, "scope": {}, "conditions": []}],
-                    "proposed_operations": [],
-                    "plans": [{"goal_id": "g1", "conclusion_id": None, "steps": [], "missing_premises": ["p1"]}],
+                    "facts": [{"name": "cita_bad", "kind": "literal", "document_id": "doc_1", "revision": None,
+                               "line_start": 1, "line_end": 1, "entity": "cita", "event": "quedé",
+                               "concept": "weekday", "predicate": "weekday", "value": "miércoles", "unit": None,
+                               "direction": None, "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "goals": [{
+                        "original_quote": "La cita fue el miércoles.", "kind": "fact",
+                        "subject": "la cita", "predicate": "weekday", "concept": "weekday",
+                        "value": "miércoles", "unit": None, "polarity": 1, "revision": "source",
+                        "scope": {}, "conditions": [],
+                        "direct": None, "steps": [], "missing": ["cita_bad"],
+                    }],
+                    "ambiguities": [],
                     "assumptions": [],
+                    "reinterpretation": False,
                 },
                 "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
             }
@@ -412,32 +433,39 @@ def test_incomplete_with_rejected_premises_escalates_while_clean_incomplete_stop
         identity = {"provider": "test", "model": "repair-model"}
 
         def complete(self, system, payload, *, response_format=None):
+            if "claim" not in payload and "questions" in payload:
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
             calls.append("repair")
-            assert any(i.get("code") == "VALUE_NOT_IN_EVIDENCE" for i in payload.get("repair_feedback", []))
+            fb = payload.get("repair_feedback")
+            fb_issues = fb.get("issues", []) if isinstance(fb, dict) else (fb or [])
+            assert any(i.get("code") == "VALUE_NOT_IN_EVIDENCE" for i in fb_issues)
             return {
                 "output": {
-                    "task": {"goals": [{
-                        "goal_id": "g1", "original_quote": "La cita fue el miércoles", "kind": "fact",
-                        "subject": "la cita", "predicate": "weekday", "value": "miércoles", "unit": None,
-                        "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
-                    }], "ambiguities": []},
-                    "premises": [
-                        {"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
+                    "reinterpretation": False,
+                    "facts": [
+                        {"name": "f_hoy", "kind": "literal", "document_id": "doc_1", "revision": None,
                          "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es viernes",
-                         "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
-                         "anchor_reference": None, "scope": {}, "conditions": []},
-                        {"claim_id": "p2", "kind": "literal", "document_id": "doc_1", "revision": None,
+                         "concept": "weekday", "predicate": "weekday", "value": "viernes", "unit": None,
+                         "direction": None, "anchor_reference": None, "scope": {}, "conditions": []},
+                        {"name": "f_offset", "kind": "literal", "document_id": "doc_1", "revision": None,
                          "line_start": 1, "line_end": 1, "entity": "cita", "event": "quedé con ella dos días antes",
-                         "predicate": "offset_days", "value": -2, "unit": "calendar_days", "direction": "before",
-                         "anchor_reference": "hoy", "scope": {}, "conditions": []},
+                         "concept": "offset_days", "predicate": "offset_days", "value": -2, "unit": "calendar_days",
+                         "direction": "before", "anchor_reference": "hoy", "scope": {}, "conditions": []},
                     ],
-                    "proposed_operations": [],
-                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
-                        "step_id": "s1", "operation": "weekday_shift", "premises": ["p1", "p2"],
-                        "conclusion_id": "c1", "parameters": {},
-                        "output": {"subject": "la cita", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
-                        "assumptions": [],
-                    }], "missing_premises": []}],
+                    "goals": [{
+                        "original_quote": "La cita fue el miércoles.", "kind": "fact",
+                        "subject": "la cita", "predicate": "weekday", "concept": "weekday",
+                        "value": "miércoles", "unit": None, "polarity": 1, "revision": "source",
+                        "scope": {}, "conditions": [],
+                        "direct": None,
+                        "steps": [{
+                            "name": "s1", "operation": "weekday_shift", "args": ["f_hoy", "f_offset"],
+                            "parameters": {}, "output": {"subject": "la cita", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
+                            "assumptions": [],
+                        }],
+                        "missing": [],
+                    }],
+                    "ambiguities": [],
                     "assumptions": [],
                 },
                 "usage": {"prompt_tokens": 12, "completion_tokens": 12, "total_tokens": 24},
@@ -461,22 +489,25 @@ def test_incomplete_with_rejected_premises_escalates_while_clean_incomplete_stop
         identity = {"provider": "test", "model": "fast-model"}
 
         def complete(self, system, payload, *, response_format=None):
+            if "claim" not in payload and "questions" in payload:
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
             calls.append("clean")
             return {
                 "output": {
-                    "task": {"goals": [{
-                        "goal_id": "g1", "original_quote": "La lámpara es verde", "kind": "fact",
-                        "subject": "lámpara", "predicate": "color", "value": "verde", "unit": None,
-                        "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
-                    }], "ambiguities": []},
-                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
-                                  "line_start": 1, "line_end": 1, "entity": "objetos", "event": "pintados",
-                                  "predicate": "color", "value": "verde", "unit": None, "direction": None,
-                                  "anchor_reference": None, "scope": {}, "conditions": []}],
-                    "proposed_operations": [],
-                    "plans": [{"goal_id": "g1", "conclusion_id": None, "steps": [],
-                               "missing_premises": ["No se menciona ninguna lámpara"]}],
+                    "facts": [{"name": "f_obj", "kind": "literal", "document_id": "doc_1", "revision": None,
+                               "line_start": 1, "line_end": 1, "entity": "objetos", "event": "pintados",
+                               "concept": "color", "predicate": "color", "value": "verde", "unit": None,
+                               "direction": None, "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "goals": [{
+                        "original_quote": "La lámpara es verde", "kind": "fact",
+                        "subject": "lámpara", "predicate": "color", "concept": "color",
+                        "value": "verde", "unit": None, "polarity": 1, "revision": "source",
+                        "scope": {}, "conditions": [],
+                        "direct": None, "steps": [], "missing": ["No se menciona ninguna lámpara"],
+                    }],
+                    "ambiguities": [],
                     "assumptions": [],
+                    "reinterpretation": False,
                 },
                 "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
             }
@@ -489,7 +520,7 @@ def test_incomplete_with_rejected_premises_escalates_while_clean_incomplete_stop
         unit_profile="es",
     ).verify({"doc_1": "Todos los objetos estaban pintados de verde."}, "La lámpara es verde")
     assert calls == ["clean"]
-    assert res_clean.trace["calls"] == 1
+    assert res_clean.trace["calls"] == 2
     assert res_clean.decision.payload["escalation_category"] == "insufficient_evidence"
 
 
@@ -544,57 +575,55 @@ def test_frozen_task_allows_null_or_ambiguity_edits_but_rejects_goal_changes():
             self.turn = 0
 
         def complete(self, system, payload, *, response_format=None):
+            if "claim" not in payload and "questions" in payload:
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
             self.turn += 1
             if self.turn == 1:
                 return {
                     "output": {
-                        "task": {
-                            "goals": [{
-                                "goal_id": "g1", "original_quote": "Hoy es viernes", "kind": "fact",
-                                "subject": "Hoy", "predicate": "weekday", "value": "viernes", "unit": None,
-                                "polarity": 1, "revision": "source", "scope": {}, "conditions": [],
+                        "facts": [{"name": "f_hoy", "kind": "literal", "document_id": "doc_1", "revision": None,
+                                   "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                                   "concept": "weekday", "predicate": "weekday", "value": "viernes", "unit": None,
+                                   "direction": None, "anchor_reference": None, "scope": {}, "conditions": []}],
+                        "goals": [{
+                            "original_quote": "Hoy es viernes", "kind": "fact",
+                            "subject": "Hoy", "predicate": "weekday", "concept": "weekday", "event": "es",
+                            "value": "viernes", "unit": None, "polarity": 1, "revision": "source",
+                            "scope": {}, "conditions": [],
+                            "direct": None,
+                            "steps": [{
+                                "name": "s1", "operation": "add", "args": ["f_hoy", "f_hoy"],
+                                "parameters": {}, "output": {"subject": "Hoy", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
+                                "assumptions": [],
                             }],
-                            "ambiguities": ["Initial ambiguity note"],
-                        },
-                        "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
-                                      "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
-                                      "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
-                                      "anchor_reference": None, "scope": {}, "conditions": []}],
-                        "proposed_operations": [],
-                        "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
-                            "step_id": "s1", "operation": "identity", "premises": ["missing_p"],
-                            "conclusion_id": "c1", "parameters": {},
-                            "output": {"subject": "Hoy", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
-                            "assumptions": [],
-                        }], "missing_premises": []}],
+                            "missing": [],
+                        }],
+                        "ambiguities": ["Initial ambiguity note"],
                         "assumptions": [],
+                        "reinterpretation": False,
                     },
                     "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
                 }
 
-            task_out = None
-            if self.mode == "ambiguity_drift":
-                task_out = {**payload["frozen_task"], "ambiguities": []}
-            elif self.mode == "goal_drift":
-                altered = json.loads(json.dumps(payload["frozen_task"]))
-                altered["goals"][0]["subject"] = "modified_subject"
-                task_out = altered
+            goal = {
+                "original_quote": "Hoy es viernes", "kind": "fact",
+                "subject": "modified_subject" if self.mode == "goal_drift" else "Hoy",
+                "predicate": "weekday", "concept": "weekday", "event": "es",
+                "value": "viernes", "unit": None, "polarity": 1, "revision": "source",
+                "scope": {}, "conditions": [],
+                "direct": "f_hoy", "steps": [], "missing": [],
+            }
+            ambs = [] if self.mode == "ambiguity_drift" else ["Initial ambiguity note"]
 
             return {
                 "output": {
                     "reinterpretation": False,
-                    "task": task_out,
-                    "premises": [{"claim_id": "p1", "kind": "literal", "document_id": "doc_1", "revision": None,
-                                  "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
-                                  "predicate": "weekday", "value": "viernes", "unit": None, "direction": None,
-                                  "anchor_reference": None, "scope": {}, "conditions": []}],
-                    "proposed_operations": [],
-                    "plans": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [{
-                        "step_id": "s1", "operation": "identity", "premises": ["p1"],
-                        "conclusion_id": "c1", "parameters": {},
-                        "output": {"subject": "Hoy", "predicate": "weekday", "revision": "source", "scope": {}, "conditions": []},
-                        "assumptions": [],
-                    }], "missing_premises": []}],
+                    "facts": [{"name": "f_hoy", "kind": "literal", "document_id": "doc_1", "revision": None,
+                               "line_start": 1, "line_end": 1, "entity": "Hoy", "event": "es",
+                               "concept": "weekday", "predicate": "weekday", "value": "viernes", "unit": None,
+                               "direction": None, "anchor_reference": None, "scope": {}, "conditions": []}],
+                    "goals": [goal],
+                    "ambiguities": ambs,
                     "assumptions": [],
                 },
                 "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},

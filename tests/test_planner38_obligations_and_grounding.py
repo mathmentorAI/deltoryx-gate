@@ -1,0 +1,486 @@
+"""Engineering checks for Planner 38 branch proof equivalence, multi-conversion scale tracing, and multi-value grounding."""
+from __future__ import annotations
+
+import pytest
+from _layer_fixtures import PRODUCER
+from claimlayer.semantic.models import SourceDocument
+from claimlayer.v4.branch_proof import (
+    corroboration,
+    normalize_guard_condition,
+    reduce_implied_guards,
+)
+from claimlayer.v4.continuity import bind_objective
+from claimlayer.v4.context import build_context
+from claimlayer.v4.contracts import DecisionReceipt, GateResult, VerificationReceipt
+from claimlayer.v4.domain_profile import DomainProfile
+from claimlayer.v4.equivalence import certify, equivalent, registry_citation
+from claimlayer.v4.plan_synthesis import capture_plan
+from claimlayer.v4.premise_builder import build_premises
+from claimlayer.v4.premise_grounding import verify_premise_grounding
+from claimlayer.v4.quantities import cited_ratios
+from claimlayer.v4.task_interpretation import capture_task
+from claimlayer.v4.verification_core import verify_derivation
+from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+
+def _verify_bmi_branch(expression: dict, *, op_name: str, extra_rule_quote: str, claim_text: str):
+    """Run full verify_derivation for two BMI branching formulations on the same clinical inputs."""
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    docs = {
+        "rule_doc": (
+            "Rule: if BMI >= 25 kg/m2 then adjusted weight = weight + 10 kg; "
+            "if BMI < 18.5 kg/m2 then adjusted weight = weight; "
+            f"otherwise weight + 5 kg. {extra_rule_quote}"
+        ),
+        "note": "Patient BMI is 27 kg/m2 and weight is 80 kg.",
+    }
+    ctx = build_context(docs, claim_text)
+    ctx = bind_objective(ctx, {"question": "Adjusted weight?", "value_type": "number"}, "answer", None, "unit_fp")
+    task = capture_task(
+        {
+            "goals": [
+                {
+                    "goal_id": "g1",
+                    "original_quote": claim_text,
+                    "subject": "patient",
+                    "predicate": "adjusted_weight",
+                    "value": 90,
+                    "unit": "kg",
+                }
+            ]
+        },
+        ctx,
+        PRODUCER,
+        unit_registry=PHYSICAL_UNITS,
+    )
+    prem = build_premises(
+        [
+            {
+                "claim_id": "p_bmi",
+                "kind": "literal",
+                "document_id": "note",
+                "quote": "BMI is 27 kg/m2",
+                "entity": "patient",
+                "event": "BMI",
+                "concept": "bmi",
+                "predicate": "bmi",
+                "value": 27,
+                "unit": "kg/m2",
+            },
+            {
+                "claim_id": "p_wt",
+                "kind": "literal",
+                "document_id": "note",
+                "quote": "weight is 80 kg",
+                "entity": "patient",
+                "event": "weight",
+                "concept": "weight",
+                "predicate": "weight",
+                "value": 80,
+                "unit": "kg",
+            },
+            {
+                "claim_id": "p_rule",
+                "kind": "quote",
+                "document_id": "rule_doc",
+                "quote": docs["rule_doc"],
+            },
+        ],
+        ctx,
+        task,
+        profile,
+        PRODUCER,
+    )
+    plan = capture_plan(
+        {
+            "proposed_operations": [
+                {
+                    "name": op_name,
+                    "inputs": ["bmi", "w"],
+                    "output_type": "number",
+                    "output_unit": "kg",
+                    "expression": expression,
+                }
+            ],
+            "plans": [
+                {
+                    "goal_id": "g1",
+                    "conclusion_id": "c1",
+                    "missing_premises": [],
+                    "steps": [
+                        {
+                            "step_id": "s1",
+                            "operation": op_name,
+                            "premises": ["p_bmi", "p_wt"],
+                            "rule_sources": ["p_rule"],
+                            "applicability": [],
+                            "conclusion_id": "c1",
+                            "parameters": {},
+                            "output": {
+                                "subject": "patient",
+                                "predicate": "adjusted_weight",
+                                "revision": "source",
+                                "scope": {},
+                                "conditions": [],
+                            },
+                        }
+                    ],
+                }
+            ],
+        },
+        task,
+        prem,
+        PRODUCER,
+    )
+    ver = verify_derivation(ctx, task, prem, plan, profile=profile)
+    vp = ver.payload
+    certify(vp, plan.payload, PHYSICAL_UNITS)
+    return vp
+
+
+def test_complementary_branch_guards_and_redundant_bounds_normalize_to_same_signature() -> None:
+    """BMI >= 25 vs not (BMI < 18.5) and not (BMI < 25.0) produce identical guards and equivalent=True."""
+    expr_a = {
+        "op": "if",
+        "args": [
+            {"op": "ge", "args": [{"input": "bmi"}, {"const": 25, "unit": "kg/m2"}]},
+            {"op": "add", "args": [{"input": "w"}, {"const": 10, "unit": "kg"}]},
+            {"op": "add", "args": [{"input": "w"}, {"const": 5, "unit": "kg"}]},
+        ],
+    }
+    expr_b = {
+        "op": "if",
+        "args": [
+            {"op": "lt", "args": [{"input": "bmi"}, {"const": 18.5, "unit": "kg/m2"}]},
+            {"input": "w"},
+            {
+                "op": "if",
+                "args": [
+                    {"op": "lt", "args": [{"input": "bmi"}, {"const": 25.0, "unit": "kg/m2"}]},
+                    {"op": "add", "args": [{"input": "w"}, {"const": 5, "unit": "kg"}]},
+                    {"op": "add", "args": [{"input": "w"}, {"const": 10, "unit": "kg"}]},
+                ],
+            },
+        ],
+    }
+
+    ver_a = _verify_bmi_branch(
+        expr_a,
+        op_name="adj_a",
+        extra_rule_quote="Tier check.",
+        claim_text="Adjusted weight is 90 kg.",
+    )
+    ver_b = _verify_bmi_branch(
+        expr_b,
+        op_name="adj_b",
+        extra_rule_quote="Tier check.",
+        claim_text="Adjusted weight is 90 kg.",
+    )
+    row_a = ver_a["goals"][0]
+    row_b = ver_b["goals"][0]
+    assert row_a["derivation_status"] == "valid"
+    assert row_b["derivation_status"] == "valid"
+
+    cert_a = row_a["operation_certificate"]
+    cert_b = row_b["operation_certificate"]
+    assert cert_a["form"]["guards"] == cert_b["form"]["guards"]
+    assert equivalent(cert_a, cert_b) is True
+    # Original branch decision traces remain intact even when implied guards reduce
+    assert len(cert_a["form"]["decisions"]) == 1 if "decisions" in cert_a["form"] else len(cert_a["decisions"]) == 1
+    assert len(cert_b["form"]["decisions"]) == 2 if "decisions" in cert_b["form"] else len(cert_b["decisions"]) == 2
+
+
+def test_unit_converted_guards_strict_boundary_and_nonzero_preservation() -> None:
+    """Unit-converted equivalent bounds match, strict vs non-strict differ, and nonzero denominator guards are never dropped."""
+    def _verify_height_branch(op_name: str, cmp_op: str, threshold_val: float, threshold_unit: str):
+        profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+        docs = {"d": "Rule: if height >= 160 cm then height else 0 cm. Height is 170 cm."}
+        ctx = build_context(docs, "Selected height is 170 cm.")
+        ctx = bind_objective(ctx, {"question": "Selected height?", "value_type": "number"}, "answer", None, "unit_fp")
+        task = capture_task(
+            {"goals": [{"goal_id": "g1", "original_quote": "Selected height is 170 cm.", "subject": "p", "predicate": "sel_h", "value": 170, "unit": "cm"}]},
+            ctx,
+            PRODUCER,
+            unit_registry=PHYSICAL_UNITS,
+        )
+        prem = build_premises(
+            [
+                {"claim_id": "p_h", "kind": "literal", "document_id": "d", "quote": "Height is 170 cm.", "entity": "p", "event": "Height", "concept": "height", "predicate": "height", "value": 170, "unit": "cm"},
+                {"claim_id": "p_rule", "kind": "quote", "document_id": "d", "quote": "if height >= 160 cm then height else 0 cm."},
+            ],
+            ctx,
+            task,
+            profile,
+            PRODUCER,
+        )
+        if cmp_op == "neg_lt":
+            expr = {"op": "if", "args": [{"op": "lt", "args": [{"input": "h"}, {"const": threshold_val, "unit": threshold_unit}]}, {"const": 0, "unit": "cm"}, {"input": "h"}]}
+        else:
+            expr = {"op": "if", "args": [{"op": cmp_op, "args": [{"input": "h"}, {"const": threshold_val, "unit": threshold_unit}]}, {"input": "h"}, {"const": 0, "unit": "cm"}]}
+        plan = capture_plan(
+            {
+                "proposed_operations": [{"name": op_name, "inputs": ["h"], "output_type": "number", "output_unit": "cm", "expression": expr}],
+                "plans": [{"goal_id": "g1", "conclusion_id": "c1", "missing_premises": [], "steps": [{"step_id": "s1", "operation": op_name, "premises": ["p_h"], "rule_sources": ["p_rule"], "applicability": [], "conclusion_id": "c1", "parameters": {}, "output": {"subject": "p", "predicate": "sel_h", "revision": "source", "scope": {}, "conditions": []}}]}],
+            },
+            task,
+            prem,
+            PRODUCER,
+        )
+        ver = verify_derivation(ctx, task, prem, plan, profile=profile)
+        vp = ver.payload
+        certify(vp, plan.payload, PHYSICAL_UNITS)
+        return vp["goals"][0]["operation_certificate"]
+
+    cert_cm = _verify_height_branch("h_cm", "ge", 160, "cm")
+    cert_m = _verify_height_branch("h_m", "neg_lt", 1.6, "m")
+    cert_gt = _verify_height_branch("h_gt", "gt", 160, "cm")
+
+    assert cert_cm["form"]["guards"] == cert_m["form"]["guards"]
+    assert equivalent(cert_cm, cert_m) is True
+    assert equivalent(cert_cm, cert_gt) is False
+
+    # Denominator nonzero guard must never be pruned alongside inequality guards
+    g_ge = ("dynamic", "ge_key")
+    g_nz = ("dynamic", "nonzero:sem_h")
+    spec = {
+        "operand_key": "sem_h",
+        "dimension": "length",
+        "operator": "ge",
+        "threshold": "160",
+        "guard_key": "ge_key",
+    }
+    reduced = reduce_implied_guards([g_ge, g_nz], {"ge_key": spec})
+    assert reduced == sorted(["ge_key", "nonzero:sem_h"])
+
+    # normalize_guard_condition skips incompatible dimension without guessing
+    _, mismatch_spec = normalize_guard_condition(
+        {"op": "ge", "args": [{"input": "h"}, {"const": 10, "unit": "kg"}]},
+        True,
+        lambda node: str(node),
+        PHYSICAL_UNITS,
+        bindings={"h": [(tuple(), "170"), "cm"]},
+    )
+    assert mismatch_spec is None
+
+
+def test_multi_conversion_passage_discharges_each_scale_step_and_rejects_mixed_prose() -> None:
+    """A single conversion table quote emits separate sub-span citations per unit conversion while mixed prose is rejected."""
+    pure_table = "1 in = 2.54 cm\n1 in = 0.0254 m\n1 ft = 12 in\n100 cm = 1 m"
+    ratios = cited_ratios(pure_table, PHYSICAL_UNITS, standalone=True)
+    assert len(ratios) == 4
+    assert ratios[0][3] == "1 in = 2.54 cm"
+    assert pure_table[ratios[0][2][0] : ratios[0][2][1]] == "1 in = 2.54 cm"
+    assert ratios[3][3] == "100 cm = 1 m"
+    assert pure_table[ratios[3][2][0] : ratios[3][2][1]] == "100 cm = 1 m"
+
+    # Mixed passage with non-conversion text or applicability condition MUST be rejected
+    mixed = "1 in = 2.54 cm\nApply only to adults"
+    with pytest.raises(ValueError):
+        cited_ratios(mixed, PHYSICAL_UNITS, standalone=True)
+    assert registry_citation(
+        {"evidence": {"document_id": "ref", "revision": "r1", "start": 0, "end": len(mixed), "quote": mixed}},
+        [{"operation": "unit_conversion", "applicability": [], "details": {"source_unit": "in", "target_unit": "cm"}}],
+        PHYSICAL_UNITS,
+    ) is None
+
+    # Verify full verify_derivation + bind_objective tracks multiple distinct conversions from one quote
+    docs_text = f"Reference table:\n{pure_table}\nPatient height is 70 in."
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    ctx = build_context({"ref": docs_text}, "Height in m is 1.778 m.")
+    ctx = bind_objective(ctx, {"question": "Height in m?", "value_type": "number"}, "answer", None, "unit_fp")
+    task = capture_task(
+        {"goals": [{"goal_id": "g1", "original_quote": "Height in m is 1.778 m.", "subject": "patient", "predicate": "height_m", "concept": "height", "value": 1.778, "unit": "m"}]},
+        ctx,
+        PRODUCER,
+        unit_registry=PHYSICAL_UNITS,
+    )
+    prem = build_premises(
+        [
+            {"claim_id": "p_h", "kind": "literal", "document_id": "ref", "quote": "Patient height is 70 in.", "entity": "patient", "event": "height", "concept": "height", "predicate": "height", "value": 70, "unit": "in"},
+            {"claim_id": "p_tab", "kind": "quote", "document_id": "ref", "quote": pure_table},
+        ],
+        ctx,
+        task,
+        profile,
+        PRODUCER,
+    )
+    plan = capture_plan(
+        {
+            "plans": [
+                {
+                    "goal_id": "g1",
+                    "conclusion_id": "c2",
+                    "missing_premises": [],
+                    "steps": [
+                        {
+                            "step_id": "s1",
+                            "operation": "unit_conversion",
+                            "premises": ["p_h"],
+                            "rule_sources": ["p_tab"],
+                            "applicability": [],
+                            "conclusion_id": "c1",
+                            "parameters": {"source_unit": "in", "target_unit": "cm"},
+                            "output": {"subject": "patient", "predicate": "height_cm", "revision": "source", "scope": {}, "conditions": []},
+                        },
+                        {
+                            "step_id": "s2",
+                            "operation": "unit_conversion",
+                            "premises": ["c1"],
+                            "rule_sources": ["p_tab"],
+                            "applicability": [],
+                            "conclusion_id": "c2",
+                            "parameters": {"source_unit": "cm", "target_unit": "m"},
+                            "output": {"subject": "patient", "predicate": "height_m", "revision": "source", "scope": {}, "conditions": []},
+                        },
+                    ],
+                }
+            ]
+        },
+        task,
+        prem,
+        PRODUCER,
+    )
+    ver = verify_derivation(ctx, task, prem, plan, profile=profile)
+    vp = ver.payload
+    certify(vp, plan.payload, PHYSICAL_UNITS)
+    row = vp["goals"][0]
+    assert row["derivation_status"] == "valid"
+    cert = row["operation_certificate"]
+    reg = cert["registered_scales"]["p_tab"]
+    assert "conversions" in reg and len(reg["conversions"]) == 2
+    assert [(c["source"], c["target"]) for c in reg["conversions"]] == [("in", "cm"), ("cm", "m")]
+    assert reg["conversions"][0]["evidence"]["quote"] == "1 in = 2.54 cm"
+    assert reg["conversions"][1]["evidence"]["quote"] == "100 cm = 1 m"
+
+    # bind_objective expands registered multi-conversions into distinct 'scale' obligations
+    prev_ctx = ctx
+    prev_ver = VerificationReceipt.create(
+        dict(
+            derivation_status="valid",
+            semantic_review="no_objection",
+            goals=[
+                dict(
+                    goal_id="g1",
+                    derivation_status="valid",
+                    target=task.payload["goals"][0],
+                    conclusion=row["conclusion"],
+                    operation_certificate=cert,
+                    proof=row["proof"],
+                )
+            ],
+            evidence_checks=prem.payload["admitted"],
+        ),
+        producer=PRODUCER,
+        parents=[prev_ctx],
+    )
+    prev_dec = DecisionReceipt.create(dict(disposition="INFORM", authorized=False), producer=PRODUCER, parents=[prev_ctx, prev_ver])
+    prev_res = GateResult(prev_ctx, task, prem, plan, prev_ver, prev_dec, {})
+    next_ctx = bind_objective(ctx, {"question": "Height in m?", "value_type": "number"}, "answer", prev_res, "unit_fp")
+    scales = [item for item in next_ctx.payload["continuity"]["prior"] if item["kind"] == "scale"]
+    assert len(scales) == 2
+    assert [s["evidence"]["quote"] for s in scales] == ["1 in = 2.54 cm", "100 cm = 1 m"]
+
+
+def test_multivalue_clause_grounding_and_competing_entity_rejection() -> None:
+    """Coordinated values in one sentence inherit the sole document subject while competing entities with equal values are rejected."""
+    doc_single_subject = {
+        "note": SourceDocument(
+            document_id="note",
+            text="Batch Q contains two lengths of 11.2 m and 13.4 m. The recorded mean length is 12 m.",
+        )
+    }
+    for claim_id, quote, event, value in [
+        ("p1", "Batch Q contains two lengths of 11.2 m and 13.4 m.", "lengths", 11.2),
+        ("p2", "Batch Q contains two lengths of 11.2 m and 13.4 m.", "lengths", 13.4),
+        ("p3", "The recorded mean length is 12 m.", "recorded mean length", 12),
+    ]:
+        res = verify_premise_grounding(
+            {
+                "claim_id": claim_id,
+                "document_id": "note",
+                "kind": "literal",
+                "quote": quote,
+                "entity": "Batch Q",
+                "event": event,
+                "predicate": "length",
+                "value": value,
+                "unit": "m",
+            },
+            doc_single_subject,
+            unit_registry=PHYSICAL_UNITS,
+        )
+        assert res.grounded is True, (claim_id, res.defects)
+
+    # Competing entities carrying identical numeric values must reject cross-entity swap
+    doc_competing = {
+        "note": SourceDocument(document_id="note", text="Batch Q has 10 m and Batch R has 10 m.")
+    }
+    bad_swap = verify_premise_grounding(
+        {
+            "claim_id": "p_swap",
+            "document_id": "note",
+            "kind": "literal",
+            "quote": "Batch Q has 10 m",
+            "entity": "Batch R",
+            "event": "has",
+            "predicate": "length",
+            "value": 10,
+            "unit": "m",
+        },
+        doc_competing,
+        unit_registry=PHYSICAL_UNITS,
+    )
+    assert bad_swap.grounded is False
+    assert any(d.code == "ENTITY_VALUE_CLAUSE_MISMATCH" for d in bad_swap.defects)
+
+
+def test_contextual_rounding_interval_corroboration_positive_and_boundary() -> None:
+    """Corroboration fires only when the source rounding interval lies strictly inside the selected branch side."""
+    def _run_corroboration(source_val: float, computed_val: float):
+        facts = {
+            "p_raw": {
+                "claim_id": "p_raw",
+                "kind": "literal",
+                "value_fixed_by_source": True,
+                "polarity": 1,
+                "value": source_val,
+                "unit": "m",
+                "semantic_id": "sem_raw",
+                "entity": "Batch P",
+                "scope": {},
+                "conditions": [],
+                "revision_mode": "source",
+                "event": None,
+                "anchor_reference": None,
+                "direction": None,
+                "unit_provenance": "explicit",
+                "evidence": {"document_id": "batch_doc", "quote": f"Mean reported: {source_val} m"},
+            }
+        }
+        producer_step = {
+            "step_id": "s_calc",
+            "recomputed_value": computed_val,
+            "recomputed_unit": "m",
+            "details": {},
+            "output": {"subject": "Batch P", "scope": {}, "conditions": [], "revision": "source"},
+        }
+        guards = [{"fact_id": "p_raw", "operator": "ge", "value": 12, "unit": "m", "rule_sources": []}]
+        return corroboration(
+            test={"op": "ge", "args": [{"input": "computed_mean"}, {"const": 12, "unit": "m"}]},
+            truth=True,
+            refs={"computed_mean": "c_calc"},
+            producers={"c_calc": (producer_step, "p_raw")},
+            facts=facts,
+            guards=guards,
+            registry=PHYSICAL_UNITS,
+        )
+
+    # Positive case: integer 13 m has rounding interval [12.5, 13.5], strictly >= 12 m -> corroborates computed 13.0 m
+    res_pos = _run_corroboration(13, 13.0)
+    assert res_pos is not None
+    assert res_pos["source_id"] == "p_raw"
+    assert res_pos["operator"] == "ge"
+
+    # Boundary case: integer 12 m has rounding interval [11.5, 12.5], touching/crossing >= 12 m -> refuses corroboration
+    res_boundary = _run_corroboration(12, 12.3)
+    assert res_boundary is None

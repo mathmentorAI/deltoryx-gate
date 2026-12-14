@@ -34,7 +34,7 @@ def test_pct_financial_derivation_attaches_assumptions_without_secret_refutation
                 "event": "coupon rate",
                 "predicate": "coupon_rate",
                 "value": 6.75,
-                "unit": "percent",
+                "unit": "percent_per_annum",
             },
         ],
         [
@@ -90,7 +90,7 @@ def test_explicit_correspondence_refutation_still_triggers_and_surfaces_evidence
             {"claim_id": "p1", "kind": "literal", "document_id": "doc", "quote": "principal of 50,000,000 USD",
              "entity": "Class C Notes", "event": "principal", "predicate": "principal", "value": 50000000, "unit": "USD"},
             {"claim_id": "p2", "kind": "literal", "document_id": "doc", "quote": "coupon rate of 6.75% per annum",
-             "entity": "Class C Notes", "event": "coupon rate", "predicate": "coupon_rate", "value": 6.75, "unit": "percent"},
+             "entity": "Class C Notes", "event": "coupon rate", "predicate": "coupon_rate", "value": 6.75, "unit": "percent_per_annum"},
         ],
         [
             step(

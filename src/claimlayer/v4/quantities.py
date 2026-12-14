@@ -83,6 +83,31 @@ def cited_ratio(text, registry, *, standalone=False):
     return result
 
 
+def cited_ratios(text, registry, *, standalone=False):
+    """Parse one or more pure registry-backed scale equalities separated by newlines or semicolons.
+
+    Every non-empty segment in *text* must be a valid standalone scale equality matching
+    *registry*; any unrelated prose or condition rejects the entire passage.
+    """
+    import re
+    entries = []
+    for seg_match in re.finditer(r'[^\n;]+', text):
+        raw_seg = seg_match.group()
+        stripped = raw_seg.strip()
+        if not stripped:
+            continue
+        lead = len(raw_seg) - len(raw_seg.lstrip())
+        seg_start = seg_match.start() + lead
+        seg_end = seg_start + len(stripped)
+        a, b = cited_ratio(stripped, registry, standalone=standalone)
+        if b[0] / a[0] != scale(a[1], b[1], registry):
+            raise ValueError('Cited factor contradicts the unit registry')
+        entries.append((a, b, (seg_start, seg_end), stripped))
+    if not entries:
+        raise ValueError('Cite at least one explicit quantity equality')
+    return entries
+
+
 def contextual_witness(record, requested, rule, registry):
     if (not requested or record.get('unit_provenance') not in ('explicit','shared')
             or rule['kind']!='quote' or rule['conditions'] or rule['scope'] or rule['polarity']!=1):

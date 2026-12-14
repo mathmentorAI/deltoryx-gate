@@ -1,12 +1,14 @@
 """Path certificates for the closed expression interpreter. No model-supplied verdicts."""
 from fractions import Fraction
 
-from ..semantic.models import digest
+from ..semantic.models import canonical, digest
 from .precision import interval, rational, resolution
 from .quantities import quantity_key
 from .semantic_identity import guard_signature
 
 NEGATED = {'lt':'ge','le':'gt','gt':'le','ge':'lt'}
+FLIP = {'lt':'gt','le':'ge','gt':'lt','ge':'le'}
+EQ_NEGATED = {'eq':'ne','ne':'eq'}
 
 
 def implies(operator, bound, required, threshold):
@@ -80,6 +82,140 @@ def corroboration(test, truth, refs, producers, facts, guards, registry):
     return None
 
 
+def _is_numeric_const_node(node):
+    if not isinstance(node, dict) or set(node) - {'const', 'unit'} or 'const' not in node:
+        return False
+    val = node.get('const')
+    if isinstance(val, bool) or val is None:
+        return False
+    try:
+        rational(val)
+        return True
+    except (ValueError, TypeError, ArithmeticError):
+        return False
+
+
+def _terms_to_base(poly_terms, unit_name, registry):
+    if not unit_name or registry is None:
+        return poly_terms, None
+    unit_obj = registry.lookup(unit_name)
+    factor = rational(unit_obj.factor)
+    scaled = []
+    for key_pairs, coeff_str in poly_terms:
+        coeff = rational(Fraction(coeff_str)) * factor
+        if coeff:
+            scaled.append([key_pairs, str(coeff)])
+    return sorted(scaled), unit_obj.dimension
+
+
+def _convert_bound_to_base(bound_node, registry):
+    if not isinstance(bound_node, dict):
+        return bound_node
+    if 'argument' in bound_node:
+        poly_terms, u_name = bound_node['argument']
+        base_terms, dim = _terms_to_base(poly_terms, u_name, registry)
+        return {'base_argument': base_terms, 'dimension': dim}
+    if 'op' in bound_node and 'args' in bound_node:
+        return {'op': bound_node['op'], 'args': [_convert_bound_to_base(a, registry) for a in bound_node['args']]}
+    return bound_node
+
+
+def _single_fact_var_from_terms(base_terms):
+    if (
+        isinstance(base_terms, list)
+        and len(base_terms) == 1
+        and len(base_terms[0]) == 2
+        and len(base_terms[0][0]) == 1
+        and base_terms[0][0][0][1] == 1
+        and rational(Fraction(base_terms[0][1])) == 1
+    ):
+        return base_terms[0][0][0][0]
+    return None
+
+
+def _expr_dimension(node, bindings, registry):
+    if not isinstance(node, dict) or registry is None:
+        return None, False
+    if 'input' in node:
+        entry = bindings.get(node['input']) if bindings else None
+        if not entry or entry[1] is None:
+            return None, True
+        return registry.lookup(entry[1]).dimension, True
+    if 'const' in node:
+        u = node.get('unit')
+        return (registry.lookup(u).dimension if u else None), True
+    return None, False
+
+
+def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None):
+    """Canonicalize inequality/equality branch guards onto exact base-unit normal forms."""
+    op_raw = test.get('op')
+    args = test.get('args') or []
+    if op_raw in NEGATED and len(args) == 2:
+        eff_op = op_raw if truth else NEGATED[op_raw]
+        left, right = args
+        left_is_c = _is_numeric_const_node(left)
+        right_is_c = _is_numeric_const_node(right)
+        if left_is_c != right_is_c:
+            if left_is_c:
+                eff_op = FLIP[eff_op]
+                operand, const_node = right, left
+            else:
+                operand, const_node = left, right
+            dim, base_val = quantity_key(
+                dict(value=const_node['const'], unit=const_node.get('unit')),
+                registry,
+            )
+            op_dim, dim_known = _expr_dimension(operand, bindings, registry)
+            if not dim_known or op_dim == dim:
+                bound_op = _convert_bound_to_base(bound_fn(operand), registry)
+                var_key = (
+                    _single_fact_var_from_terms(bound_op['base_argument'])
+                    if isinstance(bound_op, dict) and 'base_argument' in bound_op
+                    else None
+                )
+                operand_key = var_key if var_key is not None else digest(['base_expr', bound_op])
+                gkey = digest(['bound_condition', operand_key, eff_op, str(base_val), dim])
+                return gkey, {
+                    'operand_key': operand_key,
+                    'operator': eff_op,
+                    'threshold': str(base_val),
+                    'dimension': dim,
+                    'guard_key': gkey,
+                }
+    elif op_raw in EQ_NEGATED and len(args) == 2:
+        eff_op = op_raw if truth else EQ_NEGATED[op_raw]
+        bound_args = sorted([_convert_bound_to_base(bound_fn(a), registry) for a in args], key=canonical)
+        return digest(['eq_condition', eff_op, bound_args]), None
+    return digest(['condition', bound_fn(test), truth]), None
+
+
+def reduce_implied_guards(guards, bound_specs):
+    """Deduplicate identical guards and drop bounds strictly entailed on the same scoped operand."""
+    unique_keys = {key for _, key in guards}
+    groups = {}
+    for key in unique_keys:
+        spec = bound_specs.get(key)
+        if not spec:
+            continue
+        group_id = (spec['operand_key'], spec['dimension'], spec['operator'][0])
+        groups.setdefault(group_id, []).append(spec)
+    redundant = set()
+    for specs in groups.values():
+        if len(specs) < 2:
+            continue
+        for weak in specs:
+            w_thresh = rational(Fraction(weak['threshold']))
+            for strong in specs:
+                if strong['guard_key'] == weak['guard_key']:
+                    continue
+                s_thresh = rational(Fraction(strong['threshold']))
+                if implies(strong['operator'], s_thresh, weak['operator'], w_thresh):
+                    redundant.add(weak['guard_key'])
+                    break
+    return sorted(unique_keys - redundant)
+
+
 def specialize(expr, step, refs, bindings, producers, facts, registry):
     """Walk only the path selected by the kernel. Keep other conditions opaque and scoped."""
     decisions = step['details'].get('decisions',[])
@@ -114,7 +250,12 @@ def specialize(expr, step, refs, bindings, producers, facts, registry):
             if witness:
                 evidence['corroboration'] = witness
             else:
-                evidence['guard_key'] = digest(['condition',bound(test),choice['truth']])
+                gkey, norm_bound = normalize_guard_condition(
+                    test, choice['truth'], bound, registry, bindings=bindings
+                )
+                evidence['guard_key'] = gkey
+                if norm_bound is not None:
+                    evidence['normalized_bound'] = norm_bound
             checks.append(evidence)
             return visit(node['args'][index])
         args = [visit(a) for a in node['args']]

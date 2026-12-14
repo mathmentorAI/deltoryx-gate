@@ -119,8 +119,32 @@ def _all_word_tokens(text: str) -> tuple[str, ...]:
     return tuple(re.findall(r"[a-z0-9]+", folded))
 
 
+_BARELY_NUMERIC_TAIL_RE = re.compile(
+    r"^\s*(?:[-+$€£]?\d|(?:USD|EUR|GBP|CAD)\s+\d)",
+    re.IGNORECASE,
+)
+_CLAUSE_VERB_RE = re.compile(
+    r"\b(?:is|was|are|were|be|has|have|had|contains?|weigh(?:s|ed)?|measur(?:es?|ed)|earns?|earned|"
+    r"es|fue|son|eran|tiene|tienen|pesa|mide|gana)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_coordinated_value_fragment(fragment: str) -> bool:
+    """Keep '11.2 m and 13.4 m' or '$500 and $600' in one clause when the tail has no own verb/subject."""
+    s = (fragment or "").strip()
+    if not s or not any(ch.isdigit() for ch in s):
+        return False
+    if _CLAUSE_VERB_RE.search(s):
+        return False
+    if not _BARELY_NUMERIC_TAIL_RE.match(s):
+        return False
+    alpha_words = [w for w in re.findall(r"[a-zA-ZÀ-ÿ]+", s) if w.lower() not in _FUNCTION_STOPWORDS]
+    return len(alpha_words) <= 2
+
+
 def _split_clauses(text: str) -> list[str]:
-    """Split prose into elementary clauses without breaking inside formatted numbers or legal suffixes."""
+    """Split prose into elementary clauses without breaking inside formatted numbers, legal suffixes, or coordinated values."""
     if not text or not text.strip():
         return []
     # First split on sentence boundaries (. ! ? ; \n) while preserving decimal dots and legal abbreviations like S.A./S.L.
@@ -161,12 +185,26 @@ def _split_clauses(text: str) -> list[str]:
     if tail_seg:
         segments.append(tail_seg)
 
-    # Second pass: split coordinating clause conjunctions (y / e / pero / mientras / aunque / and / but / while / whereas)
+    # Second pass: split coordinating clause conjunctions (y / e / pero / mientras / aunque / and / but / while / whereas),
+    # keeping coordinated numeric values like '11.2 m and 13.4 m' attached to their clause.
     clauses: list[str] = []
-    conj_pat = re.compile(r"\s+(?:y|e|pero|mientras|aunque|and|but|while|whereas)\s+", re.IGNORECASE)
+    conj_pat = re.compile(r"(\s+(?:y|e|pero|mientras|aunque|and|but|while|whereas)\s+)", re.IGNORECASE)
     for seg in segments:
-        parts = [p.strip() for p in conj_pat.split(seg) if p.strip()]
-        clauses.extend(parts)
+        pieces = conj_pat.split(seg)
+        cur = pieces[0].strip()
+        i = 1
+        while i + 1 < len(pieces):
+            sep = pieces[i]
+            nxt = pieces[i + 1].strip()
+            if _is_coordinated_value_fragment(nxt) and cur:
+                cur = f"{cur}{sep}{nxt}"
+            else:
+                if cur:
+                    clauses.append(cur)
+                cur = nxt
+            i += 2
+        if cur:
+            clauses.append(cur)
     return clauses
 
 
@@ -492,6 +530,123 @@ class PremiseGroundingResult:
         }
 
 
+_ENTITY_SKIP_CAPS = _FUNCTION_STOPWORDS | frozenset({
+    "usd", "eur", "gbp", "cad", "mg", "kg", "cm", "mm", "ml", "dl", "bp", "bmi",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo",
+    "section", "article", "clause", "item", "table", "note", "notes",
+})
+
+
+def _entity_tag_tokens(text: str) -> set[str]:
+    """Include content words plus single-char designators (e.g. 'Q' in 'Batch Q', 'C' in 'Class C')."""
+    base = set(_content_tokens(text))
+    for m in re.finditer(r"\b([A-Za-z0-9]+)[_\s]+([A-Za-z0-9])\b", _fold_accents(text or "")):
+        tag = m.group(2).casefold()
+        if tag not in _FUNCTION_STOPWORDS:
+            base.add(tag)
+    return base
+
+
+def _named_entity_phrases(
+    clause_text: str,
+    allowed_tokens: set[str],
+    *,
+    allow_initial_single: bool = False,
+) -> list[tuple[str, ...]]:
+    """Extract capitalized entity phrases not in *allowed_tokens* without falsely flagging sentence-case openers."""
+    phrases: list[tuple[str, ...]] = []
+    stripped = (clause_text or "").lstrip(" \t-*•")
+    offset_adjust = len(clause_text or "") - len(stripped)
+    for m in re.finditer(
+        r"\b[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9_-]*(?:\s+[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9_-]*)*\b",
+        clause_text or "",
+    ):
+        words = m.group().split()
+        is_initial_single = (
+            m.start() <= offset_adjust
+            and len(words) == 1
+            and not (len(words[0]) >= 2 and words[0].isupper())
+        )
+        if is_initial_single and not allow_initial_single:
+            continue
+        toks = tuple(_fold_accents(w).casefold() for w in words if _fold_accents(w).casefold() not in _ENTITY_SKIP_CAPS)
+        if not toks:
+            continue
+        if any(t not in allowed_tokens for t in toks):
+            phrases.append(toks)
+    return phrases
+
+
+def _verify_entity_and_event_labels(
+    raw_premise: Mapping[str, Any],
+    doc: SourceDocument,
+    documents: Mapping[str, SourceDocument],
+    diff_files: Sequence[str] | None,
+    start: int,
+    sent_text: str,
+    val_clauses: Sequence[str],
+    checks_passed: list[str],
+    defects: list[FidelityFinding],
+) -> None:
+    own = set(_content_tokens(doc.document_id))
+    for file in diff_files or ():
+        own.update(_content_tokens(file))
+    headers = _preceding_block_header_tokens(doc.text, start)
+    if ":" in sent_text:
+        headers.update(_all_word_tokens(sent_text.split(":", 1)[0]))
+    local = own | headers
+    for clause in val_clauses:
+        local.update(_all_word_tokens(clause))
+    doc_clauses = _split_clauses(doc.text)
+    other_clauses = [cl for cl in doc_clauses if cl not in val_clauses]
+    for field in ("entity", "event"):
+        label = str(raw_premise.get(field) or (raw_premise.get("subject") if field == "entity" else "") or "").strip()
+        tokens = set(_content_tokens(label))
+        if not tokens:
+            continue
+        tag_tokens = _entity_tag_tokens(label) if field == "entity" else tokens
+        local_match = tokens <= local and (
+            field != "entity"
+            or not (tag_tokens - tokens)
+            or (tag_tokens - tokens) <= local
+            or not _named_entity_phrases(" ".join(val_clauses), tag_tokens | own | headers)
+        )
+        if local_match:
+            checks_passed.append(field + "_source_overlap")
+            continue
+        foreign = field == "entity" and any(
+            (ids := set(_content_tokens(other)) - own) and ids <= tokens and not ids <= local
+            for other in documents if other != doc.document_id
+        )
+        if field == "entity":
+            in_other_any = any(tokens <= set(_all_word_tokens(cl)) for cl in other_clauses)
+            allowed = tag_tokens | own | headers
+            allow_init = bool(label[:1].isupper() and _fold_accents(label).casefold() not in _ENTITY_SKIP_CAPS)
+            competing_in_val = any(
+                _named_entity_phrases(vc, allowed, allow_initial_single=allow_init)
+                for vc in val_clauses
+            )
+            competing_in_doc = any(
+                _named_entity_phrases(cl, allowed, allow_initial_single=allow_init)
+                for cl in doc_clauses
+            )
+            competing = bool(in_other_any and (competing_in_val or competing_in_doc))
+        else:
+            competing = any(
+                tokens <= set(_all_word_tokens(cl))
+                for cl in other_clauses if any(ch.isdigit() for ch in cl)
+            )
+        if foreign or competing:
+            defects.append(FidelityFinding(
+                code="ENTITY_VALUE_CLAUSE_MISMATCH" if field == "entity" else "EVENT_VALUE_CLAUSE_MISMATCH",
+                message=f"{field} {label!r} identifies a competing source or quantity clause.",
+                field=field, detail={field: label, "matched_clauses": val_clauses},
+            ))
+        else:
+            checks_passed.append(field + "_interpreted")
+
+
 def verify_premise_grounding(
     raw_premise: Mapping[str, Any],
     documents: Mapping[str, SourceDocument],
@@ -713,37 +868,9 @@ def verify_premise_grounding(
 
     # Labels belong to the planner. Reject positive evidence of a swap,
     # never require its internal role names to occur in the source.
-    own = set(_content_tokens(doc.document_id))
-    for file in diff_files or ():
-        own.update(_content_tokens(file))
-    headers = _preceding_block_header_tokens(doc.text, start)
-    if ":" in sent_text:
-        headers.update(_all_word_tokens(sent_text.split(":", 1)[0]))
-    local = own | headers
-    for clause in val_clauses:
-        local.update(_all_word_tokens(clause))
-    for field in ("entity", "event"):
-        label = str(raw_premise.get(field) or (raw_premise.get("subject") if field == "entity" else "") or "").strip()
-        tokens = set(_content_tokens(label))
-        if not tokens:
-            continue
-        if tokens <= local:
-            checks_passed.append(field + "_source_overlap")
-            continue
-        foreign = field == "entity" and any(
-            (ids := set(_content_tokens(other)) - own) and ids <= tokens and not ids <= local
-            for other in documents if other != doc.document_id
-        )
-        competing = any(tokens <= set(_all_word_tokens(cl)) for cl in _split_clauses(doc.text)
-                        if cl not in val_clauses and any(ch.isdigit() for ch in cl))
-        if foreign or competing:
-            defects.append(FidelityFinding(
-                code="ENTITY_VALUE_CLAUSE_MISMATCH" if field == "entity" else "EVENT_VALUE_MISMATCH",
-                message=f"{field} {label!r} identifies a competing source or quantity clause.",
-                field=field, detail={field: label, "matched_clauses": val_clauses},
-            ))
-        else:
-            checks_passed.append(field + "_interpreted")
+    _verify_entity_and_event_labels(
+        raw_premise, doc, documents, diff_files, start, sent_text, val_clauses, checks_passed, defects
+    )
 
     explicit_anchor = None
     for vc in val_clauses:

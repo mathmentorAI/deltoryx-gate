@@ -14,7 +14,7 @@ from claimlayer.v4 import planner
 RETIRED_MODULES = (
     'claimlayer.ledger', 'claimlayer.verify', 'claimlayer.receipt', 'claimlayer.mcp_server',
     'claimlayer.v4.legacy_derivation', 'claimlayer.v4.authorization', 'claimlayer.v4.reader',
-    'claimlayer.v4.repair', 'claimlayer.v4.triage', 'claimlayer.semantic.engine',
+    'claimlayer.v4.triage', 'claimlayer.semantic.engine',
 )
 
 

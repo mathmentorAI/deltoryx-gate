@@ -9,10 +9,10 @@ from functools import reduce
 
 from ..semantic.models import canonical, digest
 from .precision import rational
-from .branch_proof import specialize
+from .branch_proof import NEGATED, reduce_implied_guards, specialize
 from .proof_search import expression_dependencies
 from .semantic_identity import guard_signature
-from .quantities import scale, cited_ratio, additive_scales, product_scale
+from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key
 
 
 def constant(n):
@@ -167,16 +167,53 @@ def guard_key(identity, guard, registry=None):
 
 
 def registry_citation(rule,uses,registry):
-    """Discharge only isolated equalities used exclusively on matching native scales."""
+    """Discharge only pure-scale passages whose equalities match every executed conversion."""
     if not uses or any(s['operation']!='unit_conversion' or s['applicability'] for s in uses):
         return None
     try:
-        a,b = cited_ratio(rule['evidence']['quote'],registry,standalone=True)
-        ratio = scale(a[1],b[1],registry)
-        if b[0]/a[0]!=ratio or any({s['details']['source_unit'],s['details']['target_unit']}!=
-                                    {a[1],b[1]} for s in uses):
+        entries = cited_ratios(rule['evidence']['quote'],registry,standalone=True)
+        if len(entries) == 1:
+            a, b, _, _ = entries[0]
+            ratio = scale(a[1],b[1],registry)
+            if b[0]/a[0]!=ratio or any({s['details']['source_unit'],s['details']['target_unit']}!=
+                                        {a[1],b[1]} for s in uses):
+                return None
+            return dict(source=a[1],target=b[1],factor=str(ratio),citation=digest(rule['evidence']))
+        by_pair = {}
+        for a, b, span, seg_text in entries:
+            by_pair.setdefault(frozenset((a[1], b[1])), (a, b, span, seg_text))
+        matched = []
+        seen_spans = set()
+        ev = rule['evidence']
+        for use in uses:
+            src = use['details']['source_unit']
+            tgt = use['details']['target_unit']
+            hit = by_pair.get(frozenset((src, tgt)))
+            if hit is None:
+                return None
+            _, _, (rs, re_), seg_text = hit
+            if (rs, re_) in seen_spans:
+                continue
+            seen_spans.add((rs, re_))
+            a, b, _, _ = hit
+            ratio = scale(a[1], b[1], registry)
+            sub_ev = dict(
+                document_id=ev['document_id'],
+                revision=ev['revision'],
+                start=ev['start'] + rs,
+                end=ev['start'] + re_,
+                quote=seg_text,
+            )
+            matched.append(dict(
+                source=a[1],
+                target=b[1],
+                factor=str(ratio),
+                citation=digest(sub_ev),
+                evidence=sub_ev,
+            ))
+        if not matched:
             return None
-        return dict(source=a[1],target=b[1],factor=str(ratio),citation=digest(rule['evidence']))
+        return dict(passage_citation=digest(ev), conversions=matched)
     except (ValueError,ArithmeticError,KeyError):
         return None
 
@@ -194,7 +231,7 @@ def signature(goal, facts, plan, registry):
         registered = registry_citation(facts[pid],uses,registry)
         if registered:
             fixed[pid] = registered
-    env, guards, domain, steps = {}, [], set(), []
+    env, guards, bound_specs, domain, steps = {}, [], {}, set(), []
     symbols = set()
     producers, branches, domains, dependencies = {}, [], {}, {}
     observations = {}
@@ -223,7 +260,23 @@ def signature(goal, facts, plan, registry):
         assumptions.extend(raw.get('assumptions',[]))
         for guard in st['applicability']:
             # Each guard was checked on the executed path. Conjunction is idempotent.
-            guards.append((guard['fact_id'],guard_key(atom(facts[guard['fact_id']],registry),guard,registry)))
+            fact = facts[guard['fact_id']]
+            fact_atom = atom(fact, registry)
+            if guard.get('operator') in NEGATED and type(guard.get('value')) in (int, float):
+                dim, base_val = quantity_key(guard, registry)
+                fact_dim = registry.lookup(fact['unit']).dimension if fact.get('unit') else None
+                if fact_dim == dim:
+                    gkey = digest(['bound_condition', fact_atom, guard['operator'], str(base_val), dim])
+                    bound_specs[gkey] = {
+                        'operand_key': fact_atom,
+                        'operator': guard['operator'],
+                        'threshold': str(base_val),
+                        'dimension': dim,
+                        'guard_key': gkey,
+                    }
+                    guards.append((guard['fact_id'], gkey))
+                    continue
+            guards.append((guard['fact_id'], guard_key(fact_atom, guard, registry)))
         args = [env[p] for p in st['premises']]
         unit = st['recomputed_unit']
         sources = [routes[p] for p in st['premises']]
@@ -240,6 +293,8 @@ def signature(goal, facts, plan, registry):
             for check in checks:
                 if 'guard_key' in check:
                     guards.append(('dynamic',check['guard_key']))
+                    if 'normalized_bound' in check:
+                        bound_specs[check['guard_key']] = check['normalized_bound']
             if checks and all('corroboration' in c for c in checks):
                 # Dedicated selector arithmetic remains in the receipt. Only the
                 # selected expression contributes to the common result domain.
@@ -286,7 +341,7 @@ def signature(goal, facts, plan, registry):
             raise ValueError('Undefined selector')
         local_nonzero[key] = str(observed)
     form = dict(version='exact-expression-3', terms=terms(value), unit=unit,
-                nonzero=sorted(domain), inputs=sorted(symbols), guards=sorted(key for _,key in set(guards)),
+                nonzero=sorted(domain), inputs=sorted(symbols), guards=reduce_implied_guards(guards,bound_specs),
                 assumptions=sorted(map(canonical,assumptions)))
     return dict(form=form, fingerprint=digest(form), route=routes[goal['proof']['root']], registered_scales=fixed,
                 decisions=branches, selector_nonzero=local_nonzero)

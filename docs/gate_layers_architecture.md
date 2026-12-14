@@ -1,6 +1,6 @@
 # Deltoryx Gate: Six-Layer Architecture
 
-Status: implemented on the public v4 pipeline; last updated December 8, 2026. Contract `gate-layers-1`. This is the sole product implementation available. Evaluation evidence and its limitations are published per run, separated from deterministic engineering checks.
+Status: implemented on the public v4 pipeline; last updated December 14, 2026. Contract `gate-layers-1`. This is the sole product implementation available. Evaluation evidence and its limitations are published per run, separated from deterministic engineering checks.
 
 The LLM is responsible for interpreting the claim, reading sources semantically, and synthesizing an explicit case-specific derivation. The deterministic core is responsible for source references, formal contracts, and executing that derivation. The host application is responsible for deciding which actions to permit under those guarantees.
 

@@ -293,3 +293,11 @@ The compiler expands bounded integer powers of named inputs. Registered product 
 ### Conditional proof metadata
 
 For formula steps, selector_source is an optional observation name on a computed selector. Use a separate applicability guard on the consuming rule to retain the literal source threshold. The compiled step links to the source fact ID. In exact-expression-3, operation_certificate.decisions records the executed branches and selector_nonzero retains local domain checks. A reproduced conclusion can expose branch_proofs, equivalence_scope and interpretations. In source_rule_review_v16 each interpreted unitless text fact receives a fact_id, a verbatim quote and a reason. The source-side assessment remains conditional on model interpretation.
+
+### Reading a conditional certificate
+
+1. Inspect `verification.payload.goals[].operation_certificate` for each goal. When present, `decisions` records executed choices and `selector_nonzero` retains domain restrictions. A missing decision gives no evidence that a branch was tested. Check `verification.payload.interpretations` for source wording and reasons.
+2. Keep the same objective and sources and supply the prior result as `previous_result` for a fresh derivation. Check `decision.payload.objective_progress.status`. A satisfied comparison can still leave an obligation open.
+3. Inspect `decision.payload.objective_resolution.certificate` when offered. For a reproduced conditional result, look for `status=demonstrated_and_reproduced`, the two `branch_proofs` and `equivalence_scope=executed_branches_under_verified_conditions`. Compare the objective, answer and assumptions with the request. A selector alignment or contextual corroboration caps the grade at E.
+
+The certificate is for review. It preserves the submitted answer and carries `review_required=true`, `automatically_substituted=false` and `authorized=false`. See [how conditions are checked](gate_layers_architecture.md#planner-38-conditional-certificates).

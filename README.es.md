@@ -2,9 +2,11 @@
 
 # Deltoryx Gate 4.0.0
 
+Planner 38 registra qué rama siguió un cálculo y por qué. Dos derivaciones pueden justificar la misma conclusión bajo las condiciones verificadas y diferir en otras circunstancias. La coincidencia numérica por sí sola no cierra una demostración pendiente. Consulta los [campos del certificado](docs/gate_layers_api.md#reading-a-conditional-certificate) y el [alcance de la equivalencia](docs/gate_layers_architecture.md#planner-38-conditional-certificates).
+
 Biblioteca de verificación por seis capas. Contrato público único: `gate-layers-1`.
 
-La LLM interpreta una afirmación y sintetiza una derivación nueva a partir de sus fuentes (catálogo mínimo de 19 operaciones deterministas más expresiones cerradas generadas en tiempo real en `proposed_operations`, bajo el prompt `gate-layers-planner-38` con salida estricta `json_schema`). El núcleo contrasta de forma determinista referencias, tipos, unidades, condiciones y operaciones, y calcula intervalos formales `[0, 1]` con calibración estadística opcional Wilson 95 %. La política de aplicación (`policy-3`) evalúa umbrales configurables de escalado humano (`min_confidence_lower`, `max_uncertainty_width`) y permisos; el comportamiento predeterminado es informativo (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) y no autoriza acciones.
+La LLM interpreta una afirmación y sintetiza una derivación nueva a partir de sus fuentes (catálogo mínimo de 19 operaciones deterministas más expresiones cerradas generadas en tiempo real en `proposed_operations`, bajo el prompt `gate-layers-planner-38` con salida estructurada configurable). El núcleo contrasta de forma determinista referencias, tipos, unidades, condiciones y operaciones, y calcula intervalos formales `[0, 1]` con calibración estadística opcional Wilson 95 %. La política de aplicación (`policy-3`) evalúa umbrales configurables de escalado humano (`min_confidence_lower`, `max_uncertainty_width`) y permisos; el comportamiento predeterminado es informativo (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) y no autoriza acciones.
 
 Gate registra por separado la procedencia del valor y de la unidad. Las unidades inferidas limitan el grado a E. En modo `single`, el modelo puede reparar premisas y pasos por identificador. El núcleo vuelve a verificar toda la derivación.
 

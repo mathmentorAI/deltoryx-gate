@@ -4,6 +4,8 @@
 
 ## Core Invariants
 
+- Read docs/gate_layers_api.md#reading-a-conditional-certificate before treating a repeated calculation as a reproduced conclusion. Preserve the objective, source anchors and previous receipt across calls.
+
 - Single architecture (`gate-layers-1`): no static rule fallbacks, response caches, or mock planner paths.
 - `INFORM` and exit code `0` NEVER authorize external actions; operational execution requires an application-owned `ActionPolicy` and `decision.payload["authorized"] == True`.
 - Preflight Capacity Envelope Advisor (`enforce_capacity=True` by default) aborts under-provisioned runs cleanly with zero LLM calls (`trace.status="capacity_blocked"`), and runtime output truncation (`finish_reason == "length"`) stops retries immediately under `escalation_category="capacity_limit"`.

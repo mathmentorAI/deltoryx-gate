@@ -2,9 +2,11 @@
 
 # Deltoryx Gate 4.0.0
 
+Planner 38 records which branch a calculation took and why. Two derivations can support the same conclusion under the verified conditions while differing elsewhere. A matching number alone cannot close an open proof. Inspect the [certificate fields](docs/gate_layers_api.md#reading-a-conditional-certificate) and [scope of equivalence](docs/gate_layers_architecture.md#planner-38-conditional-certificates).
+
 Six-layer claim verification library. Single public product contract: `gate-layers-1`.
 
-An LLM interprets a claim and synthesizes a fresh derivation from its sources (a minimal core catalog of 19 deterministic operations plus closed runtime expressions in `proposed_operations`, under prompt `gate-layers-planner-38` with strict `json_schema` output). The core deterministically checks source references, types, units, conditions, and operations, and computes formal `[0, 1]` bounds with optional 95% Wilson statistical calibration. Application policy (`policy-3`) evaluates optional human-escalation bounds (`min_confidence_lower`, `max_uncertainty_width`) and permissions; default behavior is informative (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) and authorizes no actions.
+An LLM interprets a claim and synthesizes a fresh derivation from its sources (a minimal core catalog of 19 deterministic operations plus closed runtime expressions in `proposed_operations`, under prompt `gate-layers-planner-38` with configurable structured output). The core deterministically checks source references, types, units, conditions, and operations, and computes formal `[0, 1]` bounds with optional 95% Wilson statistical calibration. Application policy (`policy-3`) evaluates optional human-escalation bounds (`min_confidence_lower`, `max_uncertainty_width`) and permissions; default behavior is informative (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) and authorizes no actions.
 
 Gate records value and unit provenance separately. Inferred units cap the grade at E. In `single` mode the model can repair premises and steps by ID. The core rechecks the entire derivation.
 

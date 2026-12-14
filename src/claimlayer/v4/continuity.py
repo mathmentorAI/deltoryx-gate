@@ -14,7 +14,7 @@ empty for an abstention or an unrelated claim) and links (array of objects with
 obligation_id and current_id). For each earlier result link the corresponding new
 answer goal ID (not the conclusion ID or the step ID). For each earlier input, witness, requirement or gap link the new source fact ID used in
 the answer proof that re-establishes the field or supplies the missing input.
-Check every preselected branch against explicit applicability selectors or a test within the formula. Flag an ungrounded selector as missing_selector. When response_kind is abstention, audit the asserted absence separately from whether the original objective is computable. A witness can refute that reason.
+For response_kind question include the derived goal ID in answer_goals. Check every preselected branch against explicit applicability selectors or a test within the formula. Flag an ungrounded selector as missing_selector. When response_kind is abstention, audit the asserted absence separately from whether the original objective is computable. A witness can refute that reason.
 Leave answer_goals empty and report other unmet inputs. Do not demand a calculation or a new answer goal.
 For a rule link its current quote ID in the executed rule sources. Semantic obligations preserve the requested result. Evidence obligations require fresh citations in the relevant answer proof. Gate compares operations independently. Omit links if unresolved. Never link an unrelated field or use a rule quote as a measurement. A proof
 about presence alone does not answer a request for a quantity. Review the current
@@ -27,10 +27,13 @@ including other inputs besides the one tested. Do not list unused branches, conv
 data, or inputs supplied by derivation. Each item must have entity, concept (resolved
 unit-neutral name, never @ref), event (empty string if none), description, document_id,
 quote (exact source substring requiring this input). If an answer omits a required
-available input, flag it in issues. Always return all four arrays, for example
-{"issues":[],"answer_goals":[],"links":[],"unmet_inputs":[]}."""
+available input, flag it in issues. For each preselected coefficient or rule branch list the actual selector in selectors with step_id, fact_id, document_id and quote (exact rule excerpt). Check even implicit default branches. Use the source fact ID of the selector. If the fact or guard is absent report a missing_selector issue. Do not list branches tested dynamically inside an expression. Always return all five arrays, for example
+{"issues":[],"answer_goals":[],"links":[],"unmet_inputs":[],"selectors":[]}."""
 EXTRA_FIELDS = {
     "unmet_inputs": INPUT_SCHEMA,
+    "selectors": {"type":"array","items":{"type":"object","additionalProperties":False,
+        "required":["step_id","fact_id","document_id","quote"],
+        "properties":{k:{"type":"string"} for k in ("step_id","fact_id","document_id","quote")}}},
     'answer_goals': {'type':'array','items':{'type':'string'}},
     'links': {'type':'array','items':{'type':'object','additionalProperties':False,
         'required':['obligation_id','current_id'],
@@ -50,9 +53,11 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
         return bundle
     if not isinstance(objective,dict) or set(objective) != {'question','value_type'} or not (
             isinstance(objective['question'],str) and objective['question'].strip()
-            and objective['value_type'] in KINDS and response_kind in ('answer','abstention')):
+            and objective['value_type'] in KINDS and response_kind in ('answer','abstention','question')):
         raise ValueError('Specify question, value_type and response_kind for every turn')
     cp = bundle.payload
+    if response_kind=='question' and cp['original_claim']!=objective['question']:
+        raise ValueError('A derivation request must be the exact original question')
     key = digest([objective, cp['sources'], cp['metadata'], cp['as_of'], unit_fp])
     parents = []
     prior = []
@@ -82,7 +87,7 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
             if g.get('conclusion') and g['derivation_status']=='valid':
                 owner = None
                 cert = g.get('operation_certificate',{})
-                if earlier['response_kind']=='answer':
+                if earlier['response_kind'] in ('answer','question'):
                     owner = f'o{len(prior)+1}'
                     prior.append(dict(base,kind='result',derived=g['conclusion']))
                     prior.append(dict(turn=turn-1,kind='operation',owner=owner,certificate=cert))
@@ -100,7 +105,7 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
                         continue
                     prior.append(dict(turn=turn-1, owner=owner, subject=f['entity'], predicate=f['predicate'],
                                       scope=f['scope'], conditions=f['conditions'], revision=f['revision_mode'],
-                                      kind='input' if earlier['response_kind']=='answer' else 'witness',
+                                      kind='input' if earlier['response_kind'] in ('answer','question') else 'witness',
                                       field=f['predicate'], evidence=f['evidence'], source_kind=f['kind'],
                                       roles=[k for k in ('operand_leaves','applicability_leaves') if f['claim_id'] in g['proof'][k]],
                                       observed={'value':f['value'],'unit':f['unit']},
@@ -228,9 +233,9 @@ def progress(state, vp, review, registry):
         checks.append(dict(obligation_id=oid,kind=item['kind'],current_id=ref,
                            category=obligation_class(item['kind']), **detail,
                            status='rechecked' if ok else 'open'))
-    complete = (not vp.get('unmet_inputs') and state['response_kind']=='answer' and vp['derivation_status']=='valid'
+    complete = (not vp.get('unmet_inputs') and state['response_kind'] in ('answer','question') and vp['derivation_status']=='valid'
                 and bool(answers) and len(answers)==len(ids)
-                and all(g['formal_comparison']=='satisfied' for g in rows.values())
+                and all(g['formal_comparison']==('not_evaluated' if state['response_kind']=='question' else 'satisfied') for g in rows.values())
                 and all(c['status']=='rechecked' for c in checks))
     return dict(key=state['key'],turn=state['turn'],answer_goals=ids,checks=checks[:len(state['prior'])],
                 repair_checks=checks[len(state['prior']):],

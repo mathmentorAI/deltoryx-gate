@@ -143,6 +143,8 @@ _ISO_DAY = re.compile(r'(?<![\w-])\d{4}-\d{2}-\d{2}(?![\w-])')
 def validate_asserted_value(goal, claim, state):
     """Check wire-level identity before a proposed answer can become a frozen goal."""
     value = goal.get('value')
+    if state and state['response_kind']=='question' and value is not None:
+        raise ContractError('ASSERTION_IN_QUESTION','A question has no asserted answer. Set value=null and derive it.','interpretation')
     if value is None or not state:
         return
     kind = state['objective']['value_type']

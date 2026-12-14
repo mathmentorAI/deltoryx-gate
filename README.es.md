@@ -4,7 +4,7 @@
 
 Biblioteca de verificación por seis capas. Contrato público único: `gate-layers-1`.
 
-La LLM interpreta una afirmación y sintetiza una derivación nueva a partir de sus fuentes (catálogo mínimo de 19 operaciones deterministas más expresiones cerradas generadas en tiempo real en `proposed_operations`, bajo el prompt `gate-layers-planner-34` con salida estricta `json_schema`). El núcleo contrasta de forma determinista referencias, tipos, unidades, condiciones y operaciones, y calcula intervalos formales `[0, 1]` con calibración estadística opcional Wilson 95 %. La política de aplicación (`policy-3`) evalúa umbrales configurables de escalado humano (`min_confidence_lower`, `max_uncertainty_width`) y permisos; el comportamiento predeterminado es informativo (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) y no autoriza acciones.
+La LLM interpreta una afirmación y sintetiza una derivación nueva a partir de sus fuentes (catálogo mínimo de 19 operaciones deterministas más expresiones cerradas generadas en tiempo real en `proposed_operations`, bajo el prompt `gate-layers-planner-35` con salida estricta `json_schema`). El núcleo contrasta de forma determinista referencias, tipos, unidades, condiciones y operaciones, y calcula intervalos formales `[0, 1]` con calibración estadística opcional Wilson 95 %. La política de aplicación (`policy-3`) evalúa umbrales configurables de escalado humano (`min_confidence_lower`, `max_uncertainty_width`) y permisos; el comportamiento predeterminado es informativo (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `enable_thinking=True`, `max_tokens=32768`, `timeout=300.0`, `max_retries=2`) y no autoriza acciones.
 
 Gate registra por separado la procedencia del valor y de la unidad. Las unidades inferidas limitan el grado a E. En modo `single`, el modelo puede reparar premisas y pasos por identificador. El núcleo vuelve a verificar toda la derivación.
 
@@ -18,7 +18,7 @@ Cuando dos verificaciones consecutivas refutan la misma respuesta y reproducen l
 
 - **Capa 2 (`task_interpretation.py`)**: captura objetivos estructurados y calcula `claim_coverage` mecánico, considerando cubiertos los tramos de ubicación pura ya representados en `goal.scope`.
 - **Capa 3 (`premise_grounding.py`)**: distingue `quote`, `diff_presence`, `literal` e `interpreted`, aplica procedencia propia del documento y propaga encabezados de bloque terminados en dos puntos (`event_source_overlap`) a los elementos de lista de la misma fuente.
-- **Capa 4 (plan_synthesis.py e intermediate.py)** compila pruebas con nombres mediante gate-layers-planner-34, en una o dos etapas.
+- **Capa 4 (plan_synthesis.py e intermediate.py)** compila pruebas con nombres mediante gate-layers-planner-35, en una o dos etapas.
 - **Capa 5 (`verification_core.py`, `confidence.py`)**: recalcula derivaciones con aritmética exacta `Decimal`, admite compatibilidad dimensional anualizada (`currency:X` frente a `currency_rate:X/year` registrada como `annual_period_currency_unit_assumed`), adjunta supuestos explícitos de modelado financiero y calcula cotas formales `[0, 1]` más calibración empírica opcional Wilson 95 %.
 - **Asesor de capacidad y UX *fail-fast* BYOK (`capacity.py`, `doctor.py`, `orchestration.py`, `decision_policy.py`)**:
   - `assess_capacity_envelope` evalúa volumen del corpus, `max_source_chars`, `max_tokens`, timeouts, concurrencia y `reasoning_effort` antes de gastar llamadas al modelo.

@@ -33,12 +33,15 @@ def same_proposition(left, right):
     return all(canonical(left.get(k)) == canonical(right.get(k)) for k in fields)
 
 
-def proof_record(context, verification, decision, *, supported=False):
+def proof_record(context, verification, decision, *, supported=False, allow_display=False):
     vp = verification.payload
     state = context.payload.get('continuity')
     progress = vp.get('objective_progress') or {}
+    question = state and state['response_kind']=='question'
+    verdict = 'derived' if question else 'supported' if supported else 'refuted'
+    comparison = 'not_evaluated' if question else 'satisfied' if supported else 'contradicted'
     if (any(c['status']!='rechecked' for c in progress.get('repair_checks',[]))
-            or not state or vp.get('unmet_inputs') or state['response_kind'] != 'answer' or decision['disposition'] != 'INFORM'
+            or not state or vp.get('unmet_inputs') or state['response_kind'] not in ('answer','question') or decision['disposition'] != 'INFORM'
             or decision['authorized'] or not (decision.get('claim_coverage') or {}).get('complete')
             or vp.get('semantic_review') != 'no_objection' or vp['derivation_status'] != 'valid'
             or len(vp['goals']) != 1 or progress.get('key') != state['key']
@@ -47,13 +50,14 @@ def proof_record(context, verification, decision, *, supported=False):
     goal = vp['goals'][0]
     target, result, proof = goal['target'], goal['conclusion'], goal.get('proof') or {}
     grade = (goal.get('reliability') or {}).get('grade')
-    if (not result or grade not in GRADES or goal.get('proof_verdict') != ('supported' if supported else 'refuted')
-            or goal['formal_comparison'] != ('satisfied' if supported else 'contradicted') or goal['derivation_status'] != 'valid'
+    if (not result or grade not in GRADES or goal.get('proof_verdict') != verdict
+            or goal['formal_comparison'] != comparison or goal['derivation_status'] != 'valid'
             or progress.get('answer_goals') != [goal['goal_id']]
             or _value_kind(result['value']) != state['objective']['value_type']
             or target['kind'] != 'fact' or target['conditions'] or target['polarity'] != 1
             or any(target[k] != result.get(k) for k in ('subject','predicate','revision','scope','conditions','polarity'))
-            or (goal.get('precision') or {}).get('relation') == 'compatible_if_rounded'
+            or ((goal.get('precision') or {}).get('relation') == 'compatible_if_rounded'
+                and not allow_display)
             or proof.get('root') != result.get('claim_id') or not proof.get('forward_steps')
             or any(proof.get(k) for k in ('unresolved','disconnected_steps','open_obligations','hypotheses'))
             or goal.get('missing_premises')):
@@ -72,26 +76,32 @@ def proof_record(context, verification, decision, *, supported=False):
                       'applicability','conclusion_id','recomputed_value','recomputed_unit')} for s in steps])
 
 
-def offer_conclusion(previous, context, verification, decision, registry, *, supported=False):
+def offer_conclusion(previous, context, verification, decision, registry, *, supported=False, allow_display=False):
     """Previous evidence is inspected only at publication, never used to derive the answer."""
     if previous is None:
         return None, 'no_previous_turn'
-    if decision['answer_resolution']['status'] != ('supported' if supported else 'reproduced_discrepancy'):
+    question = context.payload['continuity']['response_kind']=='question'
+    expected = 'derived' if question else 'supported' if supported else 'reproduced_discrepancy'
+    if decision['answer_resolution']['status'] != expected and not (
+            allow_display and decision['answer_resolution']['status']=='rounding_review'):
         return None, 'no_rechecked_discrepancy'
     state = context.payload['continuity']
     if (not context.depends_on(previous.decision) or state['previous_decision'] != previous.decision.content_digest
             or not previous.decision.depends_on(previous.context)
             or not previous.decision.depends_on(previous.verification)):
         return None, 'broken_receipt_chain'
-    before = proof_record(previous.context, previous.verification, previous.decision.payload, supported=supported)
-    after = proof_record(context, verification, decision, supported=supported)
+    before = proof_record(previous.context, previous.verification, previous.decision.payload, supported=supported,allow_display=allow_display)
+    after = proof_record(context, verification, decision, supported=supported,allow_display=allow_display)
     if not before or not after:
         return None, 'requires_two_complete_confirmations' if supported else 'requires_two_complete_refutations'
     if (before['turn'] + 1 != after['turn'] or before['objective_key'] != after['objective_key']
             or before['verification_digest'] == after['verification_digest']
             or not same_proposition(before['submitted'], after['submitted'])):
         return None, 'different_proposition_or_turn'
-    if not same_value(before['submitted'], after['submitted'], registry):
+    if question and (previous.context.payload['continuity']['response_kind']!='question'
+                     or before['submitted']['value'] is not None or after['submitted']['value'] is not None):
+        return None, 'different_request'
+    if not question and not same_value(before['submitted'], after['submitted'], registry):
         return None, 'submitted_answer_changed'
     if not same_value(before['derived'], after['derived'], registry):
         return None, 'derived_answer_changed'
@@ -145,9 +155,23 @@ def prior_answer_for_review(previous, context, verification, decision):
     return dict(record,digest=digest(record))
 
 
+def is_absence_refuted(goal):
+    target=goal['target']
+    return (target['predicate'].startswith('present:') and target['value'] is False
+            and target['polarity']==1 and goal.get('proof_verdict')=='refuted'
+            and (goal.get('conclusion') or {}).get('value') is True)
+
+
 def reviewed_gaps(verification, decision):
     """A cited requirement supports abstention, never a proof of absence."""
     vp = verification.payload
+    if (decision['disposition']=='INFORM' and vp.get('semantic_review')=='no_objection'
+            and (decision.get('claim_coverage') or {}).get('complete')
+            and vp['derivation_status']=='valid' and vp['goals']
+            and all(is_absence_refuted(g) for g in vp['goals'])):
+        present={g['target'].get('semantic_id') for g in vp['goals']}
+        return {(r['semantic_id'],r['document_id']):r for r in vp.get('unmet_inputs',[])
+                if r['semantic_id'] not in present}
     if (decision['escalation_category'] != 'insufficient_evidence'
             or vp.get('semantic_review') != 'no_objection'
             or vp['derivation_status'] != 'incomplete' or not vp['goals']
@@ -182,6 +206,14 @@ def resolve_objective(previous, context, verification, decision, registry):
     reason = decision['conclusion_check']
     if decision['answer_resolution']['status']=='supported':
         certificate, reason = offer_conclusion(previous,context,verification,decision,registry,supported=True)
+    if decision['answer_resolution']['status']=='rounding_review':
+        certificate, reason = offer_conclusion(previous,context,verification,decision,registry,allow_display=True)
     if certificate:
-        return dict(result,status='reproduced',certificate=certificate)
+        return dict(result,status='reproduced',certificate=certificate,
+                    display_comparison=verification.payload['goals'][0].get('precision'))
+    if state['response_kind']=='abstention' and all(
+            d['disposition']=='INFORM' and v.get('semantic_review')=='no_objection'
+            and v['goals'] and all(is_absence_refuted(g) for g in v['goals'])
+            for d,v in [(decision,verification.payload),(previous.decision.payload,previous.verification.payload)]):
+        return dict(result, reason='absence_refuted', next_action='derive_question')
     return dict(result,reason=reason)

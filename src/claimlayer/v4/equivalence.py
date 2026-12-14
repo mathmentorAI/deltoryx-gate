@@ -9,7 +9,7 @@ from functools import reduce
 
 from ..semantic.models import canonical, digest
 from .precision import rational
-from .quantities import scale, cited_ratio, additive_scales
+from .quantities import scale, cited_ratio, additive_scales, product_scale
 
 
 def constant(n):
@@ -78,6 +78,11 @@ def normalize(node, env, registry, domain, output_unit=None):
             return reduce(combine,polys),units[0]
         neg = times(constant(-1),polys[-1])
         return (neg if op=='neg' else combine(polys[0],neg)),units[0]
+    if op=='round':
+        if len(pairs)==2 and (units[1] or 'const' not in node['args'][1]):
+            raise ValueError('Rounding precision must be constant')
+        places = node['args'][1]['const'] if len(pairs)==2 else 0
+        return variable(digest(['round_half_up',terms(polys[0]),units[0],places])),units[0]
     if op=='mul':
         typed = [u for u in units if u]
         return reduce(times,polys), ('__compound__' if len(typed)>1 else next(iter(typed),None))
@@ -86,8 +91,8 @@ def normalize(node, env, registry, domain, output_unit=None):
         value = times(polys[0],inverse(polys[1],domain))
         if not b:
             return value,a
-        if not a or '__compound__' in units:
-            raise ValueError('Unsupported compound quotient')
+        if not a or '__compound__' in units or registry.lookup(a).dimension!=registry.lookup(b).dimension:
+            return value,'__compound__'
         return times(value,constant(scale(a,b,registry))),None
     raise ValueError('Non-polynomial primitive')
 
@@ -215,6 +220,12 @@ def signature(goal, facts, plan, registry):
                 raise ValueError('Unresolved unit interpretation')
             expr = spec['expression']
             value, inferred = normalize(expr,dict(zip(spec['inputs'],args,strict=True)),registry,domain,unit)
+            if inferred=='__compound__' and st['details'].get('product_factor'):
+                bindings = {k:u for k,(_,u) in zip(spec['inputs'],args,strict=True)}
+                factor = product_scale(expr,bindings,unit,registry)
+                if str(factor)!=st['details']['product_factor']:
+                    raise ValueError('Product scale mismatch')
+                value, inferred = times(value,constant(factor)),unit
             if inferred!=unit:
                 raise ValueError('Unresolved result dimension')
             steps.append(digest([route_expression(expr,dict(zip(spec['inputs'],sources))),unit]))
@@ -246,7 +257,7 @@ def certify(vp,plan,registry):
             continue
         try:
             g['operation_certificate'] = signature(g,facts,plan,registry)
-        except (KeyError,ValueError,ArithmeticError,TypeError,StopIteration,RecursionError):
+        except (LookupError,ValueError,ArithmeticError,TypeError,StopIteration,RecursionError):
             g['operation_certificate'] = dict(status='outside_supported_fragment')
 
 

@@ -72,6 +72,8 @@ def proof_verdict(row):
                                    'formal_obligation'} and m.get('description') for m in missing):
                 return 'undetermined'
         return 'unverified'
+    if row.get('requested_kind') and row['formal_comparison']=='not_evaluated':
+        return 'conditional_derived' if row['target'].get('conditions') else 'derived'
     verdict = {'satisfied': 'supported', 'contradicted': 'refuted'}.get(row['formal_comparison'])
     if not verdict:
         return 'unverified'

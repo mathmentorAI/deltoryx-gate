@@ -99,3 +99,65 @@ def contextual_witness(record, requested, rule, registry):
                 source_id=record['claim_id'],source_value=record['value'],source_unit=source.name,
                 requested_unit=requested,unit=target.name,exact_ratio=str(converted),
                 factor=str(ratio),value=display(converted),conditional_on='reviewed_rule_scope')
+
+
+def product_signature(label, registry):
+    """Expand registered product labels only when each component is itself registered."""
+    import re
+    from collections import Counter
+    if not label:
+        return (), rational(1)
+    unit = registry.lookup(label)
+    name = unit.name
+    if '/' not in name and '*' not in name:
+        return ((unit.dimension,1),), rational(unit.factor)
+    powers, factor = Counter(), rational(1)
+    for i, part in enumerate(name.split('/')):
+        for term in part.split('*'):
+            match = re.fullmatch(r'([A-Za-z]+)(?:\^?([2-8]))?',term)
+            if not match:
+                raise LookupError('Opaque component')
+            try:
+                component = registry.lookup(match[1])
+            except ValueError as exc:
+                raise LookupError('Unregistered component') from exc
+            exponent = (1 if i==0 else -1)*int(match[2] or 1)
+            powers[component.dimension] += exponent
+            factor = rational(factor*rational(component.factor)**exponent)
+    return tuple(sorted((k,v) for k,v in powers.items() if v)),factor
+
+
+def product_scale(expr, units, target, registry):
+    """Exact residual scale after the expression executor's same-dimension divisions."""
+    from collections import Counter
+    def visit(node):
+        if 'input' in node or 'const' in node:
+            u = units[node['input']] if 'input' in node else node.get('unit')
+            powers, factor = product_signature(u,registry)
+            return Counter(dict(powers)),factor,u
+        op = node.get('op')
+        if op not in ('mul','div','neg'):
+            raise LookupError('Outside multiplicative fragment')
+        parts = [visit(x) for x in node['args']]
+        if op=='neg':
+            return parts[0]
+        if op=='div':
+            a,b = (p[2] for p in parts)
+            if a and b and '__compound__' not in (a,b) and registry.lookup(a).dimension==registry.lookup(b).dimension:
+                return Counter(),rational(1),None
+        powers, factor = Counter(),rational(1)
+        for i,(dims,mult,_) in enumerate(parts):
+            if op=='div' and i:
+                powers.subtract(dims)
+                factor = rational(factor/mult)
+            else:
+                powers.update(dims)
+                factor = rational(factor*mult)
+        typed = [p[2] for p in parts if p[2]]
+        scalar = len(typed)<=1 and (op=='mul' or not parts[1][2])
+        return powers,factor,(typed[0] if typed else None) if scalar else '__compound__'
+    want, base = product_signature(target,registry)
+    actual, factor, _ = visit(expr)
+    if actual != Counter(dict(want)):
+        raise ValueError('Incompatible product dimensions')
+    return rational(factor/base)

@@ -216,6 +216,9 @@ def answer_resolution(vp, disposition, progress, state):
     g = goals[0]
     response['submitted'] = g['target']
     response['precision'] = g.get('precision')
+    if state and state['response_kind']=='question' and g.get('proof_verdict')=='derived':
+        response['status']='derived'
+        return response
     if g['formal_comparison']=='satisfied':
         response['status']='supported'
         return response
@@ -277,7 +280,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
             disposition='ESCALATE';escalation_category='insufficient_evidence';reasons.append('INSUFFICIENT_EVIDENCE_IN_CORPUS')
     elif vp['derivation_status']!='valid':
         disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
-    elif vp.get('unmet_inputs') and state and state['response_kind']=='answer':
+    elif vp.get('unmet_inputs') and state and state['response_kind'] in ('answer','question'):
         disposition='ESCALATE'
         escalation_category='insufficient_evidence'
         reasons.append('UNMET_SOURCE_REQUIREMENTS')
@@ -345,6 +348,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                                + (f"; parts of the claim not covered by any goal: {[sp['text'] for sp in coverage.get('uncovered_spans',[])]}" if coverage.get('uncovered_spans') else '')))
     interpretations = sorted({item for g in vp.get('goals', []) for item in g.get('assumptions', [])
                               if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'unit_shared_by_model:', 'compound_unit_interpreted_by_model:'))})
+    if state and state['response_kind']=='question' and disposition=='INFORM':
+        payload['human_summary']='Cálculo de la pregunta original bajo las premisas citadas. No hay un valor afirmado que contrastar.'
     payload['semantic_review']=vp.get('semantic_review','not_assessed')
     payload['claim_assessment']=('review_required' if vp.get('semantic_review') in ('failed','flagged')
                                  else 'partial' if not coverage.get('complete') else 'all_spans_covered')

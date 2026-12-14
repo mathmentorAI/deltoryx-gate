@@ -87,6 +87,10 @@ def formula_tree(text, *, allow_quantity=False):
             return {'const':node.value}
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return {'op':'neg','args':[child(node.operand)]}
+        if (isinstance(node, ast.BinOp) and isinstance(node.op,ast.Pow)
+                and isinstance(node.left,ast.Name) and isinstance(node.right,ast.Constant)
+                and type(node.right.value) is int and 2 <= node.right.value <= 8):
+            return {'op':'mul','args':[child(node.left) for _ in range(node.right.value)]}
         if isinstance(node, ast.BinOp) and type(node.op) in operators:
             return {'op':operators[type(node.op)],'args':[child(node.left),child(node.right)]}
         if isinstance(node, ast.Compare) and len(node.ops)==1 and type(node.ops[0]) in operators:

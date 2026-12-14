@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 import math
-from .quantities import additive_scales
+from .quantities import additive_scales, product_scale
 from .precision import rational, display, node_value, round_half_up
 import re
 from typing import Any, Mapping, Sequence
@@ -736,6 +736,18 @@ def _make_executor(op: ProposedOperation):
             units = {p.unit for p in premises}
             unit = units.pop() if len(units) == 1 else None
         compound = inferred == "__compound__"
+        product_factor = None
+        if compound and unit and op.output_unit!='inherit':
+            try:
+                factor = product_scale(op.expression, units_env, unit, reg)
+            except LookupError:
+                pass  # An opaque label keeps the existing interpreted grade.
+            except ValueError as exc:
+                return OperationOutput(ok=False, error_code=f'PROPOSED_EXPRESSION_UNIT_MISMATCH:{op.name}',
+                                       error_kind='formal_error',details={'detail':str(exc)})
+            else:
+                value = rational(_num(value)*factor)
+                inferred, compound, product_factor = unit, False, str(factor)
         if (compound and (not unit or op.output_unit == "inherit")) or (not compound and inferred != unit):
             return OperationOutput(ok=False, error_code=f"PROPOSED_EXPRESSION_UNIT_MISMATCH:{op.name}",
                                    error_kind="formal_error", details={"computed": inferred, "declared": unit})
@@ -743,7 +755,7 @@ def _make_executor(op: ProposedOperation):
         if compound:
             assumptions.append(f"compound_unit_interpreted_by_model:{unit}")
         return OperationOutput(ok=True, value=value, unit=unit,
-                               details={"proposed_operation": op.name, "exact_conversions": conversions, "grade": "E" if compound else "C",
+                               details={"proposed_operation": op.name, "exact_conversions": conversions, "product_factor":product_factor, "grade": "E" if compound else "C",
                                         "inputs": {k:_out(v) for k,v in env.items()}, "unit_interpreted": compound},
                                assumptions=tuple(assumptions))
     return _exec

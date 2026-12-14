@@ -1,6 +1,6 @@
 # Deltoryx Gate: Contract, Integration & Capacity API
 
-Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-34`.
+Single public contract `gate-layers-1`, package `deltoryx-gate` 4.0.0, active planner prompt `gate-layers-planner-35`.
 
 ## Python Usage
 
@@ -283,3 +283,9 @@ Mixed sums and differences use exact registered scale factors, recorded under `d
 With a bound objective, repeat the original claim using a fresh `verify_claim` call linked through `previous_result`. The current `decision.payload.objective_resolution` is separate from the solver response. It can return a reproduced calculation after two matching complete proofs with rechecked obligations, an evidence gap when both reviews cite the same missing concept in the same source, or an unresolved result. An evidence gap leaves the objective open. It does not prove absence. No resolution authorizes an action.
 
 A presence witness may preserve a previous calculation for inspection even under partial coverage. Its coverage and lack of sufficiency are explicit. A malformed review permits one review retry on the same input. The original response stays in `rejected_reviews`. Objections and provider failures are never treated as formatting errors.
+
+### Planner 35
+
+For a bound objective, a refuted absence claim and an unanswered question have different proof obligations. Repeated reviews citing the same other missing requirement can justify abstention. When the decision instead requests `next_action=derive_question`, use the original question verbatim with `response_kind=question` and the same objective and sources. Make a fresh linked pair of calls. Check the objective key before using the resolution. A question has a null asserted value. Its receipt uses `formal_comparison=not_evaluated` and can record `proof_verdict=derived`. No claim has been accepted and no action is authorized.
+
+The compiler expands bounded integer powers of named inputs. Registered product and quotient labels with known components use an exact rational factor. Opaque components retain the interpreted treatment. The review identifies static selectors and the verifier checks them against executed guards. The model remains responsible for identifying which branches exist. The independent resolution can publish the exact reproduced value even when the submitted decimal is compatible with rounding. The original comparison remains unchanged.

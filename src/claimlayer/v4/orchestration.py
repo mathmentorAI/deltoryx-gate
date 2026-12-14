@@ -15,7 +15,7 @@ from .equivalence import certify
 from .continuity import bind_objective, progress, EXTRA_FIELDS
 from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, repair_requirements,
                               extend_registry, public_registry)
-from .obligations import review_findings, REVIEW_MODE, review_payload
+from .obligations import selector_findings, review_findings, REVIEW_MODE, review_payload
 from .task_interpretation import capture_task
 from .premise_builder import build_premises
 from .plan_synthesis import ClaimDerivationPlanner, DEFAULT_PLANNER_MAX_RETRIES, capture_plan
@@ -330,6 +330,9 @@ class ClaimVerifier:
                                 if not isinstance(proposal,dict) or set(proposal)!={'issues',*EXTRA_FIELDS}:
                                     raise ValueError('Missing objective review fields')
                                 findings=review_findings({'issues':proposal['issues']},bundle.payload['sources'])
+                                if not findings:
+                                    findings=selector_findings(proposal['selectors'],trial,bundle.payload['sources'])
+                                    trial['selector_review']=proposal['selectors']
                                 if not findings:
                                     trial['unmet_inputs']=unmet_inputs(proposal['unmet_inputs'],bundle.payload['sources'])
                                     certify(trial,plan.payload,profile.effective_unit_registry())

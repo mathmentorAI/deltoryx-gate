@@ -184,6 +184,8 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
             results.append(row);continue
         row['missing_premises']=gp.get('missing_premises',[])
         try:
+            if (context.payload.get('continuity') or {}).get('response_kind')=='question':
+                row['requested_kind']=context.payload['continuity']['objective']['value_type']
             _execute_goal(row,gp,goal,records,profile,active,opmap,docs,context.payload.get('as_of'),verifier_registry,count_definitions or {})
         except (ValueError,TypeError,KeyError,IndexError,ArithmeticError) as exc:
             row['issues'].append(bad('INVALID_STRUCTURED_PLAN',str(exc)))
@@ -594,6 +596,22 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                              semantic_mapping_responsibility='model')
     if row['missing_premises']:
         row.update(derivation_status='incomplete',formal_comparison='undetermined');return
+    if row.get('requested_kind') and goal['value'] is None:
+        if _value_kind(conc.value)!=row['requested_kind'] or conc.polarity!=goal['polarity']:
+            bad('INCOMPARABLE_TARGET_VALUE','Derive the requested type and polarity')
+            row['derivation_status']='invalid'
+            return
+        if row['requested_kind']=='number':
+            value=rational(node_value(conc))
+            if conc.unit and goal['unit']:
+                a,b=registry.lookup(conc.unit),registry.lookup(goal['unit'])
+                if a.dimension!=b.dimension:
+                    raise ValueError('Incompatible requested dimension')
+                value=rational(value*rational(a.factor)/rational(b.factor))
+                row['conclusion'].update(value=display(value),unit=b.name)
+            row['conclusion']['exact_ratio']=str(value)
+        row.update(derivation_status='valid',formal_comparison='not_evaluated')
+        return
     if not _comparable(conc.value,goal['value']):
         bad('INCOMPARABLE_TARGET_VALUE','Computed and asserted values have incompatible kinds')
         row['derivation_status']='invalid';return

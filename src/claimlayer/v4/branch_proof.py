@@ -147,6 +147,57 @@ def _expr_dimension(node, bindings, registry):
     return None, False
 
 
+def _canonical_pair_guard(b_left, op, b_right):
+    """Canonicalize two-sided relational guards into a symmetric normal form."""
+    if canonical(b_left) > canonical(b_right):
+        b_left, b_right = b_right, b_left
+        op = FLIP[op]
+    return digest(['pair_condition', b_left, op, b_right])
+
+
+def _has_branch_node(node):
+    if not isinstance(node, dict):
+        return False
+    if node.get('op') in ('if', 'min', 'max'):
+        return True
+    return any(_has_branch_node(a) for a in (node.get('args') or ()))
+
+
+def _pure_extremum_guard(node, truth, bound_fn, registry, *, bindings=None):
+    """Normalize 2-branch conditional min/max idioms onto the same guard as min/max."""
+    args = node.get('args') or []
+    if len(args) != 3:
+        return None
+    test, yes_branch, no_branch = args
+    op = test.get('op')
+    cmp_args = test.get('args') or []
+    if op not in NEGATED or len(cmp_args) != 2:
+        return None
+    left, right = cmp_args
+    if any(_has_branch_node(x) for x in (left, right, yes_branch, no_branch)):
+        return None
+    l_dim, l_known = _expr_dimension(left, bindings, registry)
+    r_dim, r_known = _expr_dimension(right, bindings, registry)
+    if l_known and r_known and l_dim != r_dim:
+        return None
+    b_left = _convert_bound_to_base(bound_fn(left), registry)
+    b_right = _convert_bound_to_base(bound_fn(right), registry)
+    b_yes = _convert_bound_to_base(bound_fn(yes_branch), registry)
+    b_no = _convert_bound_to_base(bound_fn(no_branch), registry)
+    c_left, c_right, c_yes, c_no = canonical(b_left), canonical(b_right), canonical(b_yes), canonical(b_no)
+    same_order = c_yes == c_left and c_no == c_right
+    swapped_order = c_yes == c_right and c_no == c_left
+    if not (same_order or swapped_order):
+        return None
+    is_min = (op in ('lt', 'le') and same_order) or (op in ('gt', 'ge') and swapped_order)
+    is_max = (op in ('gt', 'ge') and same_order) or (op in ('lt', 'le') and swapped_order)
+    if not (is_min or is_max):
+        return None
+    b_win = b_yes if truth else b_no
+    b_lose = b_no if truth else b_yes
+    return _canonical_pair_guard(b_win, 'le' if is_min else 'ge', b_lose)
+
+
 def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None):
     """Canonicalize inequality/equality branch guards onto exact base-unit normal forms."""
     op_raw = test.get('op')
@@ -183,6 +234,13 @@ def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None)
                     'dimension': dim,
                     'guard_key': gkey,
                 }
+        elif not left_is_c and not right_is_c:
+            l_dim, l_known = _expr_dimension(left, bindings, registry)
+            r_dim, r_known = _expr_dimension(right, bindings, registry)
+            if not (l_known and r_known) or l_dim == r_dim:
+                b_left = _convert_bound_to_base(bound_fn(left), registry)
+                b_right = _convert_bound_to_base(bound_fn(right), registry)
+                return _canonical_pair_guard(b_left, eff_op, b_right), None
     elif op_raw in EQ_NEGATED and len(args) == 2:
         eff_op = op_raw if truth else EQ_NEGATED[op_raw]
         bound_args = sorted([_convert_bound_to_base(bound_fn(a), registry) for a in args], key=canonical)
@@ -250,19 +308,30 @@ def specialize(expr, step, refs, bindings, producers, facts, registry):
             if witness:
                 evidence['corroboration'] = witness
             else:
-                gkey, norm_bound = normalize_guard_condition(
-                    test, choice['truth'], bound, registry, bindings=bindings
+                ext_key = _pure_extremum_guard(
+                    node, choice['truth'], bound, registry, bindings=bindings
                 )
-                evidence['guard_key'] = gkey
-                if norm_bound is not None:
-                    evidence['normalized_bound'] = norm_bound
+                if ext_key is not None:
+                    evidence['guard_key'] = ext_key
+                else:
+                    gkey, norm_bound = normalize_guard_condition(
+                        test, choice['truth'], bound, registry, bindings=bindings
+                    )
+                    evidence['guard_key'] = gkey
+                    if norm_bound is not None:
+                        evidence['normalized_bound'] = norm_bound
             checks.append(evidence)
             return visit(node['args'][index])
         args = [visit(a) for a in node['args']]
         numbers = [rational(Fraction(x)) for x in choice['operands']]
         if len(numbers)!=len(args) or index!=numbers.index((min if op=='min' else max)(numbers)):
             raise ValueError('Inconsistent extremum trace')
-        evidence['guard_key'] = digest([op,[bound(a) for a in args],index])
+        if len(args) == 2:
+            b_win = _convert_bound_to_base(bound(args[index]), registry)
+            b_lose = _convert_bound_to_base(bound(args[1 - index]), registry)
+            evidence['guard_key'] = _canonical_pair_guard(b_win, 'le' if op == 'min' else 'ge', b_lose)
+        else:
+            evidence['guard_key'] = digest([op,[bound(a) for a in args],index])
         checks.append(evidence)
         return args[index]
 

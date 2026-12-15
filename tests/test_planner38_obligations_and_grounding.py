@@ -889,3 +889,72 @@ def test_unused_source_observation_guard_and_paired_alias_exemption() -> None:
     )
     assert res_inc.verification.payload["derivation_status"] == "incomplete"
     assert not any(i.get("code") == "UNUSED_SOURCE_OBSERVATION" for i in res_inc.verification.payload["issues"])
+
+
+
+def test_min_max_and_conditional_extremum_idioms_normalize_to_equivalent_guards() -> None:
+    """Two-operand min/max and equivalent choose(a < b, a, b) idioms produce equal certificates while keeping discontinuous cutoffs distinct."""
+    from claimlayer.v4.equivalence import certify, equivalent
+    from claimlayer.v4.obligations import REVIEW_PROMPT
+
+    assert "response_kind is abstention" in REVIEW_PROMPT and "is_present" in REVIEW_PROMPT
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    docs = {"d": "Rule: selected weight uses min/max. IBW is 48 kg and actual weight is 58 kg. Cut is 50."}
+
+    def _cert_for(expr: dict, val: float, op_name: str, *, unit: str | None = "kg"):
+        ctx = build_context(docs, f"Result is {val} {unit or ''}".strip() + ".")
+        ctx = bind_objective(ctx, {"question": "Selected?", "value_type": "number"}, "answer", None, "unit_fp")
+        task = capture_task(
+            {"goals": [{"goal_id": "g1", "original_quote": f"Result is {val} {unit or ''}".strip() + ".", "subject": "p", "predicate": "sel", "value": val, "unit": unit}]},
+            ctx,
+            PRODUCER,
+            unit_registry=PHYSICAL_UNITS,
+        )
+        prem = build_premises(
+            [
+                {"claim_id": "p_ibw", "kind": "literal", "document_id": "d", "quote": "IBW is 48 kg", "entity": "p", "event": "IBW", "concept": "ibw", "predicate": "ibw", "value": 48, "unit": "kg"},
+                {"claim_id": "p_wt", "kind": "literal", "document_id": "d", "quote": "actual weight is 58 kg", "entity": "p", "event": "weight", "concept": "wt", "predicate": "wt", "value": 58, "unit": "kg"},
+                {"claim_id": "p_rule", "kind": "quote", "document_id": "d", "quote": "Rule: selected weight uses min/max."},
+            ],
+            ctx,
+            task,
+            profile,
+            PRODUCER,
+        )
+        plan = capture_plan(
+            {
+                "proposed_operations": [{"name": op_name, "inputs": ["a", "b"], "output_type": "number", "output_unit": unit, "expression": expr}],
+                "plans": [{"goal_id": "g1", "conclusion_id": "c1", "missing_premises": [], "steps": [{"step_id": "s1", "operation": op_name, "premises": ["p_ibw", "p_wt"], "rule_sources": ["p_rule"], "applicability": [], "conclusion_id": "c1", "parameters": {}, "output": {"subject": "p", "predicate": "sel", "revision": "source", "scope": {}, "conditions": []}}]}],
+            },
+            task,
+            prem,
+            PRODUCER,
+        )
+        vp = verify_derivation(ctx, task, prem, plan, profile=profile).payload
+        certify(vp, plan.payload, PHYSICAL_UNITS)
+        return vp["goals"][0]["operation_certificate"]
+
+    # 1. All 2-operand min variants must be mutually equivalent
+    c_min = _cert_for({"op": "min", "args": [{"input": "a"}, {"input": "b"}]}, 48, "op_min")
+    c_if_lt = _cert_for({"op": "if", "args": [{"op": "lt", "args": [{"input": "a"}, {"input": "b"}]}, {"input": "a"}, {"input": "b"}]}, 48, "op_if_lt")
+    c_if_le = _cert_for({"op": "if", "args": [{"op": "le", "args": [{"input": "a"}, {"input": "b"}]}, {"input": "a"}, {"input": "b"}]}, 48, "op_if_le")
+    c_if_gt_sw = _cert_for({"op": "if", "args": [{"op": "gt", "args": [{"input": "b"}, {"input": "a"}]}, {"input": "a"}, {"input": "b"}]}, 48, "op_if_gt_sw")
+    assert equivalent(c_min, c_if_lt) is True
+    assert equivalent(c_min, c_if_le) is True
+    assert equivalent(c_min, c_if_gt_sw) is True
+
+    # 2. All 2-operand max variants must be mutually equivalent
+    c_max = _cert_for({"op": "max", "args": [{"input": "a"}, {"input": "b"}]}, 58, "op_max")
+    c_max_gt = _cert_for({"op": "if", "args": [{"op": "gt", "args": [{"input": "a"}, {"input": "b"}]}, {"input": "a"}, {"input": "b"}]}, 58, "op_max_gt")
+    c_max_ge = _cert_for({"op": "if", "args": [{"op": "ge", "args": [{"input": "a"}, {"input": "b"}]}, {"input": "a"}, {"input": "b"}]}, 58, "op_max_ge")
+    assert equivalent(c_max, c_max_gt) is True
+    assert equivalent(c_max, c_max_ge) is True
+    assert equivalent(c_min, c_max) is False
+
+    # 3. Discontinuous step function: strict < vs <= stay NOT equivalent, symmetric a < b vs b > a match
+    c_disc_lt = _cert_for({"op": "if", "args": [{"op": "lt", "args": [{"input": "a"}, {"input": "b"}]}, {"const": 100}, {"const": 200}]}, 100, "op_d_lt", unit=None)
+    c_disc_le = _cert_for({"op": "if", "args": [{"op": "le", "args": [{"input": "a"}, {"input": "b"}]}, {"const": 100}, {"const": 200}]}, 100, "op_d_le", unit=None)
+    c_disc_gt_sym = _cert_for({"op": "if", "args": [{"op": "gt", "args": [{"input": "b"}, {"input": "a"}]}, {"const": 100}, {"const": 200}]}, 100, "op_d_gt", unit=None)
+    assert equivalent(c_disc_lt, c_disc_le) is False
+    assert equivalent(c_disc_lt, c_disc_gt_sym) is True

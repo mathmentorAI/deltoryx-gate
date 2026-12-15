@@ -29,6 +29,7 @@ deltoryx-gate verify-claim --source 'doc_1=Today is Friday and we met two days e
 - [Contract & Integration API](docs/gate_layers_api.md): Python API, HTTP service schema, CLI flags (`verify-claim`, `check-capacity`, `doctor`), and `ActionPolicy` examples.
 - [Development Priorities](docs/future_work.md): Roadmap and known model/API envelope profiles.
 
-## Platform Server & Off-Surface Hooks
+## Platform Server, Live Evaluation & Off-Surface Hooks
 
 - [Deltoryx Platform Repository](https://github.com/mathmentorAI/deltoryx-platform-v1): Hosts the FastAPI HTTP service (`api/main.py` with `/api/v1/v4/claims/verify`, `/api/v1/v4/capacity/check`, `/api/v1/v4/config`) and the off-surface `google-research/harness2` `Stop` hook adapter (`integrations/harness2/stop_gate.py`).
+- [MedCalc-Bench v1.2 80-Case Held-Out Evaluation](https://github.com/mathmentorAI/deltoryx-platform-v1/blob/main/docs/medcalc-bench-evaluation.md): Controlled live LLM comparison on 80 unseen cases (`a8f7bee` / `57cae52`, `gate-layers-planner-38` — `76/80` Arm C / `76/77` source-complete, `20/20` safety controls, `56/80` vs `38/80` Arm B/A).

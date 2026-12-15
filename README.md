@@ -20,13 +20,25 @@ When two consecutive verifications refute the same answer and reproduce the same
 
 - **Layer 2 (`task_interpretation.py`)**: captures structured goals and computes mechanical `claim_coverage`, treating pure location spans already represented in `goal.scope` as covered.
 - **Layer 3 (`premise_grounding.py`)**: separates `quote`, `diff_presence`, `literal`, and `interpreted`, enforces own-document provenance, supports coordinated multi-value clauses under a single document subject while strictly rejecting competing entities, and propagates colon-terminated block headers (`event_source_overlap`).
-- **Layer 4 (`plan_synthesis.py`, `intermediate.py`, `orchestration.py`)**: compiles named proofs with `gate-layers-planner-38` in single or decomposed synthesis, actionable `choose(...)` diagnostics, and surgical repair context (`symbols`, `previous_proposal`, `referenced_symbols`) without bypassing review vetoes.
-- **Layer 5 (`verification_core.py`, `branch_proof.py`, `equivalence.py`, `confidence.py`)**: recomputes derivations with exact `Decimal` arithmetic, normalizes complementary branch guards and eliminates implied bounds (`exact-expression-3`), traces multi-conversion sub-span citations, rejects orphaned selector observations on valid proofs (`UNUSED_SOURCE_OBSERVATION`), supports annualized currency compatibility (`annual_period_currency_unit_assumed`), and produces `[0, 1]` formal bounds + optional 95% Wilson calibration.
+- **Layer 4 (`plan_synthesis.py`, `intermediate.py`, `orchestration.py`)**: compiles named proofs with `gate-layers-planner-38` in single or decomposed synthesis, supports guarded dimensionless scalar helpers + step-scoped formula diagnostics (`intermediate.py`), and provides surgical repair context (`symbols`, `previous_proposal`, `referenced_symbols`) without bypassing review vetoes.
+- **Layer 5 (`verification_core.py`, `branch_proof.py`, `equivalence.py`, `confidence.py`, `continuity.py`)**: recomputes derivations with exact `Decimal` arithmetic, normalizes complementary branch guards and 2-operand `min`/`max` idioms while pruning untaken `choose(...)` arms from `exact-expression-3` and `active_leaves`, traces multi-conversion sub-span citations, rejects orphaned selector observations on valid proofs (`UNUSED_SOURCE_OBSERVATION`), supports annualized currency compatibility (`annual_period_currency_unit_assumed`), and produces `[0, 1]` formal bounds + optional 95% Wilson calibration.
 - **Capacity Envelope Advisor & Fail-Fast BYOK UX (`capacity.py`, `doctor.py`, `orchestration.py`, `decision_policy.py`)**:
   - `assess_capacity_envelope` checks corpus size, `max_source_chars`, `max_tokens`, timeouts, concurrency, and `reasoning_effort` before spending LLM calls.
   - `enforce_capacity=True` (default) fails fast on `insufficient` capacity with zero LLM calls (`trace.status="capacity_blocked"`, explicit remediation steps), overrideable via `--allow-degraded-capacity` / `enforce_capacity=False`.
   - Runtime output truncation (`finish_reason == "length"`) stops retries early and escalates under `escalation_category="capacity_limit"`.
   - Every receipt includes a plain-language `decision.payload["human_summary"]` and `capacity_advisory` list.
+
+## Verified Live Benchmark Example (MedCalc-Bench v1.2 — 80 Unseen Cases)
+
+Live evaluation on 4 non-overlapping 20-case batches (`60` solvable + `20` missing-parameter safety controls across 8 clinical calculators; code `a8f7bee` / `57cae52`, prompt `gate-layers-planner-38`, `unit_profile="physical"`, solver `nvidia/nemotron-3.5-lightning-30b-a3b`, planner `gemini-3.8-flash`):
+
+| Setup | Total (80) | Solvable (60) | Safety Controls (20) | Result Summary |
+| :--- | :---: | :---: | :---: | :--- |
+| **Arm A (30B Baseline Solo)** | `38/80` (`47.5%`) | `22/60` (`36.7%`) | `16/20` (`80.0%`) | `0/12` on Cockcroft-Gault CrCl; hallucinated `4` answers on missing data |
+| **Arm B (30B + Gate Barrier, 1 repair)** | `56/80` (`70.0%`) | `36/60` (`60.0%`) | **`20/20` (`100%`)** | `53` blocks issued, `21` repaired to pass (`+22.5 pp`), `3` regressions |
+| **Arm C (Gate Independent Resolution)** | **`76/80` (`95.0%`)** | `56/60` (`93.3%`) | **`20/20` (`100%`)** | **`76/77` (`98.7%`)** when source notes and protocol include all molar constants |
+
+The 4 non-passing Arm C cases were 3 expected `insufficient_evidence` abstentions (`solvable_3`, `388`, `114` missing substance-specific `μmol/L` / `mmol/L` ↔ `mg/dL` conversion factors in sources) and 1 held publication (`solvable_18`, exact value `6.0748 mL/min` in both passes, held on unlinked witness obligations). See the [full 80-case MedCalc-Bench evaluation report](https://github.com/mathmentorAI/deltoryx-platform-v1/blob/main/docs/medcalc-bench-evaluation.md).
 
 ## Installation & CLI
 

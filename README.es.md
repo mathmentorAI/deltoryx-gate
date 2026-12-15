@@ -20,13 +20,25 @@ Cuando dos verificaciones consecutivas refutan la misma respuesta y reproducen l
 
 - **Capa 2 (`task_interpretation.py`)**: captura objetivos estructurados y calcula `claim_coverage` mecánico, considerando cubiertos los tramos de ubicación pura ya representados en `goal.scope`.
 - **Capa 3 (`premise_grounding.py`)**: distingue `quote`, `diff_presence`, `literal` e `interpreted`, aplica procedencia propia del documento, admite cláusulas con múltiples valores coordinados bajo un mismo sujeto documental rechazando entidades competidoras y propaga encabezados de bloque terminados en dos puntos (`event_source_overlap`).
-- **Capa 4 (`plan_synthesis.py`, `intermediate.py`, `orchestration.py`)**: compila pruebas con nombres mediante `gate-layers-planner-38` en una o dos etapas, ofrece diagnósticos accionables con `choose(...)` y conserva contexto quirúrgico de reparación (`symbols`, `previous_proposal`, `referenced_symbols`) sin debilitar el veto de revisión semántica.
-- **Capa 5 (`verification_core.py`, `branch_proof.py`, `equivalence.py`, `confidence.py`)**: recalcula derivaciones con aritmética exacta `Decimal`, normaliza guardas de rama complementarias y reduce cotas implicadas (`exact-expression-3`), traza citas por sub-tramo en tablas multi-conversión, rechaza selectores huérfanos en pruebas válidas (`UNUSED_SOURCE_OBSERVATION`), admite compatibilidad dimensional anualizada (`annual_period_currency_unit_assumed`) y calcula cotas formales `[0, 1]` más calibración Wilson 95 % opcional.
+- **Capa 4 (`plan_synthesis.py`, `intermediate.py`, `orchestration.py`)**: compila pruebas con nombres mediante `gate-layers-planner-38` en una o dos etapas, admite constantes auxiliares adimensionales/condicionadas con diagnósticos por paso (`intermediate.py`) y conserva contexto quirúrgico de reparación (`symbols`, `previous_proposal`, `referenced_symbols`) sin debilitar el veto de revisión semántica.
+- **Capa 5 (`verification_core.py`, `branch_proof.py`, `equivalence.py`, `confidence.py`, `continuity.py`)**: recalcula derivaciones con aritmética exacta `Decimal`, normaliza guardas de rama complementarias e idiomatismos `min`/`max` podando ramas `choose(...)` no ejecutadas en `exact-expression-3` y `active_leaves`, traza citas por sub-tramo en tablas multi-conversión, rechaza selectores huérfanos en pruebas válidas (`UNUSED_SOURCE_OBSERVATION`), admite compatibilidad dimensional anualizada (`annual_period_currency_unit_assumed`) y calcula cotas formales `[0, 1]` más calibración Wilson 95 % opcional.
 - **Asesor de capacidad y UX *fail-fast* BYOK (`capacity.py`, `doctor.py`, `orchestration.py`, `decision_policy.py`)**:
   - `assess_capacity_envelope` evalúa volumen del corpus, `max_source_chars`, `max_tokens`, timeouts, concurrencia y `reasoning_effort` antes de gastar llamadas al modelo.
   - `enforce_capacity=True` (predeterminado) detiene la ejecución de inmediato ante capacidad `insufficient` con cero llamadas a la LLM (`trace.status="capacity_blocked"` y guía de remediación explícita), anulable con `--allow-degraded-capacity` / `enforce_capacity=False`.
   - Un truncamiento de salida en ejecución (`finish_reason == "length"`) interrumpe los reintentos y escala bajo `escalation_category="capacity_limit"`.
   - Cada recibo incluye `decision.payload["human_summary"]` en lenguaje claro y `capacity_advisory`.
+
+## Ejemplo verificado en vivo (MedCalc-Bench v1.2 — 80 casos inéditos)
+
+Evaluación sobre 4 tandas independientes de 20 casos (`60` resolubles + `20` controles de seguridad con un parámetro eliminado, sobre 8 calculadoras clínicas; código `a8f7bee` / `57cae52`, prompt `gate-layers-planner-38`, `unit_profile="physical"`, solver `nvidia/nemotron-3.5-lightning-30b-a3b`, planner `gemini-3.8-flash`):
+
+| Configuración | Total (80) | Resolubles (60) | Controles (20) | Resumen observado |
+| :--- | :---: | :---: | :---: | :--- |
+| **Brazo A (30B solo)** | `38/80` (`47,5 %`) | `22/60` (`36,7 %`) | `16/20` (`80,0 %`) | `0/12` en CrCl (Cockcroft-Gault); alucinó `4` respuestas sin datos completos |
+| **Brazo B (30B + Gate, 1 reparación)** | `56/80` (`70,0 %`) | `36/60` (`60,0 %`) | **`20/20` (`100 %`)** | `53` bloqueos, `21` reparados a PASS (`+22,5` pp), `3` regresiones |
+| **Brazo C (Gate autónomo verificado)** | **`76/80` (`95,0 %`)** | `56/60` (`93,3 %`) | **`20/20` (`100 %`)** | **`76/77` (`98,7 %`)** cuando la nota y el protocolo incluyen los factores molares |
+
+Los 4 casos no pasados en Brazo C fueron 3 abstenciones correctas por falta de factor molar químico en fuentes (`solvable_3`, `388`, `114` en `μmol/L`/`mmol/L` ↔ `mg/dL`) y 1 retención limpia de publicación (`solvable_18`, cálculo exacto `6,0748 mL/min` en ambas pasadas retenido por enlaces abiertos entre pasadas). Consulta el [informe completo de los 80 casos (inglés)](https://github.com/mathmentorAI/deltoryx-platform-v1/blob/main/docs/medcalc-bench-evaluation.md).
 
 ## Instalación y CLI
 

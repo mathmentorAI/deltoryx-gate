@@ -4,9 +4,14 @@ Work continues exclusively on the [six-layer architecture](gate_layers_architect
 
 ## Conditional proofs after planner 38
 
-Keep one semantic identity for each scoped observation across compilation, verification, repair and reproduction. Extend the existing equivalence mechanism for complementary inequalities and implied bounds on the same quantity. Preserve strict endpoints, units, entity, event and denominator constraints. Verify that distinct quantities with equal readings remain distinct.
+Implemented in `claim-layer` commit `113395a`:
 
-Track citation coverage separately when several registered conversions share a source passage. Require evidence for each factor. Exercise rounded selectors with fresh model calls on both sides of a boundary and record whether corroboration actually ran. See [conditional certificates](gate_layers_architecture.md#planner-38-conditional-certificates).
+- Normalized complementary inequality guards onto base-unit rational forms and eliminated strictly implied redundant bounds within `branch_proof.py` and `equivalence.py` while preserving strict endpoints, denominator `nonzero` obligations, and original `decisions` traces.
+- Traced multi-conversion passages (`cited_ratios(..., standalone=True)`, `registry_citation`, `bind_objective`) so each executed `unit_conversion` links to its verified equality sub-span while rejecting mixed prose or conditions.
+- Updated `premise_grounding.py` to preserve coordinated multi-value lists under a single document subject while strictly rejecting competing named entities (`ENTITY_VALUE_CLAUSE_MISMATCH`).
+- Added deterministic `UNUSED_SOURCE_OBSERVATION` enforcement in `verification_core.py` for orphaned selector observations on valid proofs and surgical repair context (`symbols`, `previous_proposal`, `referenced_symbols`) in `orchestration.py` while keeping `validation_state` review vetoes intact.
+
+Remaining open in this track: exercise contextual rounding-interval corroboration (`branch_proof.corroboration`, [conditional certificates](gate_layers_architecture.md#planner-38-conditional-certificates)) under live LLM calls where the planner computes the selector rather than citing a reported mean directly.
 
 ## Other priorities
 

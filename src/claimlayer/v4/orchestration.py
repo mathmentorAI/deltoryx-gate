@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from copy import deepcopy
 import json
+import re
 import time
 from typing import Any
 from ..semantic.models import canonical, digest
@@ -27,6 +28,37 @@ from .capacity import assess_capacity_envelope, diagnose_runtime_capacity, forma
 from ._formal_utils import _resolve_derivation_profile
 from .operations import DEFAULT_OPERATION_CATALOG
 from .count_definitions import count_definition_registry
+
+
+_SYMBOL_TOKEN_RE = re.compile(r'\b(?:p\d+|s\d+_\d+|c\d+_\d+)\b')
+
+
+def _reverse_symbols(compilation):
+    """Map Gate-generated premise/step/conclusion IDs back to the planner's symbolic names."""
+    if not isinstance(compilation, dict):
+        return {}
+    mapping = {}
+    for name, pid in (compilation.get('facts') or {}).items():
+        if isinstance(pid, str) and isinstance(name, str):
+            mapping[pid] = name
+    for goal_data in (compilation.get('goals') or {}).values():
+        if not isinstance(goal_data, dict):
+            continue
+        for key in ('steps', 'conclusions'):
+            for name, gid in (goal_data.get(key) or {}).items():
+                if isinstance(gid, str) and isinstance(name, str):
+                    mapping[gid] = name
+    return mapping
+
+
+def _latest_proposal_draft(traces):
+    """Return the most recent dict proposal from prior traces without promoting it to verified state."""
+    for entry in reversed(traces or ()):
+        for key in ('effective_proposal', 'merged_proposal', 'normalized_proposal', 'raw_proposal'):
+            candidate = entry.get(key)
+            if isinstance(candidate, dict):
+                return candidate
+    return None
 
 
 def _repair_feedback(issues):
@@ -196,6 +228,17 @@ class ClaimVerifier:
             if attempt>1 and isinstance(active_planner,ClaimDerivationPlanner):
                 if not isinstance(repair_input,dict):
                     repair_input=dict(issues=repair_input,allow_patch=False)
+                if 'symbols' not in repair_input and traces and traces[-1].get('compilation'):
+                    repair_input['symbols'] = traces[-1].get('compilation', {})
+                if not fresh_escalation and not (traces and traces[-1].get('repeated_defect')):
+                    draft = _latest_proposal_draft(traces)
+                    if draft is not None and len(json.dumps(draft, ensure_ascii=False)) <= 32768:
+                        repair_input['previous_proposal'] = deepcopy(draft)
+                        repair_input['previous_proposal_note'] = (
+                            'Untrusted prior draft for surgical repair only; nothing in it is verified. '
+                            'Fix the reported issues while preserving valid logic and connected steps, '
+                            'and return a complete fresh proof.'
+                        )
                 repair_input.update(concept_registry=public_registry(concepts),
                                     pending_checks=pending, required_links=required)
             call=active_planner.plan(context=bundle,catalog=self.catalog,domain_profile=profile,
@@ -374,11 +417,22 @@ class ClaimVerifier:
                             repair_owner='infrastructure' if infrastructure else 'planning',
                             required_change='Return a complete proposal for a fresh review.'))
                     else:
+                        id_to_name = _reverse_symbols(event.get('compilation') or {}) if named else {}
                         for finding in findings:
+                            sym_extra = {}
+                            if id_to_name:
+                                tokens = set(_SYMBOL_TOKEN_RE.findall(str(finding.get('description') or '')))
+                                field_id = finding.get('field')
+                                if isinstance(field_id, str) and field_id in id_to_name:
+                                    sym_extra['affected_symbol'] = id_to_name[field_id]
+                                    tokens.add(field_id)
+                                matched = {tok: id_to_name[tok] for tok in sorted(tokens) if tok in id_to_name}
+                                if matched:
+                                    sym_extra['referenced_symbols'] = matched
                             issues.append(problem('SEMANTIC_REVIEW_CONCERN',finding['description'],
                                 stage='interpretation',detected_by='semantic_review',repair_owner='planning',
                                 field=finding['field'],kind=finding['kind'],
-                                document_id=finding['document_id'],quote=finding['quote'],required_change=finding['description']))
+                                document_id=finding['document_id'],quote=finding['quote'],required_change=finding['description'],**sym_extra))
                     needs_repair=bool(findings) or findings is None
                     vp['semantic_review']='failed' if findings is None else 'flagged' if findings else 'no_objection'
                     vp['review_findings']=findings

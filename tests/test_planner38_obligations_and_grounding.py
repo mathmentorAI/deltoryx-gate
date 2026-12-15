@@ -484,3 +484,251 @@ def test_contextual_rounding_interval_corroboration_positive_and_boundary() -> N
     # Boundary case: integer 12 m has rounding interval [11.5, 12.5], touching/crossing >= 12 m -> refuses corroboration
     res_boundary = _run_corroboration(12, 12.3)
     assert res_boundary is None
+
+
+
+def test_repair_feedback_preserves_untrusted_draft_and_symbol_map_without_weakening_veto() -> None:
+    """Flagged semantic reviews stay unpromoted (validated=None) while giving symbolic reverse mappings and prior draft."""
+    from claimlayer.v4.orchestration import ClaimVerifier
+    from claimlayer.v4.repair import validation_state
+
+    docs = {
+        "note": "Patient weight is 48 kg and factor is 2. Patient sex is female.",
+        "rule": "Rule: coefficient 1.0 when female; result = weight * factor.",
+    }
+    seen_feedbacks: list[dict] = []
+
+    class ReviewThenRepairModel:
+        identity = {"provider": "test", "model": "mock-planner"}
+
+        def __init__(self) -> None:
+            self.synth_calls = 0
+
+        def complete(self, system, payload, *, response_format=None):
+            if "claim" not in payload and "questions" in payload:
+                # Sorted facts: base_fact->p1, factor_fact->p2, rule_quote->p3, sex_fact->p4
+                issues = (
+                    [
+                        {
+                            "kind": "missing_selector",
+                            "field": "s1_1",
+                            "document_id": "rule",
+                            "quote": "Rule: coefficient 1.0 when female; result = weight * factor.",
+                            "description": "Step s1_1 relies on female rule without linking p4 selector.",
+                        }
+                    ]
+                    if self.synth_calls == 1
+                    else []
+                )
+                return {"output": {"issues": issues}, "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}}
+
+            self.synth_calls += 1
+            if payload.get("repair_feedback") is not None:
+                seen_feedbacks.append(payload["repair_feedback"])
+
+            app = [] if self.synth_calls == 1 else [{"fact": "sex_fact", "operator": "eq", "value": "female", "unit": None}]
+            return {
+                "output": {
+                    "facts": [
+                        {
+                            "name": "base_fact", "kind": "literal", "document_id": "note",
+                            "quote": "Patient weight is 48 kg", "entity": "Patient", "event": "weight",
+                            "concept": "weight", "predicate": "weight", "value": 48, "unit": "kg",
+                        },
+                        {
+                            "name": "factor_fact", "kind": "literal", "document_id": "note",
+                            "quote": "factor is 2.", "entity": "Patient", "event": "factor",
+                            "concept": "factor", "predicate": "factor", "value": 2, "unit": None,
+                        },
+                        {
+                            "name": "rule_quote", "kind": "quote", "document_id": "rule",
+                            "quote": "Rule: coefficient 1.0 when female; result = weight * factor.",
+                        },
+                        {
+                            "name": "sex_fact", "kind": "literal", "document_id": "note",
+                            "quote": "Patient sex is female.", "entity": "Patient", "event": "sex",
+                            "concept": "sex", "predicate": "sex", "value": "female", "unit": None,
+                        },
+                    ],
+                    "goals": [
+                        {
+                            "original_quote": "Result is 96 kg.",
+                            "kind": "fact",
+                            "subject": "Patient",
+                            "predicate": "res",
+                            "concept": "res",
+                            "value": 96,
+                            "unit": "kg",
+                            "polarity": 1,
+                            "revision": "source",
+                            "scope": {},
+                            "conditions": [],
+                            "direct": None,
+                            "steps": [
+                                {
+                                    "name": "calc_res",
+                                    "formula": "base_fact * factor_fact",
+                                    "unit": "kg",
+                                    "rule_sources": ["rule_quote"],
+                                    "applicability": app,
+                                }
+                            ],
+                            "missing": [],
+                        }
+                    ],
+                    "assumptions": [],
+                    "ambiguities": [],
+                    "reinterpretation": False,
+                },
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            }
+
+    res = ClaimVerifier(model=ReviewThenRepairModel(), max_retries=1, unit_profile="physical", structured_output=False).verify(
+        docs, "Result is 96 kg."
+    )
+    assert res.verification.payload["derivation_status"] == "valid"
+    att1 = res.trace["attempts"][0]
+    assert att1["status"] == "rejected"
+    assert validation_state(att1)["validated"] is None
+
+    assert len(seen_feedbacks) == 1
+    fb = seen_feedbacks[0]
+    assert "previous_proposal" in fb
+    assert "previous_proposal_note" in fb
+    assert fb["symbols"]["goals"]["g1"]["steps"]["calc_res"] == "s1_1"
+    review_issue = next(i for i in fb["issues"] if i.get("code") == "SEMANTIC_REVIEW_CONCERN")
+    assert review_issue["affected_symbol"] == "calc_res"
+    assert review_issue["referenced_symbols"] == {"p4": "sex_fact", "s1_1": "calc_res"}
+
+
+def test_previous_proposal_omitted_on_repeated_defect_and_fresh_escalation() -> None:
+    """Surgical previous_proposal is withheld when forcing a clean rebuild (repeated_defect or fresh_escalation)."""
+    from claimlayer.v4.orchestration import ClaimVerifier
+
+    docs = {"note": "Patient age is 48 years."}
+    seen: list[tuple[str, dict]] = []
+
+    class RepeatBadModel:
+        identity = {"provider": "test", "model": "fast"}
+
+        def complete(self, system, payload, *, response_format=None):
+            if payload.get("repair_feedback") is not None:
+                seen.append(("fast", payload["repair_feedback"]))
+            return {
+                "output": {
+                    "facts": [{"name": "a", "kind": "literal", "document_id": "note", "quote": "Patient age is 48 years", "entity": "p", "concept": "age", "value": 99, "unit": "years"}],
+                    "goals": [{"original_quote": "Age is 48 years.", "subject": "p", "predicate": "age", "concept": "age", "value": 48, "unit": "years", "direct": "a", "steps": [], "missing": []}],
+                    "assumptions": [],
+                    "ambiguities": [],
+                    "reinterpretation": False,
+                },
+                "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
+            }
+
+    class RescueFreshModel:
+        identity = {"provider": "test", "model": "repair"}
+
+        def complete(self, system, payload, *, response_format=None):
+            if "claim" not in payload and "questions" in payload:
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+            if payload.get("repair_feedback") is not None:
+                seen.append(("fresh_repair", payload["repair_feedback"]))
+            return {
+                "output": {
+                    "facts": [{"name": "a", "kind": "literal", "document_id": "note", "quote": "Patient age is 48 years", "entity": "p", "event": "age", "concept": "age", "value": 48, "unit": "years"}],
+                    "goals": [{"original_quote": "Age is 48 years.", "subject": "p", "predicate": "age", "concept": "age", "event": "age", "value": 48, "unit": "years", "requested_unit": "years", "direct": "a", "steps": [], "missing": []}],
+                    "assumptions": [],
+                    "ambiguities": [],
+                    "reinterpretation": False,
+                },
+                "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
+            }
+
+    # 1. Repeated identical defect on retry -> attempt 3 omits previous_proposal
+    ClaimVerifier(model=RepeatBadModel(), max_retries=2, unit_profile="physical", structured_output=False).verify(docs, "Age is 48 years.")
+    assert "previous_proposal" in seen[0][1]
+    assert "previous_proposal" not in seen[1][1]
+
+    seen.clear()
+
+    # 2. Fresh task escalation -> omits previous_proposal
+    res_fresh = ClaimVerifier(
+        model=RepeatBadModel(),
+        repair_model=RescueFreshModel(),
+        allow_fresh_task_on_escalation=True,
+        max_retries=1,
+        unit_profile="physical",
+        structured_output=False,
+    ).verify(docs, "Age is 48 years.")
+    assert res_fresh.verification.payload["derivation_status"] == "valid"
+    assert "previous_proposal" not in seen[0][1]
+
+
+def test_actionable_diagnostics_for_constant_guarded_formula_and_disconnected_sinks() -> None:
+    """compile_named surfaces explicit choose(...) repair guidance instead of cryptic generic errors."""
+    from claimlayer.v4.contracts import ContractError
+    from claimlayer.v4.intermediate import compile_named
+
+    context = {
+        "original_claim": "Value is 200 EUR.",
+        "sources": [{"document": {"document_id": "d", "text": "Mean is 13 m. Rule: >= 12 m -> 200 EUR."}, "revision": "r1"}],
+    }
+
+    # Case A: constant formula carrying applicability guard
+    with pytest.raises(ContractError) as exc_const:
+        compile_named(
+            {
+                "facts": [
+                    {"name": "mean_len", "kind": "literal", "document_id": "d", "quote": "Mean is 13 m.", "entity": "B", "concept": "len", "value": 13, "unit": "m"},
+                    {"name": "r", "kind": "quote", "document_id": "d", "quote": "Rule: >= 12 m -> 200 EUR."},
+                ],
+                "goals": [
+                    {
+                        "subject": "B",
+                        "predicate": "val",
+                        "concept": "val",
+                        "value": 200,
+                        "unit": "EUR",
+                        "steps": [
+                            {
+                                "name": "allowance",
+                                "formula": "qty(200, 'EUR')",
+                                "unit": "EUR",
+                                "rule_sources": ["r"],
+                                "applicability": [{"fact": "mean_len", "operator": "ge", "value": 12, "unit": "m"}],
+                            }
+                        ],
+                    }
+                ],
+            },
+            context,
+        )
+    assert "choose(condition, yes, no)" in str(exc_const.value)
+
+    # Case B: disconnected final sinks ['bmi', 'crcl']
+    with pytest.raises(ContractError) as exc_sinks:
+        compile_named(
+            {
+                "facts": [
+                    {"name": "w", "kind": "literal", "document_id": "d", "quote": "Mean is 13 m.", "entity": "B", "concept": "w", "value": 13, "unit": "m"},
+                    {"name": "r", "kind": "quote", "document_id": "d", "quote": "Rule: >= 12 m -> 200 EUR."},
+                ],
+                "goals": [
+                    {
+                        "subject": "B",
+                        "predicate": "val",
+                        "concept": "val",
+                        "value": 200,
+                        "unit": "EUR",
+                        "steps": [
+                            {"name": "bmi", "formula": "w + qty(1, 'm')", "unit": "m", "rule_sources": ["r"]},
+                            {"name": "crcl", "formula": "w * qty(2, '1')", "unit": "m", "rule_sources": ["r"]},
+                        ],
+                    }
+                ],
+            },
+            context,
+        )
+    msg = str(exc_sinks.value)
+    assert "['bmi', 'crcl']" in msg
+    assert "choose(...)" in msg

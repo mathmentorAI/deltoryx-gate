@@ -50,7 +50,11 @@ def dependency_order(edges):
         fail(f'Cyclic dependencies {exc.args[1]}')
     sinks = edges.keys() - set().union(*edges.values())
     if len(sinks) != 1:
-        fail(f'Expected one final step, found {sorted(sinks)}. Connect or remove unused steps.')
+        fail(
+            f'Expected one final step, found {sorted(sinks)}. '
+            'Connect every intermediate step to the final calculation (for example via choose(...) '
+            'for a computed branch selector) or remove unused steps.'
+        )
     return order
 
 
@@ -143,6 +147,12 @@ def bind_quantities(steps):
         if args:
             continue
         allowed = {'name','formula','unit','rule_sources','assumptions','applicability','args','parameters','output','operation'}
+        if step.get('applicability'):
+            fail(
+                f'{key}: a constant formula cannot carry applicability guards; '
+                'encode the branch inside the formula with choose(condition, yes, no) '
+                'referencing the selector fact, or cite a literal observation.'
+            )
         if (set(step)-allowed or step.get('unit') != tree['unit']
                 or any(step.get(k) not in (None,[]) for k in ('args','assumptions','applicability'))
                 or step.get('parameters') not in (None,{}) or step.get('output') is not None

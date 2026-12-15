@@ -346,6 +346,18 @@ class ClaimVerifier:
                 vp=verification.payload
                 issues=[*premises.payload['rejected'],*vp['issues'],*[i for g in vp['goals'] for i in g['issues']]]
                 issues=list({canonical(i):i for i in issues}.values())
+                if named and event.get('compilation'):
+                    rev_map = _reverse_symbols(event['compilation'])
+                    enriched = []
+                    for iss in issues:
+                        cids = iss.get('claim_ids')
+                        if isinstance(cids, list) and 'referenced_symbols' not in iss:
+                            refs = {pid: rev_map[pid] for pid in cids if pid in rev_map}
+                            if refs:
+                                enriched.append({**iss, 'referenced_symbols': refs})
+                                continue
+                        enriched.append(iss)
+                    issues = enriched
                 cov=task.payload.get('claim_coverage') or {}
                 if cov.get('uncovered_spans'):
                     issues.append(problem('UNCOVERED_CLAIM_SPANS','Parts of the original claim are not quoted by any goal',

@@ -204,12 +204,42 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
             row['proof']['forward_steps'] = [s['step_id'] for s in row['verified_steps']]
             row['proof']['open_obligations'] = row['missing_premises']
         row['confidence_interval'] = goal_confidence_interval(row)
+    statuses={r['derivation_status'] for r in results}
+    if statuses=={'valid'} and results:
+        used_leaves={pid for r in results for pid in ((r.get('proof') or {}).get('operand_leaves') or [])+((r.get('proof') or {}).get('applicability_leaves') or [])}
+        used_sem={records[pid].get('semantic_id') for pid in used_leaves if pid in records and records[pid].get('semantic_id')}
+        used_spans={(records[pid]['evidence'].get('document_id'),records[pid]['evidence'].get('start'),records[pid]['evidence'].get('end'))
+                    for pid in used_leaves if pid in records and isinstance(records[pid].get('evidence'),dict)}
+        orphan_ids=[]
+        for pid, rec in records.items():
+            if rec.get('kind') not in ('literal','interpreted') or not rec.get('semantic_id'):
+                continue
+            if pid in used_leaves or rec['semantic_id'] in used_sem:
+                continue
+            ev=rec.get('evidence') if isinstance(rec.get('evidence'),dict) else {}
+            if (ev.get('document_id'),ev.get('start'),ev.get('end')) in used_spans:
+                continue
+            orphan_ids.append(pid)
+        if orphan_ids:
+            orphan_issue=bad(
+                'UNUSED_SOURCE_OBSERVATION',
+                'Extracted source observation(s) are not connected to any step operand or applicability selector.',
+                'planning',
+                claim_ids=sorted(orphan_ids),
+                required_change='Connect every extracted selector observation (such as category or sex) to step.applicability on the branch steps that depend on it, or remove unused observations that do not participate in the derivation.',
+            )
+            issues.append(orphan_issue)
+            for row in results:
+                row['issues'].append(orphan_issue)
+                row['derivation_status']='invalid'
+                row['proof_verdict']=proof_verdict(row)
+                row['confidence_interval']=goal_confidence_interval(row)
+            statuses={r['derivation_status'] for r in results}
     ci, empirical_ci, calibrated_prob, cal_status = compute_verification_confidence(
         results,
         claim_coverage=task.payload.get('claim_coverage'),
         calibration=getattr(profile, 'calibration', None),
     )
-    statuses={r['derivation_status'] for r in results}
     aggregate='invalid' if 'invalid' in statuses else 'incomplete' if statuses!={'valid'} else 'valid'
     payload=dict(derivation_status=aggregate,goals=results,issues=issues,measurement_groups=measurements,
                  evidence_checks=list(records.values()),source_issues=list(source_issues.values()),proposed_operations=[o.describe() for o in proposed],

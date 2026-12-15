@@ -526,30 +526,37 @@ def test_repair_feedback_preserves_untrusted_draft_and_symbol_map_without_weaken
             if payload.get("repair_feedback") is not None:
                 seen_feedbacks.append(payload["repair_feedback"])
 
-            app = [] if self.synth_calls == 1 else [{"fact": "sex_fact", "operator": "eq", "value": "female", "unit": None}]
+            # On attempt 1 omit sex_fact so Layer 5 is valid and semantic_review catches missing_selector;
+            # on attempt 2 supply sex_fact + applicability so both Layer 5 and semantic_review pass.
+            facts = [
+                {
+                    "name": "base_fact", "kind": "literal", "document_id": "note",
+                    "quote": "Patient weight is 48 kg", "entity": "Patient", "event": "weight",
+                    "concept": "weight", "predicate": "weight", "value": 48, "unit": "kg",
+                },
+                {
+                    "name": "factor_fact", "kind": "literal", "document_id": "note",
+                    "quote": "factor is 2.", "entity": "Patient", "event": "factor",
+                    "concept": "factor", "predicate": "factor", "value": 2, "unit": None,
+                },
+                {
+                    "name": "rule_quote", "kind": "quote", "document_id": "rule",
+                    "quote": "Rule: coefficient 1.0 when female; result = weight * factor.",
+                },
+            ]
+            app = []
+            if self.synth_calls > 1:
+                facts.append(
+                    {
+                        "name": "sex_fact", "kind": "literal", "document_id": "note",
+                        "quote": "Patient sex is female.", "entity": "Patient", "event": "sex",
+                        "concept": "sex", "predicate": "sex", "value": "female", "unit": None,
+                    }
+                )
+                app = [{"fact": "sex_fact", "operator": "eq", "value": "female", "unit": None}]
             return {
                 "output": {
-                    "facts": [
-                        {
-                            "name": "base_fact", "kind": "literal", "document_id": "note",
-                            "quote": "Patient weight is 48 kg", "entity": "Patient", "event": "weight",
-                            "concept": "weight", "predicate": "weight", "value": 48, "unit": "kg",
-                        },
-                        {
-                            "name": "factor_fact", "kind": "literal", "document_id": "note",
-                            "quote": "factor is 2.", "entity": "Patient", "event": "factor",
-                            "concept": "factor", "predicate": "factor", "value": 2, "unit": None,
-                        },
-                        {
-                            "name": "rule_quote", "kind": "quote", "document_id": "rule",
-                            "quote": "Rule: coefficient 1.0 when female; result = weight * factor.",
-                        },
-                        {
-                            "name": "sex_fact", "kind": "literal", "document_id": "note",
-                            "quote": "Patient sex is female.", "entity": "Patient", "event": "sex",
-                            "concept": "sex", "predicate": "sex", "value": "female", "unit": None,
-                        },
-                    ],
+                    "facts": facts,
                     "goals": [
                         {
                             "original_quote": "Result is 96 kg.",
@@ -598,7 +605,7 @@ def test_repair_feedback_preserves_untrusted_draft_and_symbol_map_without_weaken
     assert fb["symbols"]["goals"]["g1"]["steps"]["calc_res"] == "s1_1"
     review_issue = next(i for i in fb["issues"] if i.get("code") == "SEMANTIC_REVIEW_CONCERN")
     assert review_issue["affected_symbol"] == "calc_res"
-    assert review_issue["referenced_symbols"] == {"p4": "sex_fact", "s1_1": "calc_res"}
+    assert review_issue["referenced_symbols"] == {"s1_1": "calc_res"}
 
 
 def test_previous_proposal_omitted_on_repeated_defect_and_fresh_escalation() -> None:
@@ -732,3 +739,153 @@ def test_actionable_diagnostics_for_constant_guarded_formula_and_disconnected_si
     msg = str(exc_sinks.value)
     assert "['bmi', 'crcl']" in msg
     assert "choose(...)" in msg
+
+
+
+def test_unused_source_observation_guard_and_paired_alias_exemption() -> None:
+    """Layer 5 rejects unused selector observations on valid proofs while allowing paired same-concept or incomplete facts."""
+    from claimlayer.v4.orchestration import ClaimVerifier
+
+    docs = {
+        "note": "Patient weight is 48 kg and factor is 2. Patient sex is man.",
+        "rule": "Rule: coefficient 1.0 when male; result = weight * factor.",
+    }
+    seen_issues: list[list[dict]] = []
+
+    class OrphanThenPairedModel:
+        identity = {"provider": "test", "model": "mock"}
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def complete(self, system, payload, *, response_format=None):
+            if "claim" not in payload and "questions" in payload:
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}}
+            self.calls += 1
+            if payload.get("repair_feedback") is not None:
+                fb = payload["repair_feedback"]
+                seen_issues.append(fb.get("issues", []) if isinstance(fb, dict) else fb)
+
+            facts = [
+                {
+                    "name": "base_fact", "kind": "literal", "document_id": "note",
+                    "quote": "Patient weight is 48 kg", "entity": "Patient", "event": "weight",
+                    "concept": "weight", "predicate": "weight", "value": 48, "unit": "kg",
+                },
+                {
+                    "name": "factor_fact", "kind": "literal", "document_id": "note",
+                    "quote": "factor is 2.", "entity": "Patient", "event": "factor",
+                    "concept": "factor", "predicate": "factor", "value": 2, "unit": None,
+                },
+                {
+                    "name": "rule_quote", "kind": "quote", "document_id": "rule",
+                    "quote": "Rule: coefficient 1.0 when male; result = weight * factor.",
+                },
+                {
+                    "name": "sex_lit", "kind": "literal", "document_id": "note",
+                    "quote": "Patient sex is man.", "entity": "Patient", "event": "sex",
+                    "concept": "biological sex", "predicate": "sex_lit", "value": "man", "unit": None,
+                },
+            ]
+            app = []
+            if self.calls > 1:
+                facts.append(
+                    {
+                        "name": "sex_interp", "kind": "interpreted", "document_id": "note",
+                        "quote": "Patient sex is man.", "entity": "Patient", "event": "sex",
+                        "concept": "biological sex", "predicate": "sex_interp", "value": "male", "unit": None,
+                    }
+                )
+                app = [{"fact": "sex_interp", "operator": "eq", "value": "male", "unit": None}]
+
+            return {
+                "output": {
+                    "facts": facts,
+                    "goals": [
+                        {
+                            "original_quote": "Result is 96 kg.",
+                            "kind": "fact",
+                            "subject": "Patient",
+                            "predicate": "res",
+                            "concept": "res",
+                            "value": 96,
+                            "unit": "kg",
+                            "polarity": 1,
+                            "revision": "source",
+                            "scope": {},
+                            "conditions": [],
+                            "direct": None,
+                            "steps": [
+                                {
+                                    "name": "calc_res",
+                                    "formula": "base_fact * factor_fact",
+                                    "unit": "kg",
+                                    "rule_sources": ["rule_quote"],
+                                    "applicability": app,
+                                }
+                            ],
+                            "missing": [],
+                        }
+                    ],
+                    "assumptions": [],
+                    "ambiguities": [],
+                    "reinterpretation": False,
+                },
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            }
+
+    res = ClaimVerifier(model=OrphanThenPairedModel(), max_retries=1, unit_profile="physical", structured_output=False).verify(
+        docs, "Result is 96 kg."
+    )
+    assert res.verification.payload["derivation_status"] == "valid"
+    assert len(seen_issues) == 1
+    unused = [i for i in seen_issues[0] if i.get("code") == "UNUSED_SOURCE_OBSERVATION"]
+    assert len(unused) == 1
+    assert unused[0]["referenced_symbols"] == {"p4": "sex_lit"}
+
+    # Incomplete derivation leaving extracted facts unused must remain incomplete (never invalidated)
+    class IncompleteUnusedModel:
+        identity = {"provider": "test", "model": "mock"}
+
+        def complete(self, system, payload, *, response_format=None):
+            if "claim" not in payload and "questions" in payload:
+                return {"output": {"issues": []}, "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}}
+            return {
+                "output": {
+                    "facts": [
+                        {
+                            "name": "base_fact", "kind": "literal", "document_id": "note",
+                            "quote": "Patient weight is 48 kg", "entity": "Patient", "event": "weight",
+                            "concept": "weight", "predicate": "weight", "value": 48, "unit": "kg",
+                        }
+                    ],
+                    "goals": [
+                        {
+                            "original_quote": "Result is 96 kg.",
+                            "kind": "fact",
+                            "subject": "Patient",
+                            "predicate": "res",
+                            "concept": "res",
+                            "value": 96,
+                            "unit": "kg",
+                            "polarity": 1,
+                            "revision": "source",
+                            "scope": {},
+                            "conditions": [],
+                            "direct": None,
+                            "steps": [],
+                            "missing": ["missing multiplier"],
+                        }
+                    ],
+                    "assumptions": [],
+                    "ambiguities": [],
+                    "reinterpretation": False,
+                },
+                "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
+            }
+
+    res_inc = ClaimVerifier(model=IncompleteUnusedModel(), max_retries=0, unit_profile="physical", structured_output=False).verify(
+        docs, "Result is 96 kg."
+    )
+    assert res_inc.verification.payload["derivation_status"] == "incomplete"
+    assert not any(i.get("code") == "UNUSED_SOURCE_OBSERVATION" for i in res_inc.verification.payload["issues"])

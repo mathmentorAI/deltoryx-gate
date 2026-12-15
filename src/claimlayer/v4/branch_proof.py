@@ -339,3 +339,34 @@ def specialize(expr, step, refs, bindings, producers, facts, registry):
     if used!=set(recorded):
         raise ValueError('Unsupported decision inside a predicate')
     return selected,checks
+
+
+def branch_dependencies(expr, step, refs, checks):
+    """Return (executed_refs, domain_refs) following only taken if-branches."""
+    recorded = {d['node']: d for d in step['details'].get('decisions', [])}
+    corroborated = {c['node'] for c in checks if 'corroboration' in c}
+    executed, domain = set(), set()
+
+    def walk(node, *, in_domain):
+        if not isinstance(node, dict):
+            return
+        if 'input' in node:
+            pid = refs[node['input']]
+            executed.add(pid)
+            if in_domain:
+                domain.add(pid)
+            return
+        op = node.get('op')
+        if not op:
+            return
+        if op == 'if':
+            key = digest(node)
+            choice = recorded[key]
+            walk(node['args'][0], in_domain=(in_domain and key not in corroborated))
+            walk(node['args'][choice['selected']], in_domain=in_domain)
+            return
+        for arg in node.get('args', []):
+            walk(arg, in_domain=in_domain)
+
+    walk(expr, in_domain=True)
+    return executed, domain

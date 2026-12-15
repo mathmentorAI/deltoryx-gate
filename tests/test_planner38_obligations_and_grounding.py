@@ -958,3 +958,224 @@ def test_min_max_and_conditional_extremum_idioms_normalize_to_equivalent_guards(
     c_disc_gt_sym = _cert_for({"op": "if", "args": [{"op": "gt", "args": [{"input": "b"}, {"input": "a"}]}, {"const": 100}, {"const": 200}]}, 100, "op_d_gt", unit=None)
     assert equivalent(c_disc_lt, c_disc_le) is False
     assert equivalent(c_disc_lt, c_disc_gt_sym) is True
+
+
+def test_dimensionless_and_guarded_constant_helper_steps_compile_and_verify() -> None:
+    """Consumed dimensionless/guarded constant helpers propagate rules and applicability through Layer 5 and give specific formula errors."""
+    from claimlayer.v4.contracts import ContractError
+    from claimlayer.v4.intermediate import compile_named, formula_tree
+
+    # 1. formula_tree scalar/null handling and step-scoped diagnostics
+    with pytest.raises(ContractError):
+        formula_tree("qty(1.0, null)", allow_quantity=True)
+    expr, args = formula_tree("x * qty(1.0, null)")
+    assert args == ["x"]
+    assert expr["args"][1] == {"const": 1.0}
+    with pytest.raises(ContractError) as exc_qty:
+        formula_tree("qty(1.0, '')", step_name="coef")
+    assert str(exc_qty.value).startswith("coef: Invalid qty(...)")
+    with pytest.raises(ContractError) as exc_fn:
+        formula_tree("foo(x)", step_name="s1")
+    assert str(exc_fn.value).startswith("s1: Unsupported function 'foo'")
+
+    docs = {
+        "note": "Patient weight is 48 kg. Patient sex is man.",
+        "rule": "Rule: male coefficient = 1.0; CrCl = weight * gender_coeff.",
+    }
+    ctx = build_context(docs, "Result is 48 kg.")
+    ctx = bind_objective(ctx, {"question": "Result?", "value_type": "number"}, "answer", None, "unit_fp")
+    sources = ctx.payload["sources"]
+
+    # 2. Guarded dimensionless constant ('1.0' and 'qty(1.0, null)') propagates rules & applicability cleanly
+    for const_formula in ("1.0", "qty(1.0, null)"):
+        compiled, trace = compile_named(
+            {
+                "facts": [
+                    {"name": "patient_weight_kg", "kind": "literal", "document_id": "note", "quote": "Patient weight is 48 kg.", "entity": "patient", "event": "", "concept": "weight", "value": 48, "unit": "kg"},
+                    {"name": "patient_sex", "kind": "literal", "document_id": "note", "quote": "Patient sex is man.", "entity": "patient", "event": "", "concept": "gender", "value": "man", "unit": None},
+                    {"name": "rule_male", "kind": "quote", "document_id": "rule", "quote": "male coefficient = 1.0"},
+                    {"name": "rule_crcl", "kind": "quote", "document_id": "rule", "quote": "CrCl = weight * gender_coeff."},
+                ],
+                "goals": [
+                    {
+                        "subject": "patient",
+                        "predicate": "crcl",
+                        "concept": "crcl",
+                        "value": 48,
+                        "unit": "kg",
+                        "steps": [
+                            {
+                                "name": "gender_coeff",
+                                "formula": const_formula,
+                                "unit": None,
+                                "rule_sources": ["rule_male"],
+                                "applicability": [{"fact": "patient_sex", "operator": "eq", "value": "man", "unit": None}],
+                            },
+                            {
+                                "name": "crcl",
+                                "formula": "patient_weight_kg * gender_coeff",
+                                "unit": "kg",
+                                "rule_sources": ["rule_crcl"],
+                            },
+                        ],
+                    }
+                ],
+            },
+            {"sources": sources, "original_claim": "Result is 48 kg."},
+        )
+        assert "gender_coeff" in trace["goals"]["g1"]["bound_quantities"]
+        step = compiled["plans"][0]["steps"][0]
+        assert len(step["applicability"]) == 1
+        assert set(step["rule_sources"]) == {"p3", "p4"}
+
+        task = capture_task(compiled["task"], ctx, PRODUCER, unit_registry=PHYSICAL_UNITS)
+        prem = build_premises(compiled["premises"], ctx, task, DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS), PRODUCER)
+        plan = capture_plan({"proposed_operations": compiled["proposed_operations"], "plans": compiled["plans"]}, task, prem, PRODUCER)
+        vp = verify_derivation(ctx, task, prem, plan, profile=DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)).payload
+        assert vp["derivation_status"] == "valid"
+        assert vp["goals"][0]["formal_comparison"] == "satisfied"
+        assert vp["goals"][0]["proof"]["applicability_leaves"] == [trace["facts"]["patient_sex"]]
+        assert not any(i.get("code") == "UNUSED_SOURCE_OBSERVATION" for i in vp["issues"])
+
+    # 3. Guarded constant inlined inside choose(...) branch must fail loudly
+    with pytest.raises(ContractError) as exc_branch:
+        compile_named(
+            {
+                "facts": [
+                    {"name": "patient_weight_kg", "kind": "literal", "document_id": "note", "quote": "Patient weight is 48 kg.", "entity": "patient", "event": "", "concept": "weight", "value": 48, "unit": "kg"},
+                    {"name": "patient_sex", "kind": "literal", "document_id": "note", "quote": "Patient sex is man.", "entity": "patient", "event": "", "concept": "gender", "value": "man", "unit": None},
+                    {"name": "rule_male", "kind": "quote", "document_id": "rule", "quote": "male coefficient = 1.0"},
+                    {"name": "rule_crcl", "kind": "quote", "document_id": "rule", "quote": "CrCl = weight * gender_coeff."},
+                ],
+                "goals": [
+                    {
+                        "subject": "patient",
+                        "predicate": "crcl",
+                        "concept": "crcl",
+                        "value": 48,
+                        "unit": "kg",
+                        "steps": [
+                            {
+                                "name": "gender_coeff",
+                                "formula": "qty(1.0, null)",
+                                "unit": None,
+                                "rule_sources": ["rule_male"],
+                                "applicability": [{"fact": "patient_sex", "operator": "eq", "value": "man", "unit": None}],
+                            },
+                            {
+                                "name": "crcl",
+                                "formula": "choose(patient_weight_kg > qty(40, 'kg'), patient_weight_kg * gender_coeff, patient_weight_kg)",
+                                "unit": "kg",
+                                "rule_sources": ["rule_crcl"],
+                            },
+                        ],
+                    }
+                ],
+            },
+            {"sources": sources, "original_claim": "Result is 48 kg."},
+        )
+    assert "guarded constant cannot be inlined into a choose(...) branch" in str(exc_branch.value)
+
+
+def test_untaken_choose_branch_prunes_dead_guards_and_rule_obligations() -> None:
+    """Untaken choose(...) arms never leak dead guards or dead rules/inputs into certificates or cross-turn obligations."""
+    from claimlayer.v4.intermediate import compile_named
+
+    docs = {
+        "note": "Patient BMI is 18.0 kg/m2, height is 64 in, actual weight is 48 kg.",
+        "rule": (
+            "Rule BMI: bmi = weight / (height * height).\n"
+            "Rule IBW: IBW = 50 kg + 2.3 kg * ((height - 60 in) / 1 in).\n"
+            "Rule SEL: If bmi < 18.5 kg/m2 then actual weight else min(IBW, actual_weight)."
+        ),
+    }
+    base_ctx = build_context(docs, "Selected weight is 48 kg.")
+    base_ctx = bind_objective(base_ctx, {"question": "Selected weight?", "value_type": "number"}, "answer", None, "unit_fp")
+    sources = base_ctx.payload["sources"]
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+
+    common_facts = [
+        {"name": "patient_bmi", "kind": "literal", "document_id": "note", "quote": "BMI is 18.0 kg/m2", "entity": "patient", "event": "", "concept": "bmi", "value": 18.0, "unit": "kg/m2"},
+        {"name": "patient_weight", "kind": "literal", "document_id": "note", "quote": "actual weight is 48 kg", "entity": "patient", "event": "", "concept": "weight", "value": 48, "unit": "kg"},
+        {"name": "rule_sel", "kind": "quote", "document_id": "rule", "quote": "Rule SEL: If bmi < 18.5 kg/m2 then actual weight else min(IBW, actual_weight)."},
+    ]
+
+    def _compile_and_certify(facts, steps, claim_val=48):
+        compiled, trace = compile_named(
+            {
+                "facts": facts,
+                "goals": [
+                    {
+                        "subject": "patient",
+                        "predicate": "selected_weight",
+                        "concept": "selected_weight",
+                        "value": claim_val,
+                        "unit": "kg",
+                        "steps": steps,
+                    }
+                ],
+            },
+            {"sources": sources, "original_claim": "Selected weight is 48 kg."},
+        )
+        task = capture_task(compiled["task"], base_ctx, PRODUCER, unit_registry=PHYSICAL_UNITS)
+        prem = build_premises(compiled["premises"], base_ctx, task, profile, PRODUCER)
+        plan = capture_plan({"proposed_operations": compiled["proposed_operations"], "plans": compiled["plans"]}, task, prem, PRODUCER)
+        vp = verify_derivation(base_ctx, task, prem, plan, profile=profile).payload
+        certify(vp, plan.payload, PHYSICAL_UNITS)
+        return compiled, trace, task, prem, plan, vp
+
+    # Plan A eagerly computes untaken ibw (citing rule_ibw and patient_height) and abw_normal = min(ibw, patient_weight)
+    facts_a = common_facts + [
+        {"name": "patient_height", "kind": "literal", "document_id": "note", "quote": "height is 64 in", "entity": "patient", "event": "", "concept": "height", "value": 64, "unit": "in"},
+        {"name": "rule_ibw", "kind": "quote", "document_id": "rule", "quote": "Rule IBW: IBW = 50 kg + 2.3 kg * ((height - 60 in) / 1 in)."},
+    ]
+    steps_a = [
+        {"name": "ibw", "formula": "qty(50, 'kg') + qty(2.3, 'kg') * ((patient_height - qty(60, 'in')) / qty(1, 'in'))", "unit": "kg", "rule_sources": ["rule_ibw"]},
+        {"name": "abw_normal", "formula": "min(ibw, patient_weight)", "unit": "kg", "rule_sources": ["rule_sel"]},
+        {"name": "selected_wt", "formula": "choose(patient_bmi < qty(18.5, 'kg/m2'), patient_weight, abw_normal)", "unit": "kg", "rule_sources": ["rule_sel"]},
+    ]
+    _, trace_a, task_a, prem_a, plan_a, vp_a = _compile_and_certify(facts_a, steps_a)
+
+    # Plan B evaluates only the active underweight arm without ibw / min
+    steps_b = [
+        {"name": "selected_wt", "formula": "choose(patient_bmi < qty(18.5, 'kg/m2'), patient_weight, patient_weight)", "unit": "kg", "rule_sources": ["rule_sel"]},
+    ]
+    _, _, _, _, _, vp_b = _compile_and_certify(common_facts, steps_b)
+
+    row_a, row_b = vp_a["goals"][0], vp_b["goals"][0]
+    assert row_a["derivation_status"] == "valid"
+    assert row_b["derivation_status"] == "valid"
+    cert_a, cert_b = row_a["operation_certificate"], row_b["operation_certificate"]
+    assert cert_a["form"] == cert_b["form"]
+    assert equivalent(cert_a, cert_b) is True
+
+    # rule_ibw and patient_height belong only to the untaken branch -> pruned from active_leaves and prior obligations
+    rule_ibw_id = trace_a["facts"]["rule_ibw"]
+    height_id = trace_a["facts"]["patient_height"]
+    assert rule_ibw_id not in cert_a["active_leaves"]["rule_leaves"]
+    assert height_id not in cert_a["active_leaves"]["operand_leaves"]
+
+    prev_ver = VerificationReceipt.create(
+        dict(
+            derivation_status="valid",
+            semantic_review="no_objection",
+            goals=[dict(goal_id="g1", derivation_status="valid", target=task_a.payload["goals"][0], conclusion=row_a["conclusion"], operation_certificate=cert_a, proof=row_a["proof"])],
+            evidence_checks=prem_a.payload["admitted"],
+        ),
+        producer=PRODUCER,
+        parents=[base_ctx],
+    )
+    prev_dec = DecisionReceipt.create(dict(disposition="INFORM", authorized=False), producer=PRODUCER, parents=[base_ctx, prev_ver])
+    prev_res = GateResult(base_ctx, task_a, prem_a, plan_a, prev_ver, prev_dec, {})
+    next_ctx = bind_objective(base_ctx, {"question": "Selected weight?", "value_type": "number"}, "answer", prev_res, "unit_fp")
+    prior = next_ctx.payload["continuity"]["prior"]
+    prior_rules = [item["rule_excerpt"] for item in prior if item["kind"] == "rule"]
+    assert prior_rules == ["Rule SEL: If bmi < 18.5 kg/m2 then actual weight else min(IBW, actual_weight)."]
+    assert all(item.get("field") != "patient_height" for item in prior if item["kind"] == "input")
+
+    # Negative soundness: different branch cutoff or taking the opposite branch MUST remain non-equivalent
+    steps_c = [
+        {"name": "selected_wt", "formula": "choose(patient_bmi < qty(19.0, 'kg/m2'), patient_weight, patient_weight)", "unit": "kg", "rule_sources": ["rule_sel"]},
+    ]
+    _, _, _, _, _, vp_c = _compile_and_certify(common_facts, steps_c)
+    assert equivalent(cert_a, vp_c["goals"][0]["operation_certificate"]) is False

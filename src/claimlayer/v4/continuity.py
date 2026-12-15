@@ -92,7 +92,11 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
                     owner = f'o{len(prior)+1}'
                     prior.append(dict(base,kind='result',derived=g['conclusion']))
                     prior.append(dict(turn=turn-1,kind='operation',owner=owner,certificate=cert))
-                leaves = set(g['proof']['operand_leaves'] + g['proof']['applicability_leaves'])
+                active_leaves = cert.get('active_leaves') if owner and isinstance(cert.get('active_leaves'), dict) else None
+                operand_leaves = active_leaves['operand_leaves'] if active_leaves is not None else g['proof']['operand_leaves']
+                app_leaves = active_leaves['applicability_leaves'] if active_leaves is not None else g['proof']['applicability_leaves']
+                rule_leaves = set(active_leaves['rule_leaves'] if active_leaves is not None else g['proof']['rule_leaves'])
+                leaves = set(operand_leaves + app_leaves)
                 for f in vp['evidence_checks']:
                     conversion = cert.get('registered_scales',{}).get(f['claim_id'])
                     if owner and conversion:
@@ -109,7 +113,7 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
                             prior.append(dict(turn=turn-1,kind='scale',owner=owner,conversion=conversion,
                                               evidence=f['evidence']))
                         continue
-                    if f['claim_id'] in g['proof']['rule_leaves'] and f['kind']=='quote':
+                    if f['claim_id'] in rule_leaves and f['kind']=='quote':
                         prior.append(dict(base,kind='rule',owner=owner,document_id=f['evidence']['document_id'],
                                           evidence=f['evidence'],rule_excerpt=f['evidence']['quote']))
                     if f['claim_id'] not in leaves or f['kind'] not in ('literal','interpreted') or f['polarity']!=1:
@@ -118,7 +122,7 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
                                       scope=f['scope'], conditions=f['conditions'], revision=f['revision_mode'],
                                       kind='input' if earlier['response_kind'] in ('answer','question') else 'witness',
                                       field=f['predicate'], evidence=f['evidence'], source_kind=f['kind'],
-                                      roles=[k for k in ('operand_leaves','applicability_leaves') if f['claim_id'] in g['proof'][k]],
+                                      roles=[k for k, vals in (('operand_leaves', operand_leaves), ('applicability_leaves', app_leaves)) if f['claim_id'] in vals],
                                       observed={'value':f['value'],'unit':f['unit']},
                                       **{k:f[k] for k in ('semantic_id','concept','event') if k in f}))
             for gap in g.get('missing_premises',[]):

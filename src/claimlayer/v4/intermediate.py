@@ -58,25 +58,41 @@ def dependency_order(edges):
     return order
 
 
-def formula_tree(text, *, allow_quantity=False):
+def formula_tree(text, *, allow_quantity=False, allow_scalar=False, step_name=None):
     """Parse a bounded expression into data. No evaluation, attributes or arbitrary calls."""
+    prefix = f'{step_name}: ' if step_name else ''
     if not isinstance(text, str) or len(text) > 4096:
-        fail('Expected a formula string of at most 4096 characters')
+        fail(f'{prefix}Expected a formula string of at most 4096 characters')
     try:
         text = text.strip()
         root = ast.parse(text, mode='eval').body
     except (SyntaxError, ValueError, RecursionError):
-        fail('Invalid formula syntax. Use named inputs, arithmetic and qty(number,"unit").')
+        fail(f'{prefix}Invalid formula syntax. Use named inputs, arithmetic and qty(number,"unit").')
     if sum(1 for _ in ast.walk(root)) > 600:
-        fail('Formula too large')
+        fail(f'{prefix}Formula too large')
     inputs = []
     operators = {ast.Add:'add', ast.Sub:'sub', ast.Mult:'mul', ast.Div:'div',
                  ast.Gt:'gt', ast.GtE:'ge', ast.Lt:'lt', ast.LtE:'le', ast.Eq:'eq', ast.NotEq:'ne'}
     aliases = {'choose':'if', 'both':'and', 'either':'or', 'invert':'not'}
 
+    def _numeric_literal(node):
+        sign = 1
+        target = node
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            sign = -1
+            target = node.operand
+        if isinstance(target, ast.Constant) and type(target.value) in (int, float):
+            if isinstance(target.value, float) and not math.isfinite(target.value):
+                fail(f'{prefix}Nonfinite constant')
+            segment = ast.get_source_segment(text, target)
+            if type(target.value) is float and segment is not None and Decimal(segment) != Decimal(str(target.value)):
+                fail(f'{prefix}Lossy decimal literal. Express the constant as an exact ratio of integers.')
+            return True, (-target.value if sign < 0 else target.value)
+        return False, None
+
     def visit(node, depth=0):
         if depth > 24:
-            fail('Formula too deep')
+            fail(f'{prefix}Formula too deep')
         child = lambda x: visit(x, depth+1)
         if isinstance(node, ast.Name):
             name = symbol(node.id)
@@ -85,9 +101,9 @@ def formula_tree(text, *, allow_quantity=False):
             return {'input':name}
         if isinstance(node, ast.Constant) and type(node.value) in (str,int,float,bool):
             if isinstance(node.value,float) and not math.isfinite(node.value):
-                fail('Nonfinite constant')
+                fail(f'{prefix}Nonfinite constant')
             if type(node.value) is float and Decimal(ast.get_source_segment(text,node)) != Decimal(str(node.value)):
-                fail('Lossy decimal literal. Express the constant as an exact ratio of integers.')
+                fail(f'{prefix}Lossy decimal literal. Express the constant as an exact ratio of integers.')
             return {'const':node.value}
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return {'op':'neg','args':[child(node.operand)]}
@@ -101,17 +117,42 @@ def formula_tree(text, *, allow_quantity=False):
             return {'op':operators[type(node.ops[0])],'args':[child(node.left),child(node.comparators[0])]}
         if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and not node.keywords:
             op = aliases.get(node.func.id,node.func.id)
-            if op=='qty' and len(node.args)==2:
-                val,unit = map(child,node.args)
-                if type(val.get('const')) in (int,float) and isinstance(unit.get('const'),str) and unit['const']:
-                    return {'const':val['const'],'unit':unit['const']}
+            if op=='qty':
+                snippet = ast.get_source_segment(text, node) or 'qty(...)'
+                if len(node.args)==2:
+                    ok_val, num_val = _numeric_literal(node.args[0])
+                    unit_arg = node.args[1]
+                    if ok_val and isinstance(unit_arg, ast.Constant) and isinstance(unit_arg.value, str) and unit_arg.value.strip():
+                        return {'const': num_val, 'unit': unit_arg.value}
+                    if ok_val and ((isinstance(unit_arg, ast.Constant) and unit_arg.value is None)
+                                   or (isinstance(unit_arg, ast.Name) and unit_arg.id == 'null')):
+                        return {'const': num_val}
+                fail(
+                    f'{prefix}Invalid qty(...) call {snippet!r}: expected qty(number, "unit") '
+                    'with a numeric literal and a quoted unit string (or write a plain number for dimensionless constants).'
+                )
             if op in EXPRESSION_PRIMITIVES:
                 return {'op':op,'args':[child(arg) for arg in node.args]}
-        fail('Unsupported formula element. Only arithmetic, comparisons, qty and declared primitives are allowed.')
+            fail(
+                f'{prefix}Unsupported function {node.func.id!r} in formula. '
+                'Use arithmetic, comparisons, qty, choose, both, either, invert, or declared primitives.'
+            )
+        snippet = ast.get_source_segment(text, node) or type(node).__name__
+        fail(f'{prefix}Unsupported formula element {snippet!r}. Only arithmetic, comparisons, qty and declared primitives are allowed.')
 
     expr = visit(root)
-    if not inputs and not (allow_quantity and 'const' in expr and 'unit' in expr):
-        fail('A formula needs a source-dependent input')
+    is_qty_literal = 'const' in expr and 'unit' in expr
+    is_scalar_literal = (
+        (type(expr.get('const')) in (int, float) and 'unit' not in expr)
+        or (
+            expr.get('op') == 'neg'
+            and len(expr.get('args', [])) == 1
+            and type(expr['args'][0].get('const')) in (int, float)
+            and 'unit' not in expr['args'][0]
+        )
+    )
+    if not inputs and not ((allow_quantity and is_qty_literal) or (allow_scalar and is_scalar_literal)):
+        fail(f'{prefix}A formula needs a source-dependent input')
     return expr, inputs
 
 
@@ -136,28 +177,36 @@ def compile_facts(items, sources):
     return records, names
 
 
+def _used_inside_branch(node, target, in_branch=False):
+    if node.get('input') == target:
+        return in_branch
+    if node.get('op') == 'if' and len(node.get('args', [])) == 3:
+        cond, yes, no = node['args']
+        return (
+            _used_inside_branch(cond, target, in_branch)
+            or _used_inside_branch(yes, target, True)
+            or _used_inside_branch(no, target, True)
+        )
+    return any(_used_inside_branch(arg, target, in_branch) for arg in node.get('args', []))
+
+
 def bind_quantities(steps):
-    """Inline only unconditional cited qty literals into dependent formulas."""
+    """Inline only cited constant quantities/scalars into dependent formulas, propagating rules and applicability."""
     literals, parsed = {}, {}
     for key, step in steps.items():
         if not step.get('formula'):
             continue
-        tree, args = formula_tree(step['formula'], allow_quantity=True)
+        tree, args = formula_tree(step['formula'], allow_quantity=True, allow_scalar=True, step_name=key)
         parsed[key] = tree, args
         if args:
             continue
         allowed = {'name','formula','unit','rule_sources','assumptions','applicability','args','parameters','output','operation'}
-        if step.get('applicability'):
-            fail(
-                f'{key}: a constant formula cannot carry applicability guards; '
-                'encode the branch inside the formula with choose(condition, yes, no) '
-                'referencing the selector fact, or cite a literal observation.'
-            )
-        if (set(step)-allowed or step.get('unit') != tree['unit']
-                or any(step.get(k) not in (None,[]) for k in ('args','assumptions','applicability'))
+        sequence(step.get('applicability', []), 128)
+        if (set(step)-allowed or step.get('unit') != tree.get('unit')
+                or any(step.get(k) not in (None,[]) for k in ('args','assumptions'))
                 or step.get('parameters') not in (None,{}) or step.get('output') is not None
                 or step.get('operation') is not None or not sequence(step.get('rule_sources'))):
-            fail(f'{key}: expected an unconditional cited quantity with matching unit')
+            fail(f'{key}: expected a cited constant with matching unit')
         literals[key] = tree
     if not literals:
         return steps, {}
@@ -174,14 +223,30 @@ def bind_quantities(steps):
                         or step.get('args',[]) not in ([],args)):
                     fail(f'{key}: a cited calculation needs a source-dependent input')
                 rules = list(step['rule_sources'])
+                guards = list(sequence(step.get('applicability', []), 128))
                 for ref in refs:
                     used.setdefault(ref,[]).append(key)
                     for rule in steps[ref]['rule_sources']:
                         if symbol(rule) not in rules:
                             rules.append(rule)
-                step = dict(step, rule_sources=rules, args=[a for a in args if a not in literals])
+                    ref_guards = sequence(steps[ref].get('applicability', []), 128)
+                    if ref_guards:
+                        if _used_inside_branch(tree, ref):
+                            fail(f'{ref}: guarded constant cannot be inlined into a choose(...) branch of {key}; inline the constant directly inside choose(...)')
+                        for g in ref_guards:
+                            if g not in guards:
+                                guards.append(g)
+                step = dict(step, rule_sources=rules, applicability=guards, args=[a for a in args if a not in literals])
         result[key] = step
-    if used.keys()!=literals.keys():
+    unused = [k for k in sorted(literals) if k not in used]
+    if unused:
+        for u in unused:
+            if steps[u].get('applicability'):
+                fail(
+                    f'{u}: a constant formula cannot carry applicability guards; '
+                    'encode the branch inside the formula with choose(condition, yes, no) '
+                    'referencing the selector fact, or cite a literal observation.'
+                )
         fail('Standalone quantities must feed a source-dependent formula. Use a literal source fact for catalog inputs.')
     return result, used
 
@@ -235,7 +300,7 @@ def compile_named(raw, context):
             fail(f'{gid}: supply a derivation or name missing evidence')
         original_steps = steps
         steps, bindings = bind_quantities(steps)
-        literals = {k:formula_tree(original_steps[k]['formula'],allow_quantity=True)[0] for k in bindings}
+        literals = {k:formula_tree(original_steps[k]['formula'],allow_quantity=True,allow_scalar=True,step_name=k)[0] for k in bindings}
         local = {name:f'c{pos}_{i}' for i,name in enumerate(sorted(steps),1)}
         refs = {**names,**local}
         edges, compiled = {}, {}
@@ -256,7 +321,7 @@ def compile_named(raw, context):
             if not isinstance(params,dict):
                 fail(f'{name}: parameters must be an object')
             if formula:
-                expr, inferred = formula_tree(formula)
+                expr, inferred = formula_tree(formula, step_name=name)
                 if literals:
                     expr = substitute_quantities(expr,literals)
                     inferred = [a for a in inferred if a not in literals]

@@ -9,7 +9,7 @@ from functools import reduce
 
 from ..semantic.models import canonical, digest
 from .precision import rational
-from .branch_proof import NEGATED, reduce_implied_guards, specialize
+from .branch_proof import NEGATED, branch_dependencies, reduce_implied_guards, specialize
 from .proof_search import expression_dependencies
 from .semantic_identity import guard_signature
 from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key
@@ -231,9 +231,11 @@ def signature(goal, facts, plan, registry):
         registered = registry_citation(facts[pid],uses,registry)
         if registered:
             fixed[pid] = registered
-    env, guards, bound_specs, domain, steps = {}, [], {}, set(), []
-    symbols = set()
-    producers, branches, domains, dependencies = {}, [], {}, {}
+    env, bound_specs, domain, steps = {}, {}, set(), []
+    symbols, pid_to_symbol = set(), {}
+    producers, domains, executed_deps, domain_deps = {}, {}, {}, {}
+    step_guards, step_branches, step_assumptions = {}, {}, {}
+    step_rules, step_app_leaves, step_opaque = {}, {}, {}
     observations = {}
     for pid in goal['proof']['operand_leaves']:
         f = facts[pid]
@@ -244,20 +246,25 @@ def signature(goal, facts, plan, registry):
             if key in symbols:
                 raise ValueError('Nonunique operand identity')
             symbols.add(key)
+            pid_to_symbol[pid] = key
             # Symbols denote base quantities. Recover the local scale for each expression.
             unit = f['unit']
             factor = rational(registry.lookup(unit).factor) if unit else 1
             env[pid] = times(variable(key),constant(rational(1)/factor)),unit
             observations[key] = f['value']
     routes = {key:digest([terms(poly),unit]) for key,(poly,unit) in env.items()}
-    assumptions = list(plan.get('assumptions',[]))
     for st in goal['verified_steps']:
         op = st['operation']
         raw = meta[st['step_id']]
         cid = st['conclusion_id']
-        dependencies[cid] = set(st['premises'])
+        executed_deps[cid] = set(st['premises'])
+        domain_deps[cid] = set(st['premises'])
         local_domain = domains[cid] = set()
-        assumptions.extend(raw.get('assumptions',[]))
+        step_guards[cid] = []
+        step_branches[cid] = []
+        step_assumptions[cid] = list(raw.get('assumptions',[]))
+        step_rules[cid] = list(st['rule_sources'])
+        step_app_leaves[cid] = [g['fact_id'] for g in st['applicability']]
         for guard in st['applicability']:
             # Each guard was checked on the executed path. Conjunction is idempotent.
             fact = facts[guard['fact_id']]
@@ -274,9 +281,9 @@ def signature(goal, facts, plan, registry):
                         'dimension': dim,
                         'guard_key': gkey,
                     }
-                    guards.append((guard['fact_id'], gkey))
+                    step_guards[cid].append((guard['fact_id'], gkey))
                     continue
-            guards.append((guard['fact_id'], guard_key(fact_atom, guard, registry)))
+            step_guards[cid].append((guard['fact_id'], guard_key(fact_atom, guard, registry)))
         args = [env[p] for p in st['premises']]
         unit = st['recomputed_unit']
         sources = [routes[p] for p in st['premises']]
@@ -289,16 +296,14 @@ def signature(goal, facts, plan, registry):
             inputs = dict(zip(spec['inputs'],args,strict=True))
             bindings = {k:[terms(p),u] for k,(p,u) in inputs.items()}
             selected, checks = specialize(expr,st,refs,bindings,producers,facts,registry)
-            branches.extend(checks)
+            step_branches[cid] = list(checks)
             for check in checks:
                 if 'guard_key' in check:
-                    guards.append(('dynamic',check['guard_key']))
+                    step_guards[cid].append(('dynamic',check['guard_key']))
                     if 'normalized_bound' in check:
                         bound_specs[check['guard_key']] = check['normalized_bound']
-            if checks and all('corroboration' in c for c in checks):
-                # Dedicated selector arithmetic remains in the receipt. Only the
-                # selected expression contributes to the common result domain.
-                dependencies[cid] = expression_dependencies(selected,refs)
+            if checks:
+                executed_deps[cid], domain_deps[cid] = branch_dependencies(expr,st,refs,checks)
             preferred = None if expr.get('op')=='if' else unit
             value, inferred = normalize(selected,inputs,registry,local_domain,preferred)
             if inferred=='__compound__' and st['details'].get('product_factor'):
@@ -321,18 +326,33 @@ def signature(goal, facts, plan, registry):
             value = variable(opaque)
             # Preserve the domain of catalog nodes even if algebra cancels them.
             symbols.add(opaque)
+            step_opaque[cid] = opaque
             steps.append(digest([opaque,sources]))
         producers[cid] = st,raw.get('selector_source')
         env[st['conclusion_id']] = value,unit
         routes[st['conclusion_id']] = steps[-1]
     value,unit = env[goal['proof']['root']]
-    active = {goal['proof']['root']}
-    for cid in reversed(dependencies):
-        if cid in active:
-            active.update(dependencies[cid])
+    executed_nodes = {goal['proof']['root']}
+    for cid in reversed(list(executed_deps)):
+        if cid in executed_nodes:
+            executed_nodes.update(executed_deps[cid])
+    domain_nodes = {goal['proof']['root']}
+    for cid in reversed(list(domain_deps)):
+        if cid in domain_nodes:
+            domain_nodes.update(domain_deps[cid])
             domain.update(domains[cid])
-    conditional = set().union(*(v for k,v in domains.items() if k not in active)) - domain
-    if conditional and not any('corroboration' in c for c in branches):
+    active_cids = [st['conclusion_id'] for st in goal['verified_steps'] if st['conclusion_id'] in executed_nodes]
+    active_guards = [g for cid in active_cids for g in step_guards[cid]]
+    active_branches = [b for cid in active_cids for b in step_branches[cid]]
+    active_assumptions = list(plan.get('assumptions',[])) + [a for cid in active_cids for a in step_assumptions[cid]]
+    active_operand_leaves = sorted(pid for pid in goal['proof']['operand_leaves'] if pid in executed_nodes)
+    active_rule_leaves = sorted({pid for cid in active_cids for pid in step_rules[cid]})
+    active_app_leaves = sorted({pid for cid in active_cids for pid in step_app_leaves[cid]})
+    active_symbols = ({pid_to_symbol[pid] for pid in active_operand_leaves if pid in pid_to_symbol}
+                      | {step_opaque[cid] for cid in active_cids if cid in step_opaque})
+    active_fixed = {pid: fixed[pid] for pid in fixed if pid in active_operand_leaves or pid in active_rule_leaves}
+    conditional = set().union(*(v for k,v in domains.items() if k in executed_nodes and k not in domain_nodes)) - domain
+    if conditional and not any('corroboration' in c for c in active_branches):
         raise ValueError('Unbound selector domain')
     local_nonzero = {}
     for key in sorted(conditional):
@@ -341,10 +361,13 @@ def signature(goal, facts, plan, registry):
             raise ValueError('Undefined selector')
         local_nonzero[key] = str(observed)
     form = dict(version='exact-expression-3', terms=terms(value), unit=unit,
-                nonzero=sorted(domain), inputs=sorted(symbols), guards=reduce_implied_guards(guards,bound_specs),
-                assumptions=sorted(map(canonical,assumptions)))
-    return dict(form=form, fingerprint=digest(form), route=routes[goal['proof']['root']], registered_scales=fixed,
-                decisions=branches, selector_nonzero=local_nonzero)
+                nonzero=sorted(domain), inputs=sorted(active_symbols),
+                guards=reduce_implied_guards(active_guards,bound_specs),
+                assumptions=sorted(map(canonical,active_assumptions)))
+    return dict(form=form, fingerprint=digest(form), route=routes[goal['proof']['root']], registered_scales=active_fixed,
+                decisions=active_branches, selector_nonzero=local_nonzero,
+                active_leaves=dict(operand_leaves=active_operand_leaves, rule_leaves=active_rule_leaves,
+                                   applicability_leaves=active_app_leaves))
 
 
 def certify(vp,plan,registry):

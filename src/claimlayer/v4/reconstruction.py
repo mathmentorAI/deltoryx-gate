@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 import math
-from .quantities import additive_scales, product_scale
+from .quantities import additive_scales, is_dimensionless_unit, product_scale
 from .precision import rational, display, node_value, round_half_up
 import re
 from typing import Any, Mapping, Sequence
@@ -308,33 +308,53 @@ def evaluate_expression(
         vals = [p[0] for p in pairs]
         units_list = [p[1] for p in pairs]
 
-        if op in ("eq", "ne", "lt", "le", "gt", "ge") and ((units_list[0] is None) != (units_list[1] is None)):
-            raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {op} operands {args!r} have units {units_list!r}"[:700])
+        if op in ("eq", "ne", "lt", "le", "gt", "ge"):
+            both_dimensionless = (
+                unit_registry is not None
+                and is_dimensionless_unit(units_list[0], unit_registry)
+                and is_dimensionless_unit(units_list[1], unit_registry)
+            )
+            if ((units_list[0] is None) != (units_list[1] is None)) and not both_dimensionless:
+                raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {op} operands {args!r} have units {units_list!r}"[:700])
         if op in ("add", "sub", "min", "max"):
             out_u: str | None = None
             if unit_registry is not None:
                 resolved = [_lookup_unit_opt(u, unit_registry) for u in units_list if u is not None]
                 if resolved:
-                    names = [uo.name for uo in resolved]
-                    preferred = output_unit if node is expr and output_unit!='inherit' else None
-                    if (len(resolved)==len(pairs) and op in ('add','sub')
-                            and (len(set(names)) > 1 or (preferred and preferred != names[0]))):
-                        try:
-                            target, factors = additive_scales(names,unit_registry,preferred)
-                            vals = [rational(_num(v)*f) for v,f in zip(vals,factors,strict=True)]
-                        except ValueError as exc:
-                            raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {exc}") from exc
-                        if conversions is not None:
-                            conversions.append(dict(operation=op,units=names,target=target,
-                                                    factors=list(map(str,factors))))
-                        names = [target]
-                    if len(set(names)) > 1 or len(resolved) != len(pairs):
-                        raise ExpressionError(
-                            f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: operands of '{op}' have differing units "
-                            f"{units_list!r} in {args!r}"[:700]
-                        )
-                    if len(resolved) == len(pairs):
-                        out_u = names[0]
+                    if all(is_dimensionless_unit(u, unit_registry) for u in units_list):
+                        preferred = output_unit if node is expr and output_unit != 'inherit' else None
+                        if preferred is not None and not is_dimensionless_unit(preferred, unit_registry):
+                            raise ExpressionError(
+                                f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: incompatible preferred unit {preferred!r} for dimensionless '{op}'"[:700]
+                            )
+                        target = unit_registry.lookup(preferred).name if preferred is not None else resolved[0].name
+                        if op in ('add', 'sub') and any(
+                            u is not None and unit_registry.lookup(u).name != target for u in units_list
+                        ):
+                            target, factors = additive_scales(units_list, unit_registry, target)
+                            vals = [rational(_num(v) * f) for v, f in zip(vals, factors, strict=True)]
+                        out_u = target
+                    else:
+                        names = [uo.name for uo in resolved]
+                        preferred = output_unit if node is expr and output_unit!='inherit' else None
+                        if (len(resolved)==len(pairs) and op in ('add','sub')
+                                and (len(set(names)) > 1 or (preferred and preferred != names[0]))):
+                            try:
+                                target, factors = additive_scales(names,unit_registry,preferred)
+                                vals = [rational(_num(v)*f) for v,f in zip(vals,factors,strict=True)]
+                            except ValueError as exc:
+                                raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {exc}") from exc
+                            if conversions is not None:
+                                conversions.append(dict(operation=op,units=names,target=target,
+                                                        factors=list(map(str,factors))))
+                            names = [target]
+                        if len(set(names)) > 1 or len(resolved) != len(pairs):
+                            raise ExpressionError(
+                                f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: operands of '{op}' have differing units "
+                                f"{units_list!r} in {args!r}"[:700]
+                            )
+                        if len(resolved) == len(pairs):
+                            out_u = names[0]
             if op == "add":
                 return sum((_num(v) for v in vals), rational(0)), out_u
             if op == "sub":
@@ -755,7 +775,11 @@ def _make_executor(op: ProposedOperation):
             else:
                 value = rational(_num(value)*factor)
                 inferred, compound, product_factor = unit, False, str(factor)
-        if (compound and (not unit or op.output_unit == "inherit")) or (not compound and inferred != unit):
+        if (compound and (not unit or op.output_unit == "inherit")) or (
+            not compound
+            and inferred != unit
+            and not (is_dimensionless_unit(inferred, reg) and is_dimensionless_unit(unit, reg))
+        ):
             return OperationOutput(ok=False, error_code=f"PROPOSED_EXPRESSION_UNIT_MISMATCH:{op.name}",
                                    error_kind="formal_error", details={"computed": inferred, "declared": unit})
         assumptions = [f"model_composed_operation:{op.name}"]

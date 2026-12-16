@@ -5,6 +5,7 @@ import math
 import re
 from graphlib import CycleError, TopologicalSorter
 
+from ..semantic.models import canonical
 from .contracts import ContractError
 from .semantic_identity import presence_step
 from .reconstruction import EXPRESSION_PRIMITIVES
@@ -219,13 +220,11 @@ def bind_quantities(steps):
             tree, args = parsed[key]
             refs = [arg for arg in args if arg in literals]
             if refs:
-                if (len(refs)==len(args) or not sequence(step.get('rule_sources'))
-                        or step.get('args',[]) not in ([],args)):
+                if not sequence(step.get('rule_sources')) or step.get('args', []) not in ([], args):
                     fail(f'{key}: a cited calculation needs a source-dependent input')
                 rules = list(step['rule_sources'])
                 guards = list(sequence(step.get('applicability', []), 128))
                 for ref in refs:
-                    used.setdefault(ref,[]).append(key)
                     for rule in steps[ref]['rule_sources']:
                         if symbol(rule) not in rules:
                             rules.append(rule)
@@ -236,6 +235,10 @@ def bind_quantities(steps):
                         for g in ref_guards:
                             if g not in guards:
                                 guards.append(g)
+                if len(refs) == len(args) and not guards:
+                    fail(f'{key}: a cited calculation needs a source-dependent input')
+                for ref in refs:
+                    used.setdefault(ref, []).append(key)
                 step = dict(step, rule_sources=rules, applicability=guards, args=[a for a in args if a not in literals])
         result[key] = step
     unused = [k for k in sorted(literals) if k not in used]
@@ -320,34 +323,63 @@ def compile_named(raw, context):
             params = item.get('parameters') or {}
             if not isinstance(params,dict):
                 fail(f'{name}: parameters must be an object')
-            if formula:
-                expr, inferred = formula_tree(formula, step_name=name)
-                if literals:
-                    expr = substitute_quantities(expr,literals)
-                    inferred = [a for a in inferred if a not in literals]
-                if params or (args and args != inferred):
-                    fail(f'{name}: omit args and parameters on formulas')
-                args = inferred
-                op = 'formula_'+cid
-                operations.append(dict(name=op,description=formula,inputs=args,expression=expr,
-                                       output_type='any',output_unit=item.get('unit')))
-            elif not isinstance(op,str) or not args:
-                fail(f'{name}: expected an operation and named arguments')
-            elif op=='unit_conversion' and item.get('unit'):
-                if params.get('target_unit',item['unit']) != item['unit']:
-                    fail('Conflicting conversion units')
-                params = {**params,'target_unit':item['unit']}
-            rules = [symbol(r) for r in sequence(item.get('rule_sources',[]))]
-            if formula and not rules:
-                fail(f'{name}: a formula requires rule_sources naming quote facts')
             guards = []
-            for guard in sequence(item.get('applicability',[]),128):
-                if not isinstance(guard,dict) or set(guard)!={'fact','operator','value','unit'}:
+            raw_guards = sequence(item.get('applicability', []), 128)
+            for guard in raw_guards:
+                if not isinstance(guard, dict) or set(guard) != {'fact', 'operator', 'value', 'unit'}:
                     fail('Each applicability check requires fact, operator, value and unit')
                 key = symbol(guard['fact'])
                 if key not in names:
                     fail(f'{name}: undefined selector {key}')
-                guards.append(dict(fact_id=names[key],operator=guard['operator'],value=guard['value'],unit=guard['unit']))
+                guards.append(dict(fact_id=names[key], operator=guard['operator'], value=guard['value'], unit=guard['unit']))
+            if formula:
+                expr, inferred = formula_tree(formula, step_name=name)
+                if literals:
+                    expr = substitute_quantities(expr, literals)
+                    inferred = [a for a in inferred if a not in literals]
+                if not inferred:
+                    if not raw_guards:
+                        fail(f'{name}: a cited calculation needs a source-dependent input')
+                    if params or args:
+                        fail(f'{name}: omit args and parameters on formulas')
+                    sorted_guards = sorted(
+                        raw_guards,
+                        key=lambda g: (
+                            symbol(g['fact']),
+                            g['operator'],
+                            canonical(g['value']),
+                            '' if g['unit'] is None else str(g['unit']),
+                        ),
+                    )
+                    cond_nodes, seen_guards = [], set()
+                    for g in sorted_guards:
+                        op_g = g['operator']
+                        if op_g not in ('eq', 'ne', 'lt', 'le', 'gt', 'ge'):
+                            fail(f'{name}: unsupported applicability operator {op_g!r}')
+                        sig = (symbol(g['fact']), op_g, canonical(g['value']), g['unit'])
+                        if sig in seen_guards:
+                            continue
+                        seen_guards.add(sig)
+                        rhs = {'const': g['value'], **({'unit': g['unit']} if g['unit'] is not None else {})}
+                        cond_nodes.append({'op': op_g, 'args': [{'input': symbol(g['fact'])}, rhs]})
+                    cond_ast = {'op': 'and', 'args': cond_nodes} if len(cond_nodes) > 1 else cond_nodes[0]
+                    expr = {'op': 'if', 'args': [cond_ast, expr, expr]}
+                    inferred = sorted({symbol(g['fact']) for g in raw_guards})
+                elif params or (args and args != inferred):
+                    fail(f'{name}: omit args and parameters on formulas')
+                args = inferred
+                op = 'formula_' + cid
+                operations.append(dict(name=op, description=formula, inputs=args, expression=expr,
+                                       output_type='any', output_unit=item.get('unit')))
+            elif not isinstance(op, str) or not args:
+                fail(f'{name}: expected an operation and named arguments')
+            elif op == 'unit_conversion' and item.get('unit'):
+                if params.get('target_unit', item['unit']) != item['unit']:
+                    fail('Conflicting conversion units')
+                params = {**params, 'target_unit': item['unit']}
+            rules = [symbol(r) for r in sequence(item.get('rule_sources', []))]
+            if formula and not rules:
+                fail(f'{name}: a formula requires rule_sources naming quote facts')
             for arg in args:
                 if symbol(arg) not in refs:
                     fail(f'{name}: undefined input {arg}')

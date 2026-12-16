@@ -12,7 +12,7 @@ from .precision import rational
 from .branch_proof import NEGATED, branch_dependencies, reduce_implied_guards, specialize
 from .proof_search import expression_dependencies
 from .semantic_identity import guard_signature
-from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key
+from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key, is_dimensionless_unit
 
 
 def constant(n):
@@ -100,12 +100,22 @@ def normalize(node, env, registry, domain, output_unit=None):
     raise ValueError('Non-polynomial primitive')
 
 
+def _norm_unit(u, registry):
+    if u is None or is_dimensionless_unit(u, registry):
+        return None
+    return registry.lookup(u).name if registry else u
+
+
 def atom(f, registry=None):
     # A proof variable binds a scoped property to evidence. Provenance is
     # checked separately from the property's unit-neutral semantic identity.
     ref = f['evidence']
     unit = f['unit']
-    dimension = registry.lookup(unit).dimension if registry and unit else unit
+    if registry and unit:
+        dim = registry.lookup(unit).dimension
+        dimension = None if dim == 'score_points' else dim
+    else:
+        dimension = unit
     return digest([f['semantic_id'] or f['predicate'], f['entity'], f['polarity'],
                    f['kind'], dimension, f['revision_mode'], f['scope'], f['conditions'],
                    ref['document_id'],ref['revision']])
@@ -271,7 +281,11 @@ def signature(goal, facts, plan, registry):
             fact_atom = atom(fact, registry)
             if guard.get('operator') in NEGATED and type(guard.get('value')) in (int, float):
                 dim, base_val = quantity_key(guard, registry)
-                fact_dim = registry.lookup(fact['unit']).dimension if fact.get('unit') else None
+                if fact.get('unit'):
+                    raw_dim = registry.lookup(fact['unit']).dimension
+                    fact_dim = None if raw_dim == 'score_points' else raw_dim
+                else:
+                    fact_dim = None
                 if fact_dim == dim:
                     gkey = digest(['bound_condition', fact_atom, guard['operator'], str(base_val), dim])
                     bound_specs[gkey] = {
@@ -298,7 +312,12 @@ def signature(goal, facts, plan, registry):
             selected, checks = specialize(expr,st,refs,bindings,producers,facts,registry)
             step_branches[cid] = list(checks)
             for check in checks:
-                if 'guard_key' in check:
+                if 'guard_keys' in check:
+                    for gkey in check['guard_keys']:
+                        step_guards[cid].append(('dynamic', gkey))
+                    for gkey, norm_bound in (check.get('normalized_bounds') or {}).items():
+                        bound_specs[gkey] = norm_bound
+                elif 'guard_key' in check:
                     step_guards[cid].append(('dynamic',check['guard_key']))
                     if 'normalized_bound' in check:
                         bound_specs[check['guard_key']] = check['normalized_bound']
@@ -312,7 +331,7 @@ def signature(goal, facts, plan, registry):
                 if str(factor)!=st['details']['product_factor']:
                     raise ValueError('Product scale mismatch')
                 value, inferred = times(value,constant(factor)),unit
-            if inferred!=unit:
+            if _norm_unit(inferred, registry) != _norm_unit(unit, registry):
                 raise ValueError('Unresolved result dimension')
             steps.append(digest([route_expression(expr,dict(zip(spec['inputs'],sources))),unit]))
         elif op=='unit_conversion' and len(args)==1:
@@ -360,7 +379,7 @@ def signature(goal, facts, plan, registry):
         if not observed:
             raise ValueError('Undefined selector')
         local_nonzero[key] = str(observed)
-    form = dict(version='exact-expression-3', terms=terms(value), unit=unit,
+    form = dict(version='exact-expression-3', terms=terms(value), unit=_norm_unit(unit, registry),
                 nonzero=sorted(domain), inputs=sorted(active_symbols),
                 guards=reduce_implied_guards(active_guards,bound_specs),
                 assumptions=sorted(map(canonical,active_assumptions)))

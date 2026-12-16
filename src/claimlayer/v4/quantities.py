@@ -13,8 +13,34 @@ def scale(source, target, registry):
     return rational(a.factor) / rational(b.factor)
 
 
+def is_dimensionless_unit(unit_name, registry):
+    """True when unit_name is None or resolves to the dimensionless count dimension 'score_points'."""
+    if unit_name is None:
+        return True
+    if registry is None:
+        return False
+    try:
+        return registry.lookup(unit_name).dimension == 'score_points'
+    except ValueError:
+        return False
+
+
 def additive_scales(units, registry, preferred=None):
     """Exact common scale for a mixed sum or difference. Never assume a unit."""
+    if units and '__compound__' not in units and all(is_dimensionless_unit(u, registry) for u in units):
+        if preferred is not None and not is_dimensionless_unit(preferred, registry):
+            raise ValueError('Incompatible measurement dimensions')
+        target = (
+            registry.lookup(preferred).name
+            if preferred is not None
+            else next((registry.lookup(u).name for u in units if u is not None), None)
+        )
+        t_factor = rational(registry.lookup(target).factor) if target else rational(1)
+        factors = [
+            rational((rational(registry.lookup(u).factor) if u else rational(1)) / t_factor)
+            for u in units
+        ]
+        return target, factors
     if not units or not all(units) or '__compound__' in units:
         raise ValueError('Missing or compound additive unit')
     target = registry.lookup(preferred or units[0]).name
@@ -33,6 +59,8 @@ def quantity_key(item, registry):
     if item.get('unit') is None:
         return None, value
     unit = registry.lookup(item['unit'])
+    if unit.dimension == 'score_points':
+        return None, rational(value * rational(unit.factor))
     return unit.dimension, rational(value * rational(unit.factor))
 
 

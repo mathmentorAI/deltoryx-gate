@@ -188,12 +188,20 @@ def validation_state(event):
     for pos, entry in enumerate(proposal['goals'], 1):
         gid = f'g{pos}'
         checked = {r['step_id'] for r in rows.get(gid, {}).get('verified_steps', [])}
-        step_ids = event['compilation']['goals'][gid]['steps']
+        goal_comp = event['compilation']['goals'][gid]
+        step_ids = goal_comp['steps']
+        bound = goal_comp.get('bound_quantities', {})
         for step in entry.get('steps', []):
-            if step_ids[step['name']] in checked:
+            sid = step_ids.get(step['name'])
+            is_checked = (sid in checked) if sid is not None else any(
+                step_ids.get(consumer) in checked for consumer in bound.get(step['name'], ())
+            )
+            if is_checked:
                 for key in ('rule_sources', 'applicability'):
                     for value in step.get(key, []):
-                        required.setdefault(gid, []).append([key, deepcopy(value)])
+                        item = [key, deepcopy(value)]
+                        if item not in required.get(gid, []):
+                            required.setdefault(gid, []).append(item)
     state['validated'] = dict(goals=goals, facts=facts, required=required)
     return state
 

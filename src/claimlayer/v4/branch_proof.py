@@ -105,7 +105,8 @@ def _terms_to_base(poly_terms, unit_name, registry):
         coeff = rational(Fraction(coeff_str)) * factor
         if coeff:
             scaled.append([key_pairs, str(coeff)])
-    return sorted(scaled), unit_obj.dimension
+    dim = None if unit_obj.dimension == 'score_points' else unit_obj.dimension
+    return sorted(scaled), dim
 
 
 def _convert_bound_to_base(bound_node, registry):
@@ -140,10 +141,14 @@ def _expr_dimension(node, bindings, registry):
         entry = bindings.get(node['input']) if bindings else None
         if not entry or entry[1] is None:
             return None, True
-        return registry.lookup(entry[1]).dimension, True
+        dim = registry.lookup(entry[1]).dimension
+        return (None if dim == 'score_points' else dim), True
     if 'const' in node:
         u = node.get('unit')
-        return (registry.lookup(u).dimension if u else None), True
+        if not u:
+            return None, True
+        dim = registry.lookup(u).dimension
+        return (None if dim == 'score_points' else dim), True
     return None, False
 
 
@@ -243,9 +248,48 @@ def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None)
                 return _canonical_pair_guard(b_left, eff_op, b_right), None
     elif op_raw in EQ_NEGATED and len(args) == 2:
         eff_op = op_raw if truth else EQ_NEGATED[op_raw]
+        left, right = args
+        left_is_c = isinstance(left, dict) and 'const' in left and not (set(left) - {'const', 'unit'})
+        right_is_c = isinstance(right, dict) and 'const' in right and not (set(right) - {'const', 'unit'})
+        if left_is_c != right_is_c:
+            operand, const_node = (right, left) if left_is_c else (left, right)
+            const_val = const_node['const']
+            const_unit = const_node.get('unit')
+            bound_op = _convert_bound_to_base(bound_fn(operand), registry)
+            var_key = (
+                _single_fact_var_from_terms(bound_op['base_argument'])
+                if isinstance(bound_op, dict) and 'base_argument' in bound_op
+                else None
+            )
+            if var_key is not None:
+                dim_ok = True
+                if type(const_val) in (int, float):
+                    op_dim, dim_known = _expr_dimension(operand, bindings, registry)
+                    c_dim, _ = quantity_key(dict(value=const_val, unit=const_unit), registry)
+                    dim_ok = (not dim_known) or (op_dim == c_dim)
+                if dim_ok:
+                    return (
+                        digest([var_key, guard_signature({'operator': eff_op, 'value': const_val, 'unit': const_unit}, registry)]),
+                        None,
+                    )
         bound_args = sorted([_convert_bound_to_base(bound_fn(a), registry) for a in args], key=canonical)
         return digest(['eq_condition', eff_op, bound_args]), None
     return digest(['condition', bound_fn(test), truth]), None
+
+
+def decompose_guard_conditions(test, truth, bound_fn, registry, *, bindings=None):
+    """Flatten boolean conjunctions (true `and`, false `or` via De Morgan, and `not`) into atomic normalized guards."""
+    op_raw = test.get('op') if isinstance(test, dict) else None
+    args = (test.get('args') or []) if isinstance(test, dict) else []
+    if op_raw == 'not' and len(args) == 1:
+        return decompose_guard_conditions(args[0], not truth, bound_fn, registry, bindings=bindings)
+    if (op_raw == 'and' and truth) or (op_raw == 'or' and not truth):
+        if args:
+            parts = []
+            for sub in args:
+                parts.extend(decompose_guard_conditions(sub, truth, bound_fn, registry, bindings=bindings))
+            return parts
+    return [normalize_guard_condition(test, truth, bound_fn, registry, bindings=bindings)]
 
 
 def reduce_implied_guards(guards, bound_specs):
@@ -314,12 +358,21 @@ def specialize(expr, step, refs, bindings, producers, facts, registry):
                 if ext_key is not None:
                     evidence['guard_key'] = ext_key
                 else:
-                    gkey, norm_bound = normalize_guard_condition(
+                    parts = decompose_guard_conditions(
                         test, choice['truth'], bound, registry, bindings=bindings
                     )
-                    evidence['guard_key'] = gkey
-                    if norm_bound is not None:
-                        evidence['normalized_bound'] = norm_bound
+                    if len(parts) == 1:
+                        gkey, norm_bound = parts[0]
+                        evidence['guard_key'] = gkey
+                        if norm_bound is not None:
+                            evidence['normalized_bound'] = norm_bound
+                    else:
+                        guard_keys = [k for k, _ in parts]
+                        evidence['guard_keys'] = guard_keys
+                        evidence['guard_key'] = digest(['conjunction', sorted(guard_keys)])
+                        norm_bounds = {k: b for k, b in parts if b is not None}
+                        if norm_bounds:
+                            evidence['normalized_bounds'] = norm_bounds
             checks.append(evidence)
             return visit(node['args'][index])
         args = [visit(a) for a in node['args']]

@@ -1179,3 +1179,366 @@ def test_untaken_choose_branch_prunes_dead_guards_and_rule_obligations() -> None
     ]
     _, _, _, _, _, vp_c = _compile_and_certify(common_facts, steps_c)
     assert equivalent(cert_a, vp_c["goals"][0]["operation_certificate"]) is False
+
+
+def test_validation_state_handles_bound_quantity_helper_steps() -> None:
+    """validation_state must not KeyError on constant helper steps inlined into compiled steps via bound_quantities."""
+    from copy import deepcopy
+    from claimlayer.v4.intermediate import compile_named
+    from claimlayer.v4.repair import validation_state
+
+    docs = {
+        "note": "Patient baseline points is 50. Patient immunocompromised status is No.",
+        "rule": "Rule: If no immunocompromise then +0 points; score = baseline + pts_history.",
+    }
+    ctx = build_context(docs, "Score is 50.")
+    ctx = bind_objective(ctx, {"question": "Score?", "value_type": "number"}, "answer", None, "unit_fp")
+    raw_proposal = {
+        "facts": [
+            {"name": "patient_base", "kind": "literal", "document_id": "note", "quote": "Patient baseline points is 50.", "entity": "patient", "event": "", "concept": "baseline", "value": 50, "unit": None},
+            {"name": "immuno", "kind": "literal", "document_id": "note", "quote": "Patient immunocompromised status is No.", "entity": "patient", "event": "", "concept": "immuno", "value": "No", "unit": None},
+            {"name": "rule_hist", "kind": "quote", "document_id": "rule", "quote": "If no immunocompromise then +0 points"},
+            {"name": "rule_sum", "kind": "quote", "document_id": "rule", "quote": "score = baseline + pts_history"},
+        ],
+        "goals": [
+            {
+                "subject": "patient",
+                "predicate": "score",
+                "concept": "score",
+                "value": 50,
+                "unit": None,
+                "steps": [
+                    {
+                        "name": "pts_history",
+                        "formula": "0",
+                        "unit": None,
+                        "rule_sources": ["rule_hist"],
+                        "applicability": [{"fact": "immuno", "operator": "eq", "value": "No", "unit": None}],
+                    },
+                    {
+                        "name": "total_score",
+                        "formula": "patient_base + pts_history",
+                        "unit": None,
+                        "rule_sources": ["rule_sum"],
+                    },
+                ],
+            }
+        ],
+    }
+    compiled, trace = compile_named(raw_proposal, {"sources": ctx.payload["sources"], "original_claim": "Score is 50."})
+    assert "pts_history" not in trace["goals"]["g1"]["steps"]
+    assert trace["goals"]["g1"]["bound_quantities"] == {"pts_history": ["total_score"]}
+
+    task = capture_task(compiled["task"], ctx, PRODUCER, unit_registry=PHYSICAL_UNITS)
+    prem = build_premises(compiled["premises"], ctx, task, DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS), PRODUCER)
+    plan = capture_plan({"proposed_operations": compiled["proposed_operations"], "plans": compiled["plans"]}, task, prem, PRODUCER)
+    vp = verify_derivation(ctx, task, prem, plan, profile=DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)).payload
+    assert vp["derivation_status"] == "valid"
+
+    event = {
+        "raw_proposal": deepcopy(raw_proposal),
+        "compilation": trace,
+        "verification": {"payload": {**vp, "semantic_review": "no_objection"}},
+        "artifacts": {
+            "task": task.to_dict(),
+            "premises": {"payload": {"admitted": deepcopy(prem.payload["admitted"])}},
+        },
+    }
+    state = validation_state(event)
+    req_g1 = state["validated"]["required"]["g1"]
+    assert ["rule_sources", "rule_hist"] in req_g1
+    assert ["rule_sources", "rule_sum"] in req_g1
+    assert ["applicability", {"fact": "immuno", "operator": "eq", "value": "No", "unit": None}] in req_g1
+    assert len(req_g1) == len({repr(x) for x in req_g1})
+
+
+def _run_named_plan(docs: dict[str, str], claim_text: str, question: str, raw_proposal: dict):
+    from claimlayer.v4.intermediate import compile_named
+
+    ctx = build_context(docs, claim_text)
+    ctx = bind_objective(ctx, {"question": question, "value_type": "number"}, "answer", None, "unit_fp")
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    compiled, trace = compile_named(raw_proposal, {"sources": ctx.payload["sources"], "original_claim": claim_text})
+    task = capture_task(compiled["task"], ctx, PRODUCER, unit_registry=PHYSICAL_UNITS)
+    prem = build_premises(compiled["premises"], ctx, task, profile, PRODUCER)
+    plan = capture_plan({"proposed_operations": compiled["proposed_operations"], "plans": compiled["plans"]}, task, prem, PRODUCER)
+    vp = verify_derivation(ctx, task, prem, plan, profile=profile).payload
+    certify(vp, plan.payload, PHYSICAL_UNITS)
+    return compiled, trace, task, prem, plan, vp
+
+
+def test_score_points_dimensionless_equivalence_and_physical_strictness() -> None:
+    """score_points labels (points/criteria) are compatible and equivalent with scalar None, while physical units stay strict."""
+    from claimlayer.v4.quantities import equal_quantities
+    from claimlayer.v4.reconstruction import ExpressionError, evaluate_expression
+    from claimlayer.v4.semantic_identity import same_value
+
+    assert equal_quantities({"value": 1.5, "unit": "points"}, {"value": 1.5, "unit": None}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 1, "unit": "criteria"}, {"value": 1, "unit": None}, PHYSICAL_UNITS) is True
+    assert same_value({"value": 2, "unit": "pts"}, {"value": 2, "unit": None}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 3, "unit": "m"}, {"value": 3, "unit": None}, PHYSICAL_UNITS) is False
+    assert equal_quantities({"value": 10, "unit": "mEq/L"}, {"value": 10, "unit": "mmol/L"}, PHYSICAL_UNITS) is False
+
+    val, unit = evaluate_expression(
+        {"op": "add", "args": [{"input": "a"}, {"const": 0}]},
+        {"a": 1.5},
+        units_env={"a": "points"},
+        unit_registry=PHYSICAL_UNITS,
+        return_unit=True,
+        exact=True,
+    )
+    assert val == 1.5 and unit == "points"
+    with pytest.raises(ExpressionError, match="UNIT_MISMATCH_IN_PROPOSED_EXPRESSION"):
+        evaluate_expression(
+            {"op": "add", "args": [{"input": "a"}, {"const": 0}]},
+            {"a": 3},
+            units_env={"a": "m"},
+            unit_registry=PHYSICAL_UNITS,
+            return_unit=True,
+            exact=True,
+        )
+
+    docs = {
+        "note": "Patient symptom score is 1.5 points.",
+        "rule": "Total score = symptom score + 0.",
+    }
+    base_facts = [
+        {"name": "sym", "kind": "literal", "document_id": "note", "quote": "symptom score is 1.5 points", "entity": "patient", "event": "", "concept": "sym", "value": 1.5, "unit": "points"},
+        {"name": "r1", "kind": "quote", "document_id": "rule", "quote": "Total score = symptom score + 0."},
+    ]
+    _, _, _, _, _, vp_a = _run_named_plan(
+        docs,
+        "Total is 1.5 points.",
+        "Score?",
+        {
+            "facts": base_facts,
+            "goals": [{"subject": "patient", "predicate": "score", "concept": "score", "value": 1.5, "unit": "points", "steps": [{"name": "total", "formula": "sym + 0", "unit": "points", "rule_sources": ["r1"]}]}],
+        },
+    )
+    _, _, _, _, _, vp_b = _run_named_plan(
+        docs,
+        "Total is 1.5.",
+        "Score?",
+        {
+            "facts": base_facts,
+            "goals": [{"subject": "patient", "predicate": "score", "concept": "score", "value": 1.5, "unit": None, "steps": [{"name": "total", "formula": "sym + 0", "unit": None, "rule_sources": ["r1"]}]}],
+        },
+    )
+    cert_a = vp_a["goals"][0]["operation_certificate"]
+    cert_b = vp_b["goals"][0]["operation_certificate"]
+    assert cert_a["form"] == cert_b["form"]
+    assert equivalent(cert_a, cert_b) is True
+
+
+def test_demorgan_conjunction_flattening_and_eq_guard_unification() -> None:
+    """False disjunctions flatten via De Morgan to match nested branches, while true disjunctions stay unflattened; static/dynamic eq guards unify."""
+    docs = {
+        "note": "Patient temperature is 37 °C. Patient has CKD: Yes.",
+        "rule": "SIRS temp criterion = 1 if T > 38 °C or T < 36 °C else 0. CKD points = 2 if CKD else 0.",
+    }
+    facts = [
+        {"name": "temp", "kind": "literal", "document_id": "note", "quote": "Patient temperature is 37 °C.", "entity": "patient", "event": "", "concept": "temperature", "value": 37, "unit": "degC"},
+        {"name": "ckd", "kind": "literal", "document_id": "note", "quote": "Patient has CKD: Yes.", "entity": "patient", "event": "", "concept": "ckd", "value": "Yes", "unit": None},
+        {"name": "r1", "kind": "quote", "document_id": "rule", "quote": "SIRS temp criterion = 1 if T > 38 °C or T < 36 °C else 0."},
+        {"name": "r2", "kind": "quote", "document_id": "rule", "quote": "CKD points = 2 if CKD else 0."},
+    ]
+    _, _, _, _, _, vp_or_false = _run_named_plan(
+        docs,
+        "Temp score is 0.",
+        "Temp score?",
+        {"facts": [facts[0], facts[2]],
+         "goals": [{"subject": "patient", "predicate": "t_score", "concept": "t_score", "value": 0, "unit": None, "steps": [
+             {"name": "s", "formula": "choose(either(temp > qty(38, 'degC'), temp < qty(36, 'degC')), 1, 0)", "unit": None, "rule_sources": ["r1"]}
+         ]}]},
+    )
+    _, _, _, _, _, vp_nested = _run_named_plan(
+        docs,
+        "Temp score is 0.",
+        "Temp score?",
+        {"facts": [facts[0], facts[2]],
+         "goals": [{"subject": "patient", "predicate": "t_score", "concept": "t_score", "value": 0, "unit": None, "steps": [
+             {"name": "s", "formula": "choose(temp > qty(38, 'degC'), 1, choose(temp < qty(36, 'degC'), 1, 0))", "unit": None, "rule_sources": ["r1"]}
+         ]}]},
+    )
+    _, _, _, _, _, vp_diff_cut = _run_named_plan(
+        docs,
+        "Temp score is 0.",
+        "Temp score?",
+        {"facts": [facts[0], facts[2]],
+         "goals": [{"subject": "patient", "predicate": "t_score", "concept": "t_score", "value": 0, "unit": None, "steps": [
+             {"name": "s", "formula": "choose(temp > qty(38.5, 'degC'), 1, choose(temp < qty(36, 'degC'), 1, 0))", "unit": None, "rule_sources": ["r1"]}
+         ]}]},
+    )
+    c_or = vp_or_false["goals"][0]["operation_certificate"]
+    c_nest = vp_nested["goals"][0]["operation_certificate"]
+    c_diff = vp_diff_cut["goals"][0]["operation_certificate"]
+    assert c_or["form"] == c_nest["form"]
+    assert equivalent(c_or, c_nest) is True
+    assert equivalent(c_or, c_diff) is False
+
+    # When `either(...)` is True, it is a disjunction and MUST NOT match single-branch `temp > 38`.
+    docs_hi = {
+        "note": "Patient temperature is 39 °C.",
+        "rule": "SIRS temp criterion = 1 if T > 38 °C or T < 36 °C else 0.",
+    }
+    facts_hi = [
+        {"name": "temp", "kind": "literal", "document_id": "note", "quote": "Patient temperature is 39 °C.", "entity": "patient", "event": "", "concept": "temperature", "value": 39, "unit": "degC"},
+        {"name": "r1", "kind": "quote", "document_id": "rule", "quote": "SIRS temp criterion = 1 if T > 38 °C or T < 36 °C else 0."},
+    ]
+    _, _, _, _, _, vp_disj = _run_named_plan(
+        docs_hi,
+        "Temp score is 1.",
+        "Temp score?",
+        {"facts": facts_hi, "goals": [{"subject": "patient", "predicate": "t_score", "concept": "t_score", "value": 1, "unit": None, "steps": [{"name": "s", "formula": "choose(either(temp > qty(38, 'degC'), temp < qty(36, 'degC')), 1, 0)", "unit": None, "rule_sources": ["r1"]}]}]},
+    )
+    _, _, _, _, _, vp_single = _run_named_plan(
+        docs_hi,
+        "Temp score is 1.",
+        "Temp score?",
+        {"facts": facts_hi, "goals": [{"subject": "patient", "predicate": "t_score", "concept": "t_score", "value": 1, "unit": None, "steps": [{"name": "s", "formula": "choose(temp > qty(38, 'degC'), 1, 0)", "unit": None, "rule_sources": ["r1"]}]}]},
+    )
+    assert equivalent(vp_disj["goals"][0]["operation_certificate"], vp_single["goals"][0]["operation_certificate"]) is False
+
+    # Static applicability eq guard and dynamic choose(ckd == 'Yes', ...) unify to the same guard key.
+    _, _, _, _, _, vp_static = _run_named_plan(
+        docs,
+        "CKD score is 2.",
+        "CKD score?",
+        {
+            "facts": [facts[1], facts[3]],
+            "goals": [{"subject": "patient", "predicate": "c_score", "concept": "c_score", "value": 2, "unit": None, "steps": [
+                {"name": "pts", "formula": "2", "unit": None, "rule_sources": ["r2"], "applicability": [{"fact": "ckd", "operator": "eq", "value": "Yes", "unit": None}]},
+                {"name": "tot", "formula": "pts + 0", "unit": None, "rule_sources": ["r2"]},
+            ]}],
+        },
+    )
+    _, _, _, _, _, vp_dyn = _run_named_plan(
+        docs,
+        "CKD score is 2.",
+        "CKD score?",
+        {
+            "facts": [facts[1], facts[3]],
+            "goals": [{"subject": "patient", "predicate": "c_score", "concept": "c_score", "value": 2, "unit": None, "steps": [
+                {"name": "tot", "formula": "choose(ckd == 'Yes', 2, 0)", "unit": None, "rule_sources": ["r2"]},
+            ]}],
+        },
+    )
+    assert vp_static["goals"][0]["operation_certificate"]["form"] == vp_dyn["goals"][0]["operation_certificate"]["form"]
+    assert equivalent(vp_static["goals"][0]["operation_certificate"], vp_dyn["goals"][0]["operation_certificate"]) is True
+
+
+def test_physical_units_si_extensions_and_standard_units_unchanged() -> None:
+    """New SI physical/clinical units work with exact scaling while STANDARD_UNITS stays frozen and bare C/F are absent."""
+    from claimlayer.v4.premise_grounding import _quantity_spans
+    from claimlayer.v4.quantities import equal_quantities, scale
+    from claimlayer.v4.vocabulary import STANDARD_UNITS, UnmappedProposal
+
+    for removed in ("uL", "umol/L", "1/uL", "10^3/uL", "degC", "degF", "breaths/min", "mcg/kg/min", "minutes", "pH"):
+        with pytest.raises(UnmappedProposal):
+            STANDARD_UNITS.lookup(removed)
+
+    assert equal_quantities({"value": 9400, "unit": "/mm³"}, {"value": 9.4, "unit": "10^3/uL"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 9.4, "unit": "10^3/uL"}, {"value": 9.4, "unit": "10^9/L"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 150000, "unit": "/uL"}, {"value": 150, "unit": "x10^3/uL"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 1000, "unit": "umol/L"}, {"value": 1, "unit": "mmol/L"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 37, "unit": "°C"}, {"value": 37, "unit": "℃"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 98.6, "unit": "°F"}, {"value": 98.6, "unit": "℉"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 18, "unit": "breaths/min"}, {"value": 18, "unit": "resp/min"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 5, "unit": "mcg/kg/min"}, {"value": 0.005, "unit": "mg/kg/min"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 1.2, "unit": "mg/dL"}, {"value": 1.2, "unit": "mg/100 mL"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 5, "unit": "min"}, {"value": 300, "unit": "s"}, PHYSICAL_UNITS) is True
+
+    with pytest.raises(ValueError, match="Incompatible measurement dimensions"):
+        scale("umol/L", "mg/dL", PHYSICAL_UNITS)
+
+    spans = _quantity_spans("Vitamin C 500 mg daily at 37 ℃", PHYSICAL_UNITS)
+    units_found = [s[3] for s in spans]
+    assert "degC" in units_found and "mg" in units_found and len(units_found) == 2
+
+
+def test_guarded_constant_rubric_sums_compile_and_certify_equivalent() -> None:
+    """Guarded constant rubric helper steps may sum into Σ w_i and match choose(...) identically regardless of order."""
+    from claimlayer.v4.contracts import ContractError
+    from claimlayer.v4.intermediate import compile_named
+
+    docs = {
+        "note": "Patient age is 75 years. Patient CKD: Yes.",
+        "rule": "CCI: +3 points if age >= 70 years; +2 points if CKD. Total = sum of criterion points.",
+    }
+    facts = [
+        {"name": "age", "kind": "literal", "document_id": "note", "quote": "Patient age is 75 years.", "entity": "patient", "event": "", "concept": "age", "value": 75, "unit": "years"},
+        {"name": "ckd", "kind": "literal", "document_id": "note", "quote": "Patient CKD: Yes.", "entity": "patient", "event": "", "concept": "ckd", "value": "Yes", "unit": None},
+        {"name": "r_age", "kind": "quote", "document_id": "rule", "quote": "+3 points if age >= 70 years"},
+        {"name": "r_ckd", "kind": "quote", "document_id": "rule", "quote": "+2 points if CKD"},
+        {"name": "r_sum", "kind": "quote", "document_id": "rule", "quote": "Total = sum of criterion points."},
+    ]
+    _, _, _, _, _, vp_a = _run_named_plan(
+        docs,
+        "CCI is 5 points.",
+        "CCI?",
+        {
+            "facts": facts,
+            "goals": [{"subject": "patient", "predicate": "cci", "concept": "cci", "value": 5, "unit": "points", "steps": [
+                {"name": "pts_age", "formula": "qty(3, 'points')", "unit": "points", "rule_sources": ["r_age"], "applicability": [{"fact": "age", "operator": "ge", "value": 70, "unit": "years"}]},
+                {"name": "pts_ckd", "formula": "qty(2, 'points')", "unit": "points", "rule_sources": ["r_ckd"], "applicability": [{"fact": "ckd", "operator": "eq", "value": "Yes", "unit": None}]},
+                {"name": "total", "formula": "pts_age + pts_ckd", "unit": "points", "rule_sources": ["r_sum"]},
+            ]}],
+        },
+    )
+    _, _, _, _, _, vp_b = _run_named_plan(
+        docs,
+        "CCI is 5.",
+        "CCI?",
+        {
+            "facts": facts,
+            "goals": [{"subject": "patient", "predicate": "cci", "concept": "cci", "value": 5, "unit": None, "steps": [
+                {"name": "total", "formula": "choose(age >= qty(70, 'years'), 3, 0) + choose(ckd == 'Yes', 2, 0)", "unit": None, "rule_sources": ["r_age", "r_ckd", "r_sum"]},
+            ]}],
+        },
+    )
+    _, _, _, _, _, vp_c = _run_named_plan(
+        docs,
+        "CCI is 5 points.",
+        "CCI?",
+        {
+            "facts": facts,
+            "goals": [{"subject": "patient", "predicate": "cci", "concept": "cci", "value": 5, "unit": "points", "steps": [
+                {"name": "pts_ckd", "formula": "qty(2, 'points')", "unit": "points", "rule_sources": ["r_ckd"], "applicability": [{"fact": "ckd", "operator": "eq", "value": "Yes", "unit": None}]},
+                {"name": "pts_age", "formula": "qty(3, 'points')", "unit": "points", "rule_sources": ["r_age"], "applicability": [{"fact": "age", "operator": "ge", "value": 70, "unit": "years"}]},
+                {"name": "total", "formula": "pts_ckd + pts_age", "unit": "points", "rule_sources": ["r_sum"]},
+            ]}],
+        },
+    )
+    cert_a = vp_a["goals"][0]["operation_certificate"]
+    cert_b = vp_b["goals"][0]["operation_certificate"]
+    cert_c = vp_c["goals"][0]["operation_certificate"]
+    assert cert_a["form"] == cert_b["form"] == cert_c["form"]
+    assert equivalent(cert_a, cert_b) is True
+    assert equivalent(cert_a, cert_c) is True
+
+    ctx = build_context(docs, "CCI is 5 points.")
+    sources = ctx.payload["sources"]
+    # Negative check 1: unconditional constant sum STILL fails.
+    with pytest.raises(ContractError, match="needs a source-dependent input"):
+        compile_named(
+            {
+                "facts": [facts[4]],
+                "goals": [{"subject": "patient", "predicate": "cci", "concept": "cci", "value": 5, "unit": None, "steps": [
+                    {"name": "a", "formula": "3", "unit": None, "rule_sources": ["r_sum"]},
+                    {"name": "b", "formula": "2", "unit": None, "rule_sources": ["r_sum"]},
+                    {"name": "tot", "formula": "a + b", "unit": None, "rule_sources": ["r_sum"]},
+                ]}],
+            },
+            {"sources": sources, "original_claim": "CCI is 5."},
+        )
+    # Negative check 2: standalone guarded constant STILL fails.
+    with pytest.raises(ContractError, match="choose\\(condition, yes, no\\)"):
+        compile_named(
+            {
+                "facts": [facts[0], facts[2]],
+                "goals": [{"subject": "patient", "predicate": "cci", "concept": "cci", "value": 3, "unit": None, "steps": [
+                    {"name": "pts_age", "formula": "3", "unit": None, "rule_sources": ["r_age"], "applicability": [{"fact": "age", "operator": "ge", "value": 70, "unit": "years"}]},
+                ]}],
+            },
+            {"sources": sources, "original_claim": "CCI is 3."},
+        )

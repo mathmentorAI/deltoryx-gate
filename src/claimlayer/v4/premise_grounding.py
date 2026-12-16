@@ -21,7 +21,7 @@ from .fidelity import (
 from .normalizers import normalize_date_token, normalize_separator_number
 from .operations import CANONICAL_WEEKDAYS_EN, CANONICAL_WEEKDAYS_ES, normalize_weekday
 from .spans import locate_quote
-from .vocabulary import STANDARD_UNITS, UnitRegistry, UnmappedProposal, label_key
+from .vocabulary import STANDARD_UNITS, Unit, UnitRegistry, UnmappedProposal, label_key
 
 _FORBIDDEN_SOURCE_IDS: frozenset[str] = frozenset({
     "claim",
@@ -324,6 +324,62 @@ def _quantity_spans(text: str, registry: UnitRegistry):
     return details
 
 
+_RATE_PERIOD_PATTERNS: dict[str, re.Pattern[str]] = {
+    "day": re.compile(
+        r"\b(?:daily|per\s+day|a\s+day|each\s+day|every\s+day|"
+        r"(?:in|over)\s+(?:the\s+)?(?:past\s+|last\s+)?24\s*(?:h|hr|hrs|hour|hours)|"
+        r"24[-\s]?(?:h|hr|hrs|hour|hours))\b",
+        re.IGNORECASE,
+    ),
+    "hour": re.compile(
+        r"\b(?:hourly|per\s+hour|an\s+hour|each\s+hour|every\s+hour|"
+        r"(?:in|over)\s+(?:the\s+)?(?:past\s+|last\s+)?(?:1|one)\s*(?:h|hr|hour))\b",
+        re.IGNORECASE,
+    ),
+    "minute": re.compile(
+        r"\b(?:per\s+minute|a\s+minute|each\s+minute|every\s+minute)\b",
+        re.IGNORECASE,
+    ),
+    "year": re.compile(
+        r"\b(?:annual|annually|yearly|per\s+year|per\s+annum|a\s+year|each\s+year|p\.?a\.?)\b",
+        re.IGNORECASE,
+    ),
+    "month": re.compile(
+        r"\b(?:monthly|per\s+month|a\s+month|each\s+month)\b",
+        re.IGNORECASE,
+    ),
+}
+
+_PERIOD_ALIASES: dict[str, str] = {
+    "day": "day",
+    "hr": "hour",
+    "h": "hour",
+    "hour": "hour",
+    "min": "minute",
+    "minute": "minute",
+    "yr": "year",
+    "year": "year",
+    "month": "month",
+}
+
+
+def _parse_periodic_rate_unit(unit_name: str, registry: UnitRegistry) -> tuple[Unit, str] | None:
+    """Split an explicit periodic rate unit into its numerator Unit and period key."""
+    match = re.fullmatch(
+        r"([^/]+)/(day|hr|h|hour|min|minute|year|yr|month)", unit_name
+    ) or re.fullmatch(r"(.+)_per_(day|hour|minute|year|month)", unit_name)
+    if not match:
+        return None
+    period_key = _PERIOD_ALIASES.get(match.group(2).lower())
+    if period_key is None:
+        return None
+    try:
+        num_unit = registry.lookup(match.group(1))
+    except (UnmappedProposal, ValueError):
+        return None
+    return num_unit, period_key
+
+
 def _find_matching_clauses_for_value(
     clauses: Sequence[str],
     value: Any,
@@ -417,6 +473,31 @@ def _find_matching_clauses_for_value(
                     provenance.append("explicit" if u_obj.name in equivalent else "converted")
                 matched_clauses.append(cl)
             elif bound:
+                rate_info = _parse_periodic_rate_unit(u_obj.name, unit_registry)
+                if rate_info is not None and _RATE_PERIOD_PATTERNS[rate_info[1]].search(cl):
+                    num_u, _ = rate_info
+                    num_target_base = abs_target * Decimal(num_u.factor)
+                    rate_eq = [
+                        (src, mag) for mag, base, _, src, _ in typed_details
+                        if unit_registry.lookup(base).dimension == num_u.dimension
+                        and base_quantities_equivalent(
+                            abs(mag), num_target_base, raw_target_dec=abs_target,
+                            target_unit_factor=Decimal(num_u.factor), same_unit=(src == num_u.name),
+                        )
+                    ]
+                    if rate_eq:
+                        rate_eq_ok = [
+                            src for src, mag in rate_eq
+                            if mag == 0 or (mag < 0) == (num_dec < 0)
+                            or (mag > 0 and num_dec < 0 and _negative_direction(direction))
+                        ]
+                        if not rate_eq_ok:
+                            sign_mismatch_seen = True
+                            continue
+                        if provenance is not None:
+                            provenance.append("explicit" if num_u.name in rate_eq_ok else "converted")
+                        matched_clauses.append(cl)
+                        continue
                 unit_mismatch_seen = True
             elif raw_match:
                 if provenance is not None:

@@ -67,8 +67,19 @@ def formula_tree(text, *, allow_quantity=False, allow_scalar=False, step_name=No
     try:
         text = text.strip()
         root = ast.parse(text, mode='eval').body
-    except (SyntaxError, ValueError, RecursionError):
-        fail(f'{prefix}Invalid formula syntax. Use named inputs, arithmetic and qty(number,"unit").')
+    except SyntaxError as exc:
+        detail = f' ({exc.msg})' if exc.msg else ''
+        fail(
+            f'{prefix}Invalid formula syntax{detail}. '
+            'Use named inputs, arithmetic, qty(number,"unit"), and/or/not, '
+            'or flat cases(cond1, val1, cond2, val2, ..., default) instead of deeply nested choose(...).'
+        )
+    except (ValueError, RecursionError):
+        fail(
+            f'{prefix}Invalid formula syntax. '
+            'Use named inputs, arithmetic, qty(number,"unit"), and/or/not, '
+            'or flat cases(cond1, val1, cond2, val2, ..., default) instead of deeply nested choose(...).'
+        )
     if sum(1 for _ in ast.walk(root)) > 600:
         fail(f'{prefix}Formula too large')
     inputs = []
@@ -158,7 +169,7 @@ def formula_tree(text, *, allow_quantity=False, allow_scalar=False, step_name=No
                 return {'op':op,'args':[child(arg) for arg in node.args]}
             fail(
                 f'{prefix}Unsupported function {node.func.id!r} in formula. '
-                'Use arithmetic, comparisons, qty, choose, both, either, invert, or declared primitives.'
+                'Use arithmetic, comparisons, qty, choose, cases, both, either, invert, or declared primitives.'
             )
         snippet = ast.get_source_segment(text, node) or type(node).__name__
         fail(f'{prefix}Unsupported formula element {snippet!r}. Only arithmetic, comparisons, qty and declared primitives are allowed.')

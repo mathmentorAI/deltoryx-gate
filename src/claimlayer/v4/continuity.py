@@ -257,7 +257,10 @@ def progress(state, vp, review, registry):
                 if oid in aligned:
                     detail['alignment_id'] = aligned[oid]['pair_id']
                 ok = (ok and (oid in aligned or fact['kind']==item['source_kind'])
-                      and any(all(ref in g['proof'][k] for k in item['roles']) for g in candidates)
+                      and any(
+                          ref in g['proof']['operand_leaves'] or ref in g['proof']['applicability_leaves']
+                          for g in candidates
+                      )
                       and (oid in aligned or same_value(observed,fact,registry))
                       and item['subject']==fact['entity'] and item['scope']==fact['scope']
                       and item['conditions']==fact['conditions'] and item['revision']==fact['revision_mode']

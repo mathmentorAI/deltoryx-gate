@@ -1750,3 +1750,154 @@ def test_unified_physical_frequency_unit_grounding_and_standard_frozen() -> None
     assert vp["derivation_status"] == "valid"
     units_admitted = {p["predicate"]: p["unit"] for p in prem.payload["admitted"] if p["kind"] == "literal"}
     assert units_admitted["hr"] == "1/min" and units_admitted["rr"] == "1/min"
+
+
+def test_continuity_progress_rechecks_selectors_across_applicability_and_choose() -> None:
+    """continuity.progress accepts selectors switching between operand_leaves and applicability_leaves when forms are equivalent."""
+    from claimlayer.v4.continuity import progress
+    from claimlayer.v4.intermediate import compile_named
+
+    docs = {
+        "note": "Patient age is 75 years. Patient CKD: Yes.",
+        "rule": "CCI: +3 points if age >= 70 years; +2 points if CKD. Total = sum of points.",
+    }
+    facts = [
+        {"name": "age", "kind": "literal", "document_id": "note", "quote": "Patient age is 75 years.", "entity": "patient", "event": "", "concept": "age", "value": 75, "unit": "years"},
+        {"name": "ckd", "kind": "literal", "document_id": "note", "quote": "Patient CKD: Yes.", "entity": "patient", "event": "", "concept": "ckd", "value": "Yes", "unit": None},
+        {"name": "r_age", "kind": "quote", "document_id": "rule", "quote": "+3 points if age >= 70 years"},
+        {"name": "r_ckd", "kind": "quote", "document_id": "rule", "quote": "+2 points if CKD"},
+        {"name": "r_sum", "kind": "quote", "document_id": "rule", "quote": "Total = sum of points."},
+    ]
+    raw_turn1 = {
+        "facts": facts,
+        "goals": [{"subject": "patient", "predicate": "cci", "concept": "cci", "value": None, "unit": "points", "steps": [
+            {"name": "pts_age", "formula": "qty(3, 'points')", "unit": "points", "rule_sources": ["r_age"], "applicability": [{"fact": "age", "operator": "ge", "value": 70, "unit": "years"}]},
+            {"name": "pts_ckd", "formula": "qty(2, 'points')", "unit": "points", "rule_sources": ["r_ckd"], "applicability": [{"fact": "ckd", "operator": "eq", "value": "Yes", "unit": None}]},
+            {"name": "total", "formula": "pts_age + pts_ckd", "unit": "points", "rule_sources": ["r_sum"]},
+        ]}],
+    }
+    raw_turn2 = {
+        "facts": facts,
+        "goals": [{"subject": "patient", "predicate": "cci", "concept": "cci", "value": None, "unit": None, "steps": [
+            {"name": "total", "formula": "choose(age >= qty(70, 'years'), 3, 0) + choose(ckd == 'Yes', 2, 0)", "unit": None, "rule_sources": ["r_age", "r_ckd", "r_sum"]},
+        ]}],
+    }
+
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    ctx1 = bind_objective(build_context(docs, "CCI?"), {"question": "CCI?", "value_type": "number"}, "question", None, "unit_fp")
+    c1, tr1 = compile_named(raw_turn1, {"sources": ctx1.payload["sources"], "original_claim": "CCI?"})
+    t1 = capture_task(c1["task"], ctx1, PRODUCER, unit_registry=PHYSICAL_UNITS)
+    p1 = build_premises(c1["premises"], ctx1, t1, profile, PRODUCER)
+    pl1 = capture_plan({"proposed_operations": c1["proposed_operations"], "plans": c1["plans"]}, t1, p1, PRODUCER)
+    vp1 = verify_derivation(ctx1, t1, p1, pl1, profile=profile).payload
+    certify(vp1, pl1.payload, PHYSICAL_UNITS)
+    # Turn 1 puts selectors in BOTH operand_leaves and applicability_leaves
+    g1_proof = vp1["goals"][0]["proof"]
+    assert set(g1_proof["operand_leaves"]) == {tr1["facts"]["age"], tr1["facts"]["ckd"]}
+    assert set(g1_proof["applicability_leaves"]) == {tr1["facts"]["age"], tr1["facts"]["ckd"]}
+
+    ver1 = VerificationReceipt.create(dict(vp1, semantic_review="no_objection"), producer=PRODUCER, parents=[ctx1])
+    dec1 = DecisionReceipt.create(dict(disposition="INFORM", authorized=False), producer=PRODUCER, parents=[ctx1, ver1])
+    res1 = GateResult(ctx1, t1, p1, pl1, ver1, dec1, {})
+
+    ctx2 = bind_objective(ctx1, {"question": "CCI?", "value_type": "number"}, "question", res1, "unit_fp")
+    c2, tr2 = compile_named(raw_turn2, {"sources": ctx2.payload["sources"], "original_claim": "CCI?"})
+    t2 = capture_task(c2["task"], ctx2, PRODUCER, unit_registry=PHYSICAL_UNITS)
+    p2 = build_premises(c2["premises"], ctx2, t2, profile, PRODUCER)
+    pl2 = capture_plan({"proposed_operations": c2["proposed_operations"], "plans": c2["plans"]}, t2, p2, PRODUCER)
+    vp2 = verify_derivation(ctx2, t2, p2, pl2, profile=profile).payload
+    certify(vp2, pl2.payload, PHYSICAL_UNITS)
+    # Turn 2 uses choose(...) -> applicability_leaves is empty, operand_leaves has both
+    assert vp2["goals"][0]["proof"]["applicability_leaves"] == []
+
+    state2 = ctx2.payload["continuity"]
+    # Build complete links from Turn 1 prior obligations to Turn 2 IDs by matching concept/quote/result
+    by_concept = {f["concept"]: f["claim_id"] for f in p2.payload["admitted"] if f["kind"] == "literal"}
+    by_quote = {f["evidence"]["quote"]: f["claim_id"] for f in p2.payload["admitted"] if f["kind"] == "quote"}
+    links = []
+    for item in state2["prior"]:
+        if item.get("category") == "operational":
+            continue
+        if item["kind"] == "result":
+            links.append({"obligation_id": item["obligation_id"], "current_id": "g1"})
+        elif item["kind"] == "input":
+            links.append({"obligation_id": item["obligation_id"], "current_id": by_concept[item["concept"]]})
+        elif item["kind"] == "rule":
+            links.append({"obligation_id": item["obligation_id"], "current_id": by_quote[item["rule_excerpt"]]})
+
+    prog = progress(state2, vp2, {"answer_goals": ["g1"], "links": links}, PHYSICAL_UNITS)
+    assert prog["status"] == "fulfilled"
+    assert all(c["status"] == "rechecked" for c in prog["checks"])
+
+    # Negative check: dropping an active leaf keeps that input obligation 'open'
+    broken_vp2 = dict(vp2, goals=[{**vp2["goals"][0], "proof": {**vp2["goals"][0]["proof"], "operand_leaves": [tr2["facts"]["age"]]}}])
+    prog_broken = progress(state2, broken_vp2, {"answer_goals": ["g1"], "links": links}, PHYSICAL_UNITS)
+    assert prog_broken["status"] == "open"
+    assert any(c["status"] == "open" and c["kind"] == "input" for c in prog_broken["checks"])
+
+
+def test_clause_scoped_periodic_rate_grounding_and_rejection() -> None:
+    """Periodic-rate units ground exact numerator+period prose in the same clause while rejecting mismatched intervals/scales."""
+    from claimlayer.v4.contracts import ContractError
+
+    positive_cases = [
+        ("Patient had daily urine output of 1500 mL.", 1500, "mL/day"),
+        ("Patient had approximately 800\u202fmL of urine output in the last 24\u202fhours.", 800, "mL/day"),
+        ("Patient annual income is 50000 USD.", 50000, "USD_per_year"),
+        ("Patient hourly drainage is 50 mL.", 50, "mL/hr"),
+    ]
+    for sentence, val, unit_lbl in positive_cases:
+        docs = {"note": sentence, "rule": "Rule: target = val."}
+        _, _, _, _, _, vp = _run_named_plan(
+            docs,
+            f"Target is {val}.",
+            "Target?",
+            {
+                "facts": [
+                    {"name": "v", "kind": "literal", "document_id": "note", "quote": sentence, "entity": "patient", "event": "", "concept": "rate", "value": val, "unit": unit_lbl},
+                    {"name": "r", "kind": "quote", "document_id": "rule", "quote": "Rule: target = val."},
+                ],
+                "goals": [{"subject": "patient", "predicate": "target", "concept": "target", "value": val, "unit": unit_lbl, "steps": [
+                    {"name": "tot", "formula": "v + qty(0, '" + unit_lbl + "')", "unit": unit_lbl, "rule_sources": ["r"]},
+                ]}],
+            },
+        )
+        assert vp["derivation_status"] == "valid", f"Failed positive rate case: {sentence} ({unit_lbl})"
+
+    negative_cases = [
+        ("Patient had 800 mL of urine output in the last 12 hours.", 800, "mL/day"),
+        ("Patient had daily urine output of 1500 L.", 1500, "mL/day"),
+        ("Patient had urine output of 800 mL.", 800, "mL/day"),
+    ]
+    for sentence, val, unit_lbl in negative_cases:
+        docs = {"note": sentence, "rule": "Rule: target = val."}
+        _, _, _, prem, _, vp = _run_named_plan(
+            docs,
+            f"Target is {val}.",
+            "Target?",
+            {
+                "facts": [
+                    {"name": "v", "kind": "literal", "document_id": "note", "quote": sentence, "entity": "patient", "event": "", "concept": "rate", "value": val, "unit": unit_lbl},
+                    {"name": "r", "kind": "quote", "document_id": "rule", "quote": "Rule: target = val."},
+                ],
+                "goals": [{"subject": "patient", "predicate": "target", "concept": "target", "value": val, "unit": unit_lbl, "steps": [
+                    {"name": "tot", "formula": "v + qty(0, '" + unit_lbl + "')", "unit": unit_lbl, "rule_sources": ["r"]},
+                ]}],
+            },
+        )
+        assert prem.payload["rejected"], f"Expected rejection for {sentence} ({unit_lbl})"
+        assert any(r["code"] == "UNIT_MISMATCH_WITH_EVIDENCE" for r in prem.payload["rejected"])
+        assert vp["derivation_status"] == "invalid"
+
+
+def test_formula_tree_syntax_error_includes_reason_and_cases_hint() -> None:
+    """SyntaxError diagnostics surface the exact parser reason and suggest flat cases(...) for deeply nested branches."""
+    from claimlayer.v4.contracts import ContractError
+    from claimlayer.v4.intermediate import formula_tree
+
+    with pytest.raises(ContractError) as exc_info:
+        formula_tree("choose(a > 1, 1, choose(a > 0, 2, 0)", step_name="pts_ph")
+    msg = str(exc_info.value)
+    assert "pts_ph:" in msg
+    assert "was never closed" in msg or "parenthesis" in msg.lower()
+    assert "cases(cond1, val1" in msg

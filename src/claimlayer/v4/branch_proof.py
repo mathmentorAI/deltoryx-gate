@@ -99,13 +99,13 @@ def _terms_to_base(poly_terms, unit_name, registry):
     if not unit_name or registry is None:
         return poly_terms, None
     unit_obj = registry.lookup(unit_name)
-    factor = rational(unit_obj.factor)
+    factor = rational(unit_obj.factor) / rational(100) if unit_obj.dimension == 'ratio' else rational(unit_obj.factor)
     scaled = []
     for key_pairs, coeff_str in poly_terms:
         coeff = rational(Fraction(coeff_str)) * factor
         if coeff:
             scaled.append([key_pairs, str(coeff)])
-    dim = None if unit_obj.dimension == 'score_points' else unit_obj.dimension
+    dim = None if unit_obj.dimension in ('score_points', 'ratio') else unit_obj.dimension
     return sorted(scaled), dim
 
 
@@ -142,13 +142,13 @@ def _expr_dimension(node, bindings, registry):
         if not entry or entry[1] is None:
             return None, True
         dim = registry.lookup(entry[1]).dimension
-        return (None if dim == 'score_points' else dim), True
+        return (None if dim in ('score_points', 'ratio') else dim), True
     if 'const' in node:
         u = node.get('unit')
         if not u:
             return None, True
         dim = registry.lookup(u).dimension
-        return (None if dim == 'score_points' else dim), True
+        return (None if dim in ('score_points', 'ratio') else dim), True
     return None, False
 
 

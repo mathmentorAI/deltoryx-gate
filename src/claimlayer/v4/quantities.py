@@ -61,6 +61,8 @@ def quantity_key(item, registry):
     unit = registry.lookup(item['unit'])
     if unit.dimension == 'score_points':
         return None, rational(value * rational(unit.factor))
+    if unit.dimension == 'ratio':
+        return None, rational(value * rational(unit.factor) / rational(100))
     return unit.dimension, rational(value * rational(unit.factor))
 
 

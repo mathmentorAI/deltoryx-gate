@@ -1901,3 +1901,129 @@ def test_formula_tree_syntax_error_includes_reason_and_cases_hint() -> None:
     assert "pts_ph:" in msg
     assert "was never closed" in msg or "parenthesis" in msg.lower()
     assert "cases(cond1, val1" in msg
+
+
+def test_continuity_progress_resolves_unique_proof_root_id_for_result_link() -> None:
+    """continuity.progress resolves a result link pointing to proof.root (e.g. c1_2) to its unique goal_id (hard_401 pattern)."""
+    from claimlayer.v4.continuity import progress
+    from claimlayer.v4.intermediate import compile_named
+
+    docs = {
+        "note": "Patient BUN is 49 mg/dL. Patient pulse is 130/min.",
+        "rule": "GBS: +4 if BUN > 28 mg/dL else 0; +1 if pulse >= 100/min else 0. Total = sum.",
+    }
+    facts = [
+        {"name": "bun", "kind": "literal", "document_id": "note", "quote": "Patient BUN is 49 mg/dL.", "entity": "patient", "event": "", "concept": "bun", "value": 49, "unit": "mg/dL"},
+        {"name": "hr", "kind": "literal", "document_id": "note", "quote": "Patient pulse is 130/min.", "entity": "patient", "event": "", "concept": "pulse", "value": 130, "unit": "1/min"},
+        {"name": "r1", "kind": "quote", "document_id": "rule", "quote": "GBS: +4 if BUN > 28 mg/dL else 0; +1 if pulse >= 100/min else 0. Total = sum."},
+    ]
+    raw = {
+        "facts": facts,
+        "goals": [{"subject": "patient", "predicate": "gbs", "concept": "gbs", "value": None, "unit": "points", "steps": [
+            {"name": "bun_pts", "formula": "choose(bun > qty(28, 'mg/dL'), qty(4, 'points'), qty(0, 'points'))", "unit": "points", "rule_sources": ["r1"]},
+            {"name": "hr_pts", "formula": "choose(hr >= qty(100, '1/min'), qty(1, 'points'), qty(0, 'points'))", "unit": "points", "rule_sources": ["r1"]},
+            {"name": "total", "formula": "bun_pts + hr_pts", "unit": "points", "rule_sources": ["r1"]},
+        ]}],
+    }
+    profile = DomainProfile(profile_id="phys", unit_registry=PHYSICAL_UNITS)
+    ctx1 = bind_objective(build_context(docs, "GBS?"), {"question": "GBS?", "value_type": "number"}, "question", None, "unit_fp")
+    c1, _ = compile_named(raw, {"sources": ctx1.payload["sources"], "original_claim": "GBS?"})
+    t1 = capture_task(c1["task"], ctx1, PRODUCER, unit_registry=PHYSICAL_UNITS)
+    p1 = build_premises(c1["premises"], ctx1, t1, profile, PRODUCER)
+    pl1 = capture_plan({"proposed_operations": c1["proposed_operations"], "plans": c1["plans"]}, t1, p1, PRODUCER)
+    vp1 = verify_derivation(ctx1, t1, p1, pl1, profile=profile).payload
+    certify(vp1, pl1.payload, PHYSICAL_UNITS)
+    ver1 = VerificationReceipt.create(dict(vp1, semantic_review="no_objection"), producer=PRODUCER, parents=[ctx1])
+    dec1 = DecisionReceipt.create(dict(disposition="INFORM", authorized=False), producer=PRODUCER, parents=[ctx1, ver1])
+    res1 = GateResult(ctx1, t1, p1, pl1, ver1, dec1, {})
+
+    ctx2 = bind_objective(ctx1, {"question": "GBS?", "value_type": "number"}, "question", res1, "unit_fp")
+    c2, _ = compile_named(raw, {"sources": ctx2.payload["sources"], "original_claim": "GBS?"})
+    t2 = capture_task(c2["task"], ctx2, PRODUCER, unit_registry=PHYSICAL_UNITS)
+    p2 = build_premises(c2["premises"], ctx2, t2, profile, PRODUCER)
+    pl2 = capture_plan({"proposed_operations": c2["proposed_operations"], "plans": c2["plans"]}, t2, p2, PRODUCER)
+    vp2 = verify_derivation(ctx2, t2, p2, pl2, profile=profile).payload
+    certify(vp2, pl2.payload, PHYSICAL_UNITS)
+    root_id = vp2["goals"][0]["proof"]["root"]
+    assert root_id != "g1"
+
+    state2 = ctx2.payload["continuity"]
+    by_concept = {f["concept"]: f["claim_id"] for f in p2.payload["admitted"] if f["kind"] == "literal"}
+    by_quote = {f["evidence"]["quote"]: f["claim_id"] for f in p2.payload["admitted"] if f["kind"] == "quote"}
+    links = []
+    for item in state2["prior"]:
+        if item.get("category") == "operational":
+            continue
+        if item["kind"] == "result":
+            # Link to proof root ID (e.g. c1_3) instead of goal_id 'g1'
+            links.append({"obligation_id": item["obligation_id"], "current_id": root_id})
+        elif item["kind"] == "input":
+            links.append({"obligation_id": item["obligation_id"], "current_id": by_concept[item["concept"]]})
+        elif item["kind"] == "rule":
+            links.append({"obligation_id": item["obligation_id"], "current_id": by_quote[item["rule_excerpt"]]})
+
+    prog = progress(state2, vp2, {"answer_goals": ["g1"], "links": links}, PHYSICAL_UNITS)
+    assert prog["status"] == "fulfilled"
+    assert all(ch["status"] == "rechecked" for ch in prog["checks"])
+
+
+def test_ratio_fraction_percent_scalar_equivalence_across_branches_and_products() -> None:
+    """ratio units (fraction/percent) normalize deterministically onto exact scalar proportions (hard_942 pattern)."""
+    from claimlayer.v4.quantities import equal_quantities
+
+    assert equal_quantities({"value": 0.32, "unit": "fraction"}, {"value": 0.32, "unit": None}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 32, "unit": "percent"}, {"value": 0.32, "unit": None}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 32, "unit": "percent"}, {"value": 0.32, "unit": "fraction"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 32, "unit": "percent"}, {"value": 32, "unit": None}, PHYSICAL_UNITS) is False
+    assert equal_quantities({"value": 0.32, "unit": "fraction"}, {"value": 32, "unit": None}, PHYSICAL_UNITS) is False
+
+    docs = {
+        "note": "Patient PaO2 is 80 mmHg. Patient FiO2 is 0.4 fraction. Patient FiO2 pct is 40 %. Patient FiO2 scalar is 0.4.",
+        "rule": "Rule: PF = PaO2 / FiO2; +1 if FiO2 < 0.5 else 0.",
+    }
+    pao2 = {"name": "pao2", "kind": "literal", "document_id": "note", "quote": "Patient PaO2 is 80 mmHg.", "entity": "patient", "event": "", "concept": "pao2", "value": 80, "unit": "mmHg"}
+    r1 = {"name": "r1", "kind": "quote", "document_id": "rule", "quote": "Rule: PF = PaO2 / FiO2; +1 if FiO2 < 0.5 else 0."}
+
+    _, _, _, _, _, vp_frac = _run_named_plan(
+        docs, "Answer is 200 mmHg.", "Answer?",
+        {"facts": [pao2, r1, {"name": "fio2", "kind": "literal", "document_id": "note", "quote": "Patient FiO2 is 0.4 fraction.", "entity": "patient", "event": "", "concept": "fio2", "value": 0.4, "unit": "fraction"}],
+         "goals": [{"subject": "patient", "predicate": "ans", "concept": "ans", "value": 200, "unit": "mmHg", "steps": [
+             {"name": "pf", "formula": "pao2 / fio2", "unit": "mmHg", "rule_sources": ["r1"]},
+             {"name": "ans", "formula": "pf + choose(fio2 < qty(0.5, 'fraction'), qty(0, 'mmHg'), qty(1, 'mmHg'))", "unit": "mmHg", "rule_sources": ["r1"]},
+         ]}]},
+    )
+    _, _, _, _, _, vp_pct = _run_named_plan(
+        docs, "Answer is 200 mmHg.", "Answer?",
+        {"facts": [pao2, r1, {"name": "fio2", "kind": "literal", "document_id": "note", "quote": "Patient FiO2 pct is 40 %.", "entity": "patient", "event": "", "concept": "fio2", "value": 40, "unit": "percent"}],
+         "goals": [{"subject": "patient", "predicate": "ans", "concept": "ans", "value": 200, "unit": "mmHg", "steps": [
+             {"name": "pf", "formula": "pao2 / fio2", "unit": "mmHg", "rule_sources": ["r1"]},
+             {"name": "ans", "formula": "pf + choose(fio2 < qty(50, 'percent'), qty(0, 'mmHg'), qty(1, 'mmHg'))", "unit": "mmHg", "rule_sources": ["r1"]},
+         ]}]},
+    )
+    _, _, _, _, _, vp_scalar = _run_named_plan(
+        docs, "Answer is 200 mmHg.", "Answer?",
+        {"facts": [pao2, r1, {"name": "fio2", "kind": "literal", "document_id": "note", "quote": "Patient FiO2 scalar is 0.4.", "entity": "patient", "event": "", "concept": "fio2", "value": 0.4, "unit": None}],
+         "goals": [{"subject": "patient", "predicate": "ans", "concept": "ans", "value": 200, "unit": "mmHg", "steps": [
+             {"name": "pf", "formula": "pao2 / fio2", "unit": "mmHg", "rule_sources": ["r1"]},
+             {"name": "ans", "formula": "pf + choose(fio2 < 0.5, qty(0, 'mmHg'), qty(1, 'mmHg'))", "unit": "mmHg", "rule_sources": ["r1"]},
+         ]}]},
+    )
+    c_frac = vp_frac["goals"][0]["operation_certificate"]
+    c_pct = vp_pct["goals"][0]["operation_certificate"]
+    c_scal = vp_scalar["goals"][0]["operation_certificate"]
+    assert vp_frac["goals"][0]["reliability"]["grade"] == "C"
+    assert vp_pct["goals"][0]["reliability"]["grade"] == "C"
+    assert vp_scalar["goals"][0]["reliability"]["grade"] == "C"
+    assert c_frac["form"] == c_pct["form"] == c_scal["form"]
+    assert equivalent(c_frac, c_pct) is True
+    assert equivalent(c_frac, c_scal) is True
+
+
+def test_planner39_prompt_includes_cases_and_selector_guidance() -> None:
+    """gate-layers-planner-39 advertises flat cases(...) and active selector usage guidance."""
+    from claimlayer.v4 import DERIVATION_PLANNER_PROMPT_VERSION
+    from claimlayer.v4.plan_synthesis import DERIVATION_PLANNER_PROMPT
+
+    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-39"
+    assert "cases(c1,v1" in DERIVATION_PLANNER_PROMPT
+    assert "step.applicability" in DERIVATION_PLANNER_PROMPT

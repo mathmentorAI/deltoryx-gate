@@ -174,6 +174,14 @@ def progress(state, vp, review, registry):
         bindings[oid] = link['current_id']
     answers = {i:rows[i] for i in ids if rows[i]['derivation_status']=='valid'
                and _value_kind(rows[i]['conclusion']['value']) == state['objective']['value_type']}
+    root_counts = {}
+    root_to_goal = {}
+    for gid, g in answers.items():
+        root_id = (g.get('proof') or {}).get('root')
+        if root_id:
+            root_counts[root_id] = root_counts.get(root_id, 0) + 1
+            root_to_goal[root_id] = gid
+    unique_root_to_goal = {rid: gid for rid, gid in root_to_goal.items() if root_counts[rid] == 1}
     leaves = {pid for g in answers.values() for key in ('operand_leaves','applicability_leaves')
               for pid in g['proof'][key]}
     facts = {f['claim_id']:f for f in vp['evidence_checks'] if f['claim_id'] in leaves
@@ -191,6 +199,9 @@ def progress(state, vp, review, registry):
     for item in prior:
         oid = item['obligation_id']
         ref = bindings.get(oid)
+        if item['kind'] == 'result' and ref not in answers and ref in unique_root_to_goal:
+            ref = unique_root_to_goal[ref]
+            bindings[oid] = ref
         ok = False
         detail = {}
         owner = item.get('owner')

@@ -113,7 +113,7 @@ def atom(f, registry=None):
     unit = f['unit']
     if registry and unit:
         dim = registry.lookup(unit).dimension
-        dimension = None if dim == 'score_points' else dim
+        dimension = None if dim in ('score_points', 'ratio') else dim
     else:
         dimension = unit
     return digest([f['semantic_id'] or f['predicate'], f['entity'], f['polarity'],
@@ -259,7 +259,15 @@ def signature(goal, facts, plan, registry):
             pid_to_symbol[pid] = key
             # Symbols denote base quantities. Recover the local scale for each expression.
             unit = f['unit']
-            factor = rational(registry.lookup(unit).factor) if unit else 1
+            if unit:
+                u_obj = registry.lookup(unit)
+                factor = (
+                    rational(u_obj.factor) / rational(100)
+                    if u_obj.dimension == 'ratio'
+                    else rational(u_obj.factor)
+                )
+            else:
+                factor = 1
             env[pid] = times(variable(key),constant(rational(1)/factor)),unit
             observations[key] = f['value']
     routes = {key:digest([terms(poly),unit]) for key,(poly,unit) in env.items()}
@@ -283,7 +291,7 @@ def signature(goal, facts, plan, registry):
                 dim, base_val = quantity_key(guard, registry)
                 if fact.get('unit'):
                     raw_dim = registry.lookup(fact['unit']).dimension
-                    fact_dim = None if raw_dim == 'score_points' else raw_dim
+                    fact_dim = None if raw_dim in ('score_points', 'ratio') else raw_dim
                 else:
                     fact_dim = None
                 if fact_dim == dim:

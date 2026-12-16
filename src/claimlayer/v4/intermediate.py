@@ -108,16 +108,38 @@ def formula_tree(text, *, allow_quantity=False, allow_scalar=False, step_name=No
             return {'const':node.value}
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             return {'op':'neg','args':[child(node.operand)]}
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return {'op':'not','args':[child(node.operand)]}
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):
+            op_name = 'and' if isinstance(node.op, ast.And) else 'or'
+            return {'op':op_name,'args':[child(v) for v in node.values]}
+        if isinstance(node, ast.IfExp):
+            return {'op':'if','args':[child(node.test), child(node.body), child(node.orelse)]}
         if (isinstance(node, ast.BinOp) and isinstance(node.op,ast.Pow)
                 and isinstance(node.left,ast.Name) and isinstance(node.right,ast.Constant)
                 and type(node.right.value) is int and 2 <= node.right.value <= 8):
             return {'op':'mul','args':[child(node.left) for _ in range(node.right.value)]}
         if isinstance(node, ast.BinOp) and type(node.op) in operators:
             return {'op':operators[type(node.op)],'args':[child(node.left),child(node.right)]}
-        if isinstance(node, ast.Compare) and len(node.ops)==1 and type(node.ops[0]) in operators:
-            return {'op':operators[type(node.ops[0])],'args':[child(node.left),child(node.comparators[0])]}
+        if isinstance(node, ast.Compare) and node.ops and all(type(op) in operators for op in node.ops):
+            if len(node.ops) == 1:
+                return {'op':operators[type(node.ops[0])],'args':[child(node.left),child(node.comparators[0])]}
+            operands = [node.left, *node.comparators]
+            parts = [
+                {'op':operators[type(op)],'args':[child(operands[i]), child(operands[i + 1])]}
+                for i, op in enumerate(node.ops)
+            ]
+            return {'op':'and','args':parts}
         if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and not node.keywords:
             op = aliases.get(node.func.id,node.func.id)
+            if op == 'cases':
+                if len(node.args) < 3 or len(node.args) % 2 == 0:
+                    fail(f'{prefix}cases(...) expects condition, value pairs followed by a default value')
+                compiled_args = [child(arg) for arg in node.args]
+                acc = compiled_args[-1]
+                for i in range(len(compiled_args) - 3, -1, -2):
+                    acc = {'op':'if','args':[compiled_args[i], compiled_args[i + 1], acc]}
+                return acc
             if op=='qty':
                 snippet = ast.get_source_segment(text, node) or 'qty(...)'
                 if len(node.args)==2:

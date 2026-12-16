@@ -1542,3 +1542,211 @@ def test_guarded_constant_rubric_sums_compile_and_certify_equivalent() -> None:
             },
             {"sources": sources, "original_claim": "CCI is 3."},
         )
+
+
+def test_applicability_and_choose_mixed_step_equivalence() -> None:
+    """Mixed operand + static-applicability selector steps match an all-choose formulation (hard_202 Child-Pugh pattern)."""
+    docs = {
+        "note": "Patient bilirubin is 4.3 mg/dL. Patient ascites status is Absent.",
+        "rule": "Child-Pugh: +3 if bili > 3 mg/dL else +1; +1 if ascites Absent else +2. Total = sum.",
+    }
+    facts = [
+        {"name": "bili", "kind": "literal", "document_id": "note", "quote": "Patient bilirubin is 4.3 mg/dL.", "entity": "patient", "event": "", "concept": "bilirubin", "value": 4.3, "unit": "mg/dL"},
+        {"name": "ascites", "kind": "literal", "document_id": "note", "quote": "Patient ascites status is Absent.", "entity": "patient", "event": "", "concept": "ascites", "value": "Absent", "unit": None},
+        {"name": "r_bili", "kind": "quote", "document_id": "rule", "quote": "+3 if bili > 3 mg/dL else +1"},
+        {"name": "r_asc", "kind": "quote", "document_id": "rule", "quote": "+1 if ascites Absent else +2"},
+        {"name": "r_sum", "kind": "quote", "document_id": "rule", "quote": "Total = sum."},
+    ]
+    _, _, _, _, _, vp_a = _run_named_plan(
+        docs,
+        "Score is 4 points.",
+        "Score?",
+        {
+            "facts": facts,
+            "goals": [{"subject": "patient", "predicate": "cp", "concept": "cp", "value": 4, "unit": "points", "steps": [
+                {"name": "bili_pts", "formula": "choose(bili > qty(3, 'mg/dL'), qty(3, 'points'), qty(1, 'points'))", "unit": "points", "rule_sources": ["r_bili"]},
+                {"name": "asc_pts", "formula": "qty(1, 'points')", "unit": "points", "rule_sources": ["r_asc"], "applicability": [{"fact": "ascites", "operator": "eq", "value": "Absent", "unit": None}]},
+                {"name": "total", "formula": "bili_pts + asc_pts", "unit": "points", "rule_sources": ["r_sum"]},
+            ]}],
+        },
+    )
+    _, _, _, _, _, vp_b = _run_named_plan(
+        docs,
+        "Score is 4.",
+        "Score?",
+        {
+            "facts": facts,
+            "goals": [{"subject": "patient", "predicate": "cp", "concept": "cp", "value": 4, "unit": None, "steps": [
+                {"name": "bili_pts", "formula": "choose(bili > qty(3, 'mg/dL'), 3, 1)", "unit": None, "rule_sources": ["r_bili"]},
+                {"name": "asc_pts", "formula": "choose(ascites == 'Absent', 1, 2)", "unit": None, "rule_sources": ["r_asc"]},
+                {"name": "total", "formula": "bili_pts + asc_pts", "unit": None, "rule_sources": ["r_sum"]},
+            ]}],
+        },
+    )
+    cert_a = vp_a["goals"][0]["operation_certificate"]
+    cert_b = vp_b["goals"][0]["operation_certificate"]
+    assert cert_a["form"] == cert_b["form"]
+    assert equivalent(cert_a, cert_b) is True
+
+
+def test_ratio_and_multiplier_exact_product_scaling_and_additive_strictness() -> None:
+    """product_scale scales ratios (percent/fraction) and multipliers exactly (grade C) while additive units stay strict."""
+    from fractions import Fraction
+    from claimlayer.v4.intermediate import formula_tree
+    from claimlayer.v4.quantities import additive_scales, product_scale
+    from claimlayer.v4.reconstruction import ExpressionError, evaluate_expression
+
+    expr_div, _ = formula_tree("pao2 / fio2")
+    assert product_scale(expr_div, {"pao2": "mmHg", "fio2": "percent"}, "mmHg", PHYSICAL_UNITS) == 100
+    assert product_scale(expr_div, {"pao2": "mmHg", "fio2": "fraction"}, "mmHg", PHYSICAL_UNITS) == 1
+
+    expr_mul, _ = formula_tree("amount * rate")
+    assert product_scale(expr_mul, {"amount": "USD", "rate": "percent"}, "USD", PHYSICAL_UNITS) == Fraction(1, 100)
+
+    with pytest.raises(ValueError, match="Incompatible measurement dimensions"):
+        additive_scales(["mmHg", "percent"], PHYSICAL_UNITS)
+    with pytest.raises(ExpressionError, match="UNIT_MISMATCH_IN_PROPOSED_EXPRESSION"):
+        evaluate_expression(
+            {"op": "add", "args": [{"input": "a"}, {"input": "b"}]},
+            {"a": 100, "b": 40},
+            units_env={"a": "mmHg", "b": "percent"},
+            unit_registry=PHYSICAL_UNITS,
+            return_unit=True,
+            exact=True,
+        )
+
+    pf_docs = {
+        "note": "Patient PaO2 is 80 mmHg. Patient FiO2 is 40 %. Patient FiO2 fraction is 0.4 fraction.",
+        "rule": "PF ratio = PaO2 / FiO2.",
+    }
+    _, _, _, _, _, vp_pct = _run_named_plan(
+        pf_docs,
+        "PF ratio is 200 mmHg.",
+        "PF ratio?",
+        {
+            "facts": [
+                {"name": "pao2", "kind": "literal", "document_id": "note", "quote": "Patient PaO2 is 80 mmHg.", "entity": "patient", "event": "", "concept": "pao2", "value": 80, "unit": "mmHg"},
+                {"name": "fio2", "kind": "literal", "document_id": "note", "quote": "Patient FiO2 is 40 %.", "entity": "patient", "event": "", "concept": "fio2", "value": 40, "unit": "percent"},
+                {"name": "r_pf", "kind": "quote", "document_id": "rule", "quote": "PF ratio = PaO2 / FiO2."},
+            ],
+            "goals": [{"subject": "patient", "predicate": "pf", "concept": "pf", "value": 200, "unit": "mmHg", "steps": [
+                {"name": "pf", "formula": "pao2 / fio2", "unit": "mmHg", "rule_sources": ["r_pf"]},
+            ]}],
+        },
+    )
+    _, _, _, _, _, vp_frac = _run_named_plan(
+        pf_docs,
+        "PF ratio is 200 mmHg.",
+        "PF ratio?",
+        {
+            "facts": [
+                {"name": "pao2", "kind": "literal", "document_id": "note", "quote": "Patient PaO2 is 80 mmHg.", "entity": "patient", "event": "", "concept": "pao2", "value": 80, "unit": "mmHg"},
+                {"name": "fio2", "kind": "literal", "document_id": "note", "quote": "Patient FiO2 fraction is 0.4 fraction.", "entity": "patient", "event": "", "concept": "fio2", "value": 0.4, "unit": "fraction"},
+                {"name": "r_pf", "kind": "quote", "document_id": "rule", "quote": "PF ratio = PaO2 / FiO2."},
+            ],
+            "goals": [{"subject": "patient", "predicate": "pf", "concept": "pf", "value": 200, "unit": "mmHg", "steps": [
+                {"name": "pf", "formula": "pao2 / fio2", "unit": "mmHg", "rule_sources": ["r_pf"]},
+            ]}],
+        },
+    )
+    g_pct = vp_pct["goals"][0]
+    g_frac = vp_frac["goals"][0]
+    assert g_pct["derivation_status"] == "valid" and g_pct["reliability"]["grade"] == "C"
+    assert g_pct["verified_steps"][0]["details"]["unit_interpreted"] is False
+    assert g_frac["derivation_status"] == "valid" and g_frac["reliability"]["grade"] == "C"
+    assert g_pct["operation_certificate"]["form"] == g_frac["operation_certificate"]["form"]
+    assert equivalent(g_pct["operation_certificate"], g_frac["operation_certificate"]) is True
+
+
+def test_formula_tree_boolean_and_flat_cases_ergonomics() -> None:
+    """and/or/not, chained comparisons, conditional expressions, and cases(...) compile and certify identically to choose/both/either."""
+    from claimlayer.v4.contracts import ContractError
+    from claimlayer.v4.intermediate import formula_tree
+
+    expr_chain, args_chain = formula_tree("qty(50, 'years') <= age <= qty(59, 'years')")
+    assert args_chain == ["age"]
+    assert expr_chain["op"] == "and"
+
+    with pytest.raises(ContractError, match="cases\\(\\.\\.\\.\\)"):
+        formula_tree("cases(x > 1, 2)")
+
+    docs = {
+        "note": "Patient age is 55 years. Patient SBP is 120 mmHg. Patient DBP is 75 mmHg. Patient MAP is 115 mmHg.",
+        "rule": "Rule: +1 if 50 <= age <= 59; +1 if SBP < 90 or DBP <= 60; +4 if MAP >= 160, +3 if >= 130, +2 if >= 110 else 0.",
+    }
+    facts = [
+        {"name": "age", "kind": "literal", "document_id": "note", "quote": "Patient age is 55 years.", "entity": "patient", "event": "", "concept": "age", "value": 55, "unit": "years"},
+        {"name": "sbp", "kind": "literal", "document_id": "note", "quote": "Patient SBP is 120 mmHg.", "entity": "patient", "event": "", "concept": "sbp", "value": 120, "unit": "mmHg"},
+        {"name": "dbp", "kind": "literal", "document_id": "note", "quote": "Patient DBP is 75 mmHg.", "entity": "patient", "event": "", "concept": "dbp", "value": 75, "unit": "mmHg"},
+        {"name": "map_v", "kind": "literal", "document_id": "note", "quote": "Patient MAP is 115 mmHg.", "entity": "patient", "event": "", "concept": "map", "value": 115, "unit": "mmHg"},
+        {"name": "r1", "kind": "quote", "document_id": "rule", "quote": "Rule: +1 if 50 <= age <= 59; +1 if SBP < 90 or DBP <= 60; +4 if MAP >= 160, +3 if >= 130, +2 if >= 110 else 0."},
+    ]
+    _, _, _, _, _, vp_erg = _run_named_plan(
+        docs,
+        "Score is 3.",
+        "Score?",
+        {
+            "facts": facts,
+            "goals": [{"subject": "patient", "predicate": "sc", "concept": "sc", "value": 3, "unit": None, "steps": [
+                {"name": "p_age", "formula": "1 if qty(50, 'years') <= age <= qty(59, 'years') else 0", "unit": None, "rule_sources": ["r1"]},
+                {"name": "p_bp", "formula": "0 if not (sbp < qty(90, 'mmHg') or dbp <= qty(60, 'mmHg')) else 1", "unit": None, "rule_sources": ["r1"]},
+                {"name": "p_map", "formula": "cases(map_v >= qty(160, 'mmHg'), 4, map_v >= qty(130, 'mmHg'), 3, map_v >= qty(110, 'mmHg'), 2, 0)", "unit": None, "rule_sources": ["r1"]},
+                {"name": "tot", "formula": "p_age + p_bp + p_map", "unit": None, "rule_sources": ["r1"]},
+            ]}],
+        },
+    )
+    _, _, _, _, _, vp_canon = _run_named_plan(
+        docs,
+        "Score is 3.",
+        "Score?",
+        {
+            "facts": facts,
+            "goals": [{"subject": "patient", "predicate": "sc", "concept": "sc", "value": 3, "unit": None, "steps": [
+                {"name": "p_age", "formula": "choose(both(age >= qty(50, 'years'), age <= qty(59, 'years')), 1, 0)", "unit": None, "rule_sources": ["r1"]},
+                {"name": "p_bp", "formula": "choose(either(sbp < qty(90, 'mmHg'), dbp <= qty(60, 'mmHg')), 1, 0)", "unit": None, "rule_sources": ["r1"]},
+                {"name": "p_map", "formula": "choose(map_v >= qty(160, 'mmHg'), 4, choose(map_v >= qty(130, 'mmHg'), 3, choose(map_v >= qty(110, 'mmHg'), 2, 0)))", "unit": None, "rule_sources": ["r1"]},
+                {"name": "tot", "formula": "p_age + p_bp + p_map", "unit": None, "rule_sources": ["r1"]},
+            ]}],
+        },
+    )
+    c1 = vp_erg["goals"][0]["operation_certificate"]
+    c2 = vp_canon["goals"][0]["operation_certificate"]
+    assert c1["form"] == c2["form"]
+    assert equivalent(c1, c2) is True
+
+
+def test_unified_physical_frequency_unit_grounding_and_standard_frozen() -> None:
+    """PHYSICAL_UNITS unifies /min, bpm, and breaths/min as frequency 1/min while STANDARD_UNITS stays frozen."""
+    from claimlayer.v4.quantities import equal_quantities
+    from claimlayer.v4.vocabulary import STANDARD_UNITS, UnmappedProposal
+
+    for lbl in ("1/min", "bpm", "breaths/min"):
+        with pytest.raises(UnmappedProposal):
+            STANDARD_UNITS.lookup(lbl)
+
+    assert equal_quantities({"value": 18, "unit": "/min"}, {"value": 18, "unit": "breaths/min"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 18, "unit": "resp/min"}, {"value": 18, "unit": "1/min"}, PHYSICAL_UNITS) is True
+    assert equal_quantities({"value": 82, "unit": "/min"}, {"value": 82, "unit": "bpm"}, PHYSICAL_UNITS) is True
+
+    docs = {
+        "note": "Patient pulse is 82/min. Patient respirations are 18/min.",
+        "rule": "Rule: sum = pulse + respirations.",
+    }
+    _, _, _, prem, _, vp = _run_named_plan(
+        docs,
+        "Sum is 100/min.",
+        "Sum?",
+        {
+            "facts": [
+                {"name": "hr", "kind": "literal", "document_id": "note", "quote": "Patient pulse is 82/min.", "entity": "patient", "event": "", "concept": "pulse", "value": 82, "unit": "bpm"},
+                {"name": "rr", "kind": "literal", "document_id": "note", "quote": "Patient respirations are 18/min.", "entity": "patient", "event": "", "concept": "respirations", "value": 18, "unit": "breaths/min"},
+                {"name": "r1", "kind": "quote", "document_id": "rule", "quote": "Rule: sum = pulse + respirations."},
+            ],
+            "goals": [{"subject": "patient", "predicate": "freq_sum", "concept": "freq_sum", "value": 100, "unit": "1/min", "steps": [
+                {"name": "tot", "formula": "hr + rr", "unit": "1/min", "rule_sources": ["r1"]},
+            ]}],
+        },
+    )
+    assert vp["derivation_status"] == "valid"
+    units_admitted = {p["predicate"]: p["unit"] for p in prem.payload["admitted"] if p["kind"] == "literal"}
+    assert units_admitted["hr"] == "1/min" and units_admitted["rr"] == "1/min"

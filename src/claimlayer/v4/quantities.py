@@ -166,6 +166,10 @@ def product_signature(label, registry):
     if not label:
         return (), rational(1)
     unit = registry.lookup(label)
+    if unit.dimension == 'ratio':
+        return (), rational(unit.factor) / rational(100)
+    if unit.dimension in ('multiplier', 'score_points'):
+        return (), rational(unit.factor)
     name = unit.name
     if '/' not in name and '*' not in name:
         return ((unit.dimension,1),), rational(unit.factor)

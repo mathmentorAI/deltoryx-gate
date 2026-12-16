@@ -397,8 +397,11 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
     Unit('mL/hr', 'flow_rate_ml_hr', '1', ('mL/h',)),
     Unit('mL/day', 'flow_rate_ml_day', '1', ('mL/24h', 'mL/24hr')),
     Unit('mOsm/kg', 'osmolality', '1', ('mOsm/L',)),
-    Unit('bpm', 'heart_rate', '1', ('beats/min', '/min', 'beats per minute')),
-    Unit('breaths/min', 'respiratory_rate', '1', ('breaths per minute', 'breaths/minute', 'resp/min')),
+    Unit('1/min', 'frequency_per_min', '1', (
+        '/min', 'per min', 'per minute',
+        'bpm', 'beats/min', 'beats per minute',
+        'breaths/min', 'breaths per minute', 'breaths/minute', 'resp/min', 'rpm',
+    )),
     Unit('mcg/kg/min', 'weight_infusion_rate', '1', ('µg/kg/min', 'μg/kg/min', 'ug/kg/min')),
     Unit('mg/kg/min', 'weight_infusion_rate', '1000', ()),
     Unit('pH', 'acidity_ph', '1', ()),

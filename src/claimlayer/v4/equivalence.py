@@ -367,8 +367,11 @@ def signature(goal, facts, plan, registry):
     active_operand_leaves = sorted(pid for pid in goal['proof']['operand_leaves'] if pid in executed_nodes)
     active_rule_leaves = sorted({pid for cid in active_cids for pid in step_rules[cid]})
     active_app_leaves = sorted({pid for cid in active_cids for pid in step_app_leaves[cid]})
-    active_symbols = ({pid_to_symbol[pid] for pid in active_operand_leaves if pid in pid_to_symbol}
-                      | {step_opaque[cid] for cid in active_cids if cid in step_opaque})
+    active_symbols = (
+        {pid_to_symbol[pid] for pid in active_operand_leaves if pid in pid_to_symbol}
+        | {atom(facts[pid], registry) for pid in active_app_leaves if pid in facts and pid not in fixed}
+        | {step_opaque[cid] for cid in active_cids if cid in step_opaque}
+    )
     active_fixed = {pid: fixed[pid] for pid in fixed if pid in active_operand_leaves or pid in active_rule_leaves}
     conditional = set().union(*(v for k,v in domains.items() if k in executed_nodes and k not in domain_nodes)) - domain
     if conditional and not any('corroboration' in c for c in active_branches):

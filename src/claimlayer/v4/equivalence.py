@@ -356,6 +356,7 @@ def signature(goal, facts, plan, registry):
             steps.append(digest([route_expression(expr,dict(zip(spec['inputs'],sources))),unit]))
         elif op=='unit_conversion' and len(args)==1:
             valence = st['details'].get('valence')
+            affine = st['details'].get('affine_conversion')
             if valence is not None:
                 if type(valence) is not int or not (1 <= valence <= 4):
                     raise ValueError('Invalid electrolyte conversion valence')
@@ -372,6 +373,22 @@ def signature(goal, facts, plan, registry):
                 value = times(args[0][0], constant(factor))
                 step_assumptions[cid].append(f'electrolyte_valence:{valence}')
                 steps.append(digest([op, sources, args[0][1], unit, 'valence', valence]))
+            elif affine is not None:
+                if affine not in ('degF_to_degC', 'degC_to_degF'):
+                    raise ValueError('Invalid affine temperature conversion mode')
+                src_u = registry.lookup(args[0][1])
+                tgt_u = registry.lookup(unit)
+                if {src_u.dimension, tgt_u.dimension} != {'temperature_f', 'temperature_c'}:
+                    raise ValueError('Temperature affine conversion requires degF and degC dimensions')
+                if affine == 'degF_to_degC':
+                    if src_u.dimension != 'temperature_f':
+                        raise ValueError('Expected temperature_f source for degF_to_degC')
+                    value = times(combine(args[0][0], constant(-32)), constant(Fraction(5, 9)))
+                else:
+                    if src_u.dimension != 'temperature_c':
+                        raise ValueError('Expected temperature_c source for degC_to_degF')
+                    value = combine(times(args[0][0], constant(Fraction(9, 5))), constant(32))
+                steps.append(digest([op, sources, args[0][1], unit, affine]))
             else:
                 value = times(args[0][0],constant(scale(args[0][1],unit,registry)))
                 steps.append(digest([op,sources,args[0][1],unit]))

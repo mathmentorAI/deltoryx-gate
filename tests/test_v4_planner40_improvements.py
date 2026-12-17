@@ -646,3 +646,163 @@ def test_structural_drops_unknown_reuse_fact_when_supplied_in_facts() -> None:
     }
     with pytest.raises(ContractError):
         _envelope(raw_missing, {"facts": [{"name": "other_fact"}]}, [])
+
+
+def test_quantity_verifier_accepts_valence_conversions_and_affine_temperature() -> None:
+    from fractions import Fraction
+    from claimlayer.v4.justification import InferenceStep, VerificationObligation
+    from claimlayer.v4.precision import display
+    from claimlayer.v4.verifiers import QuantityVerifier, VerifierContext
+
+    ops = build_default_operation_catalog()
+    profile = DomainProfile(profile_id="test_physical", unit_registry=PHYSICAL_UNITS)
+    qv = QuantityVerifier()
+    obl = VerificationObligation(obligation_id="s1::quantities", family="quantities", description="Check units")
+
+    def _run_qv(prem_val, prem_unit, params, conc_val, conc_unit, *, exact_ratio=None):
+        p_node = ClaimNode(
+            claim_id="p1",
+            kind="extraction",
+            predicate="obs",
+            subject="patient",
+            value=prem_val,
+            unit=prem_unit,
+            evidence=[_evidence("note", f"reading {prem_val} {prem_unit}")],
+        )
+        c_node = ClaimNode(
+            claim_id="c1",
+            kind="derivation",
+            predicate="obs_conv",
+            subject="patient",
+            value=conc_val,
+            unit=conc_unit,
+            metadata={"exact_ratio": exact_ratio} if exact_ratio else {},
+        )
+        step = InferenceStep(
+            step_id="s1",
+            premises=("p1",),
+            conclusion_id="c1",
+            operation="unit_conversion",
+            parameters=params,
+        )
+        ctx = VerifierContext(
+            step=step,
+            conclusion=c_node,
+            premises=(p_node,),
+            domain_profile=profile,
+            documents={},
+            layer="execution",
+        )
+        return qv.verify(obl, ctx)
+
+    # 1. Monovalent mEq/L -> mmol/L (valence=1) verified end-to-end
+    r_v1 = _run_qv(141, "mEq/L", {"target_unit": "mmol/L", "valence": 1}, 141, "mmol/L")
+    assert r_v1.status == "verified"
+
+    # 2. Divalent mEq/L -> mmol/L (valence=2) verified end-to-end, wrong numeric refuted
+    r_v2 = _run_qv(4, "mEq/L", {"target_unit": "mmol/L", "valence": 2}, 2, "mmol/L")
+    assert r_v2.status == "verified"
+    r_v2_bad = _run_qv(4, "mEq/L", {"target_unit": "mmol/L", "valence": 2}, 4, "mmol/L")
+    assert r_v2_bad.status == "refuted"
+
+    # 3. degF <-> degC in operations + QuantityVerifier (exact + repeating fraction 99 degF -> 335/9 degC)
+    node_f1 = ClaimNode(
+        claim_id="p1", kind="extraction", predicate="temp_f", subject="patient",
+        value=100.4, unit="degF", evidence=[_evidence("note", "100.4 degF")],
+    )
+    res_f1 = ops.execute("unit_conversion", [node_f1], {"target_unit": "degC"}, profile)
+    assert res_f1.ok and res_f1.value == 38 and res_f1.unit == "degC"
+    assert res_f1.details["affine_conversion"] == "degF_to_degC"
+    assert _run_qv(100.4, "degF", {"target_unit": "degC"}, 38, "degC").status == "verified"
+
+    node_f99 = ClaimNode(
+        claim_id="p1", kind="extraction", predicate="temp_f", subject="patient",
+        value=99, unit="degF", evidence=[_evidence("note", "99 degF")],
+    )
+    res_f99 = ops.execute("unit_conversion", [node_f99], {"target_unit": "degC"}, profile)
+    assert res_f99.ok and res_f99.details["exact_ratio"] == "335/9"
+    assert _run_qv(99, "degF", {"target_unit": "degC"}, res_f99.value, "degC", exact_ratio="335/9").status == "verified"
+
+    node_c37 = ClaimNode(
+        claim_id="p1", kind="extraction", predicate="temp_c", subject="patient",
+        value=37, unit="degC", evidence=[_evidence("note", "37 degC")],
+    )
+    res_c37 = ops.execute("unit_conversion", [node_c37], {"target_unit": "degF"}, profile)
+    assert res_c37.ok and res_c37.value == 98.6
+    assert res_c37.details["affine_conversion"] == "degC_to_degF"
+    assert _run_qv(37, "degC", {"target_unit": "degF"}, 98.6, "degF").status == "verified"
+
+    # 4. Operation certificate equivalence: unit_conversion(degF -> degC) matches explicit (x - 32)*5/9 formula
+    sem_t = digest(["temp_f"])
+    facts_t = {
+        "p1": _lit_fact("p1", "temp_f", 100.4, "degF", "100.4 degF", sem_t),
+        "r1": _rule_fact("r1", "Temp(C) = (Temp(F) - 32) * 5 / 9"),
+    }
+    goal_uc = {
+        "goal_id": "g1",
+        "proof": {"root": "c1", "operand_leaves": ["p1"], "rule_leaves": [], "applicability_leaves": []},
+        "verified_steps": [
+            {
+                "step_id": "s1",
+                "operation": "unit_conversion",
+                "premises": ["p1"],
+                "rule_sources": [],
+                "applicability": [],
+                "conclusion_id": "c1",
+                "recomputed_value": 38,
+                "recomputed_unit": "degC",
+                "details": res_f1.details,
+            }
+        ],
+    }
+    plan_uc = {"proposed_operations": [], "goals": [{"goal_id": "g1", "steps": [{"step_id": "s1", "assumptions": []}]}], "assumptions": []}
+    expr_f = {
+        "op": "mul",
+        "args": [
+            {
+                "op": "div",
+                "args": [
+                    {
+                        "op": "mul",
+                        "args": [
+                            {
+                                "op": "div",
+                                "args": [
+                                    {"op": "sub", "args": [{"input": "t"}, {"const": 32, "unit": "degF"}]},
+                                    {"const": 1, "unit": "degF"},
+                                ],
+                            },
+                            {"const": 5},
+                        ],
+                    },
+                    {"const": 9},
+                ],
+            },
+            {"const": 1, "unit": "degC"},
+        ],
+    }
+    goal_fx = {
+        "goal_id": "g1",
+        "proof": {"root": "c1", "operand_leaves": ["p1"], "rule_leaves": ["r1"], "applicability_leaves": []},
+        "verified_steps": [
+            {
+                "step_id": "s1",
+                "operation": "temp_conv",
+                "premises": ["p1"],
+                "rule_sources": ["r1"],
+                "applicability": [],
+                "conclusion_id": "c1",
+                "recomputed_value": 38,
+                "recomputed_unit": "degC",
+                "details": {"decisions": []},
+            }
+        ],
+    }
+    plan_fx = {
+        "proposed_operations": [{"name": "temp_conv", "inputs": ["t"], "expression": expr_f}],
+        "goals": [{"goal_id": "g1", "steps": [{"step_id": "s1", "assumptions": []}]}],
+        "assumptions": [],
+    }
+    cert_uc = signature(goal_uc, facts_t, plan_uc, PHYSICAL_UNITS)
+    cert_fx = signature(goal_fx, facts_t, plan_fx, PHYSICAL_UNITS)
+    assert equivalent(cert_uc, cert_fx)

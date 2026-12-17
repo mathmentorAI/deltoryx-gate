@@ -968,6 +968,24 @@ def _exec_unit_conversion(
                     "conversion_factor": str(factor),
                 },
             )
+        if {src_u.dimension, tgt_u.dimension} == {"temperature_f", "temperature_c"}:
+            if src_u.dimension == "temperature_f":
+                converted = (rational(val) - rational(32)) * rational(5) / rational(9)
+                mode = "degF_to_degC"
+            else:
+                converted = rational(val) * rational(9) / rational(5) + rational(32)
+                mode = "degC_to_degF"
+            return OperationOutput(
+                ok=True,
+                value=converted,
+                unit=tgt_u.name,
+                details={
+                    "source_value": str(val),
+                    "source_unit": src_u.name,
+                    "target_unit": tgt_u.name,
+                    "affine_conversion": mode,
+                },
+            )
         return OperationOutput(
             ok=False,
             error_code="UNIT_DIMENSION_MISMATCH",
@@ -1349,7 +1367,7 @@ def build_default_operation_catalog() -> OperationCatalog:
                 name="unit_conversion",
                 version="1.0.0",
                 family="quantities",
-                description="Convert a single premise quantity into parameters['target_unit'] within the same UnitRegistry dimension (or between mEq/L and mmol/L/umol/L when an integer parameters['valence'] in 1..4 is declared for semantic audit).",
+                description="Convert a single premise quantity into parameters['target_unit'] within the same UnitRegistry dimension (or degF <-> degC, or between mEq/L and mmol/L/umol/L when an integer parameters['valence'] in 1..4 is declared for semantic audit).",
                 inputs=({"role": "quantity", "type": "quantity", "required": True},),
                 output_type="quantity",
                 executor=_exec_unit_conversion,

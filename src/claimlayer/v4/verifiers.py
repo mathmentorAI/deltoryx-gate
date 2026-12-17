@@ -26,6 +26,7 @@ from .engine import EvidenceLayer, evaluate_unit_admissibility
 from .justification import ClaimNode, InferenceStep, VERIFIER_FAMILIES, VerificationObligation
 from .models import AcceptancePolicy
 from .operations import DEFAULT_OPERATION_CATALOG, normalize_weekday
+from .precision import node_value, rational
 from .vocabulary import UnitRegistry, UnmappedProposal, label_key, normalize_date
 
 VERIFIER_STATUSES: tuple[str, ...] = ("verified", "refuted", "unknown", "not_applicable")
@@ -755,6 +756,7 @@ class QuantityVerifier:
             )
 
         prem_dim = next(iter(p_dims), None)
+        valence = params.get("valence")
         valid_cross_dim_diff = (
             op in {"sub", "diff"}
             and (
@@ -762,7 +764,19 @@ class QuantityVerifier:
                 or (prem_dim == "annual_rate" and conc_dim == "annual_rate_difference")
             )
         )
-        if prem_dim is not None and conc_dim is not None and prem_dim != conc_dim and not valid_cross_dim_diff:
+        valid_valence_conv = (
+            op in {"unit_conversion", "quantities"}
+            and {prem_dim, conc_dim} == {"molar_conc_meq_l", "amount_conc_mmol_l"}
+            and type(valence) is int
+            and 1 <= valence <= 4
+        )
+        valid_temp_conv = (
+            op in {"unit_conversion", "quantities"}
+            and {prem_dim, conc_dim} == {"temperature_f", "temperature_c"}
+        )
+        if prem_dim is not None and conc_dim is not None and prem_dim != conc_dim and not (
+            valid_cross_dim_diff or valid_valence_conv or valid_temp_conv
+        ):
             return VerifierResult(
                 obligation_id=obligation.obligation_id,
                 step_id=context.step.step_id,
@@ -793,25 +807,62 @@ class QuantityVerifier:
             assert p_val is not None
             p_factor = Decimal(registry.lookup(p_uname).factor) if p_uname else Decimal(1)
             c_factor = Decimal(registry.lookup(conc_uname).factor) if conc_uname else Decimal(1)
-            converted_base_p = p_val * p_factor
-            converted_base_c = conc_val * c_factor
             tol = _to_decimal(params.get("tolerance", "0")) or Decimal(0)
-            if abs(converted_base_p - converted_base_c) > tol:
-                return VerifierResult(
-                    obligation_id=obligation.obligation_id,
-                    step_id=context.step.step_id,
-                    family=self.family,
-                    status="refuted",
-                    guarantee_kind=self.guarantee_kind,
-                    evidence={
-                        "premise_base_value": str(converted_base_p),
-                        "conclusion_base_value": str(converted_base_c),
-                        "dimension": prem_dim or conc_dim,
-                    },
-                    reasons=("UNIT_CONVERSION_VALUE_MISMATCH",),
-                    verifier_id=self.verifier_id,
-                    verifier_version=self.version,
-                )
+            if valid_valence_conv or valid_temp_conv:
+                try:
+                    p_rat = rational(node_value(premises[0]))
+                except (ValueError, TypeError, ArithmeticError, InvalidOperation):
+                    p_rat = rational(p_val)
+                try:
+                    c_rat = rational(node_value(conc))
+                except (ValueError, TypeError, ArithmeticError, InvalidOperation):
+                    c_rat = rational(conc_val)
+                if valid_valence_conv:
+                    if prem_dim == "molar_conc_meq_l":
+                        expected_rat = (p_rat * rational(p_factor)) / (rational(c_factor) * rational(valence))
+                    else:
+                        expected_rat = (p_rat * rational(p_factor) * rational(valence)) / rational(c_factor)
+                else:
+                    if prem_dim == "temperature_f":
+                        expected_rat = (p_rat - rational(32)) * rational(5) / rational(9)
+                    else:
+                        expected_rat = p_rat * rational(9) / rational(5) + rational(32)
+                if abs(expected_rat - c_rat) > rational(tol):
+                    return VerifierResult(
+                        obligation_id=obligation.obligation_id,
+                        step_id=context.step.step_id,
+                        family=self.family,
+                        status="refuted",
+                        guarantee_kind=self.guarantee_kind,
+                        evidence={
+                            "expected_converted_value": str(expected_rat),
+                            "conclusion_value": str(c_rat),
+                            "premise_dimension": prem_dim,
+                            "conclusion_dimension": conc_dim,
+                        },
+                        reasons=("UNIT_CONVERSION_VALUE_MISMATCH",),
+                        verifier_id=self.verifier_id,
+                        verifier_version=self.version,
+                    )
+            else:
+                converted_base_p = p_val * p_factor
+                converted_base_c = conc_val * c_factor
+                if abs(converted_base_p - converted_base_c) > tol:
+                    return VerifierResult(
+                        obligation_id=obligation.obligation_id,
+                        step_id=context.step.step_id,
+                        family=self.family,
+                        status="refuted",
+                        guarantee_kind=self.guarantee_kind,
+                        evidence={
+                            "premise_base_value": str(converted_base_p),
+                            "conclusion_base_value": str(converted_base_c),
+                            "dimension": prem_dim or conc_dim,
+                        },
+                        reasons=("UNIT_CONVERSION_VALUE_MISMATCH",),
+                        verifier_id=self.verifier_id,
+                        verifier_version=self.version,
+                    )
 
         return VerifierResult(
             obligation_id=obligation.obligation_id,

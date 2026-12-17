@@ -222,8 +222,18 @@ def _resolve_derivation_profile(
     An explicitly supplied DomainProfile always wins (its own units are used unchanged).
     Otherwise a default profile is built over the named unit profile.
     """
+    source_texts = [d.text for d in docs_map.values()]
     if domain_profile is not None:
         reg = domain_profile.effective_unit_registry()
+        if reg.compositional and source_texts and not getattr(reg, "_source_texts", ()):
+            from dataclasses import replace as _dc_replace
+            try:
+                domain_profile = _dc_replace(domain_profile, unit_registry=reg.with_source_units(source_texts))
+                reg = domain_profile.effective_unit_registry()
+            except TypeError:
+                pass
         return domain_profile, f"domain_profile:{domain_profile.profile_id}", digest(reg.describe())
-    name, reg = resolve_unit_profile(unit_profile, claim, [d.text for d in docs_map.values()])
+    name, reg = resolve_unit_profile(unit_profile, claim, source_texts)
+    if reg.compositional and source_texts:
+        reg = reg.with_source_units(source_texts)
     return DomainProfile(profile_id="default", unit_registry=reg), name, digest(reg.describe())

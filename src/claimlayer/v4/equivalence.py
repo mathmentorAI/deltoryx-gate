@@ -14,7 +14,7 @@ from .precision import rational, resolution
 from .branch_proof import NEGATED, _unit_scale_factor, branch_dependencies, reduce_implied_guards, specialize
 from .proof_search import expression_dependencies
 from .semantic_identity import guard_signature
-from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key, is_dimensionless_unit, resolve_exact_product_unit
+from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key, is_dimensionless_unit, resolve_exact_product_unit, resolve_exact_quotient_unit
 
 
 def constant(n):
@@ -102,9 +102,17 @@ def normalize(node, env, registry, domain, output_unit=None):
         value = times(polys[0],inverse(polys[1],domain))
         if not b:
             return value,a
-        if not a or '__compound__' in units or registry.lookup(a).dimension!=registry.lookup(b).dimension:
+        if not a or '__compound__' in units:
             return value,'__compound__'
-        return times(value,constant(scale(a,b,registry))),None
+        dim_a = registry.lookup(a).dimension
+        dim_b = registry.lookup(b).dimension
+        if dim_a == dim_b:
+            return times(value,constant(scale(a,b,registry))),None
+        if getattr(registry, 'compositional', False):
+            q_u = resolve_exact_quotient_unit(a, b, registry)
+            if q_u is not None:
+                return value, q_u
+        return value,'__compound__'
     if op in ('sqrt','ln','log10','exp','pow'):
         if any(u is not None and not is_dimensionless_unit(u, registry) for u in units):
             raise ValueError('Dimensional operand in nonlinear primitive')
@@ -289,10 +297,11 @@ def signature(goal, facts, plan, registry):
             unit = f['unit']
             if unit:
                 u_obj = registry.lookup(unit)
+                raw_fac = rational(registry.exact_factor(u_obj)) if hasattr(registry, 'exact_factor') else rational(u_obj.factor)
                 factor = (
-                    rational(u_obj.factor) / rational(100)
+                    raw_fac / rational(100)
                     if u_obj.dimension == 'ratio'
-                    else rational(u_obj.factor)
+                    else raw_fac
                 )
             else:
                 factor = 1
@@ -371,7 +380,17 @@ def signature(goal, facts, plan, registry):
                 executed_deps[cid], domain_deps[cid] = branch_dependencies(expr,st,refs,checks)
             preferred = None if expr.get('op')=='if' else unit
             value, inferred = normalize(selected,inputs,registry,local_domain,preferred)
-            if inferred=='__compound__' and st['details'].get('product_factor'):
+            can_product_scale = (
+                inferred == '__compound__'
+                or (
+                    unit is not None
+                    and inferred is not None
+                    and _norm_unit(inferred, registry) != _norm_unit(unit, registry)
+                    and not is_dimensionless_unit(unit, registry)
+                    and expr.get('op') in ('mul', 'div')
+                )
+            )
+            if can_product_scale and st['details'].get('product_factor'):
                 bindings = {k:u for k,(_,u) in zip(spec['inputs'],args,strict=True)}
                 factor = product_scale(expr,bindings,unit,registry)
                 if str(factor)!=st['details']['product_factor']:

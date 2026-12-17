@@ -5,12 +5,18 @@ from fractions import Fraction
 from .precision import display, rational
 
 
+def _reg_factor(unit, registry):
+    if hasattr(registry, 'exact_factor'):
+        return rational(registry.exact_factor(unit))
+    return rational(unit.factor)
+
+
 def scale(source, target, registry):
     """No conversion by spelling similarity, floating tolerance or magnitude alone."""
     a, b = registry.lookup(source), registry.lookup(target)
     if a.dimension != b.dimension:
         raise ValueError('Incompatible measurement dimensions')
-    return rational(a.factor) / rational(b.factor)
+    return rational(_reg_factor(a, registry) / _reg_factor(b, registry))
 
 
 def is_dimensionless_unit(unit_name, registry):
@@ -35,9 +41,9 @@ def additive_scales(units, registry, preferred=None):
             if preferred is not None
             else next((registry.lookup(u).name for u in units if u is not None), None)
         )
-        t_factor = rational(registry.lookup(target).factor) if target else rational(1)
+        t_factor = _reg_factor(registry.lookup(target), registry) if target else rational(1)
         factors = [
-            rational((rational(registry.lookup(u).factor) if u else rational(1)) / t_factor)
+            rational((_reg_factor(registry.lookup(u), registry) if u else rational(1)) / t_factor)
             for u in units
         ]
         return target, factors
@@ -59,11 +65,12 @@ def quantity_key(item, registry):
     if item.get('unit') is None:
         return None, value
     unit = registry.lookup(item['unit'])
+    fac = _reg_factor(unit, registry)
     if unit.dimension in ('score_points', 'count'):
-        return None, rational(value * rational(unit.factor))
+        return None, rational(value * fac)
     if unit.dimension == 'ratio':
-        return None, rational(value * rational(unit.factor) / rational(100))
-    return unit.dimension, rational(value * rational(unit.factor))
+        return None, rational(value * fac / rational(100))
+    return unit.dimension, rational(value * fac)
 
 
 def equal_quantities(left, right, registry):
@@ -167,6 +174,12 @@ def product_signature(label, registry):
     from collections import Counter
     if not label:
         return (), rational(1)
+    if getattr(registry, 'compositional', False):
+        try:
+            sig, fac = registry.dimensional_signature(label)
+            return sig, rational(fac)
+        except ValueError as exc:
+            raise LookupError('Unregistered component') from exc
     unit = registry.lookup(label)
     if unit.dimension == 'ratio':
         return (), rational(unit.factor) / rational(100)
@@ -238,7 +251,35 @@ def resolve_exact_product_unit(unit_names, registry) -> str | None:
     canon = tuple(sorted((k, v) for k, v in powers.items() if v))
     if not canon:
         return None
-    return _exact_product_index(registry).get((canon, factor))
+    matched = _exact_product_index(registry).get((canon, factor))
+    if matched is not None:
+        return matched
+    if getattr(registry, 'compositional', False):
+        expr = '*'.join(f'({n})' if ('/' in n or '*' in n) else n for n in unit_names)
+        u_comp = registry.resolve_optional(expr)
+        if u_comp is not None:
+            if u_comp.dimension.startswith('dim:') and _reg_factor(u_comp, registry) == 1:
+                return registry.base(u_comp.dimension)
+            return u_comp.name
+    return None
+
+
+def resolve_exact_quotient_unit(num_unit: str | None, den_unit: str | None, registry) -> str | None:
+    """Resolve a quotient of two concrete units in a compositional registry."""
+    if (registry is None or not getattr(registry, 'compositional', False)
+            or not num_unit or not den_unit or '__compound__' in (num_unit, den_unit)):
+        return None
+    u0 = registry.resolve_optional(num_unit)
+    u1 = registry.resolve_optional(den_unit)
+    if u0 is None or u1 is None:
+        return None
+    non_comp = ('ratio', 'multiplier', 'score_points', 'count')
+    if u0.dimension in non_comp or u1.dimension in non_comp or u0.dimension == u1.dimension:
+        return None
+    num_expr = f'({u0.name})' if '/' in u0.name else u0.name
+    den_expr = f'({u1.name})' if ('/' in u1.name or '*' in u1.name) else u1.name
+    u_comp = registry.resolve_optional(f'{num_expr}/{den_expr}')
+    return u_comp.name if u_comp is not None else None
 
 
 def product_scale(expr, units, target, registry):

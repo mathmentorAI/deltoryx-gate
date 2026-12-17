@@ -66,7 +66,7 @@ def corroboration(test, truth, refs, producers, facts, guards, registry):
     quantum = resolution(source['evidence']['quote'],source['value'])
     if not quantum:
         return None
-    factor = rational(registry.lookup(source['unit']).factor) if source['unit'] else 1
+    factor = rational(registry.exact_factor(source['unit'])) if source['unit'] else 1
     bounds = interval(source['value'],quantum,factor)
     lo, hi, lc, rc = bounds
     if not ((lo < actual or (lc and lo==actual)) and (actual < hi or (rc and actual==hi))):
@@ -99,7 +99,8 @@ def _terms_to_base(poly_terms, unit_name, registry):
     if not unit_name or registry is None:
         return poly_terms, None
     unit_obj = registry.lookup(unit_name)
-    factor = rational(unit_obj.factor) / rational(100) if unit_obj.dimension == 'ratio' else rational(unit_obj.factor)
+    raw_fac = rational(registry.exact_factor(unit_obj)) if hasattr(registry, 'exact_factor') else rational(unit_obj.factor)
+    factor = raw_fac / rational(100) if unit_obj.dimension == 'ratio' else raw_fac
     scaled = []
     for key_pairs, coeff_str in poly_terms:
         coeff = rational(Fraction(coeff_str)) * factor

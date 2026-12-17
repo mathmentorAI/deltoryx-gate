@@ -385,14 +385,15 @@ def test_compound_dosing_add_sub_and_mme_equivalence() -> None:
     )
     assert val_mix == 31 and u_mix == "mg/day"
 
-    # Unregistered compound product addition fails cleanly with UNIT_MISMATCH_IN_PROPOSED_EXPRESSION
+    # Unregistered/incompatible compound product addition fails cleanly with UNIT_MISMATCH_IN_PROPOSED_EXPRESSION
+    from claimlayer.v4.vocabulary import STANDARD_UNITS
     expr_bad, _ = formula_tree("a * b + c * d")
     with pytest.raises(ExpressionError, match="UNIT_MISMATCH_IN_PROPOSED_EXPRESSION"):
         evaluate_expression(
             expr_bad,
             {"a": 1, "b": 2, "c": 3, "d": 4},
-            units_env={"a": "mg", "b": "m", "c": "mg", "d": "m"},
-            unit_registry=PHYSICAL_UNITS,
+            units_env={"a": "USD", "b": "hours", "c": "USD", "d": "hours"},
+            unit_registry=STANDARD_UNITS,
         )
 
 

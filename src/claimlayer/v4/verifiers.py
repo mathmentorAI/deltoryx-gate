@@ -805,8 +805,10 @@ class QuantityVerifier:
         if op in {"unit_conversion", "quantities"} and resolved_premises and resolved_premises[0][0] is not None and conc_val is not None:
             p_val, p_uname, _ = resolved_premises[0]
             assert p_val is not None
-            p_factor = Decimal(registry.lookup(p_uname).factor) if p_uname else Decimal(1)
-            c_factor = Decimal(registry.lookup(conc_uname).factor) if conc_uname else Decimal(1)
+            p_rat_fac = rational(registry.exact_factor(p_uname)) if p_uname and hasattr(registry, "exact_factor") else rational(registry.lookup(p_uname).factor) if p_uname else rational(1)
+            c_rat_fac = rational(registry.exact_factor(conc_uname)) if conc_uname and hasattr(registry, "exact_factor") else rational(registry.lookup(conc_uname).factor) if conc_uname else rational(1)
+            p_factor = Decimal(p_rat_fac.numerator) / Decimal(p_rat_fac.denominator)
+            c_factor = Decimal(c_rat_fac.numerator) / Decimal(c_rat_fac.denominator)
             tol = _to_decimal(params.get("tolerance", "0")) or Decimal(0)
             if valid_valence_conv or valid_temp_conv:
                 try:

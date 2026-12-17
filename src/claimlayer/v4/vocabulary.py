@@ -9,11 +9,13 @@ explicitly define.
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
+from fractions import Fraction
 import re
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from .normalizers import (
     NORMALIZER_VERSION,
@@ -213,13 +215,93 @@ class Unit:
             raise ValueError('Unit factors must be positive')
 
 
+_NON_COMPOSITIONAL_DIMENSIONS = frozenset({
+    'ratio', 'multiplier', 'score_points', 'count',
+    'ratio_difference', 'annual_rate', 'annual_rate_difference',
+})
+_SI_PREFIX_EXPONENTS: tuple[tuple[str, int], ...] = (
+    ('mc', -6),
+    ('p', -12),
+    ('n', -9),
+    ('u', -6),
+    ('µ', -6),
+    ('μ', -6),
+    ('m', -3),
+    ('c', -2),
+    ('d', -1),
+    ('k', 3),
+    ('M', 6),
+    ('G', 9),
+)
+_SI_STEM_CANON: dict[str, str] = {
+    'g': 'g',
+    'm': 'm',
+    'L': 'L',
+    'l': 'L',
+    's': 's',
+}
+_OPAQUE_STOPWORDS = frozenset({
+    'a', 'an', 'and', 'are', 'as', 'at', 'by', 'con', 'de', 'el', 'en',
+    'for', 'in', 'is', 'la', 'las', 'los', 'no', 'o', 'of', 'on', 'or',
+    'para', 'per', 'por', 'sin', 'the', 'to', 'un', 'una', 'was', 'were',
+    'with', 'y', 'yes', 'not',
+})
+_COMP_ALLOWED_CHARS_RE = re.compile(r'^[A-Za-z0-9µμ°%$€£\^*/·⋅×²³⁴⁻¹⁻²⁻³()\s._-]+$')
+_COMP_ATOM_RE = re.compile(
+    r'^([A-Za-zµμ°%$€£][A-Za-z0-9µμ°._-]*?)(?:\^(-?[1-6])|(?<=[A-Za-zµμ])([2-6]))?$'
+)
+_COMP_TEN_POW_RE = re.compile(r'^(?:[x×]\s*)?10\^(-?\d{1,2})$')
+_OPAQUE_LABEL_RE = re.compile(r'^[A-Za-zµμ°][A-Za-z0-9µμ°/%^._-]{0,23}$')
+
+
+def _decimal_factor_str(frac: Fraction) -> str:
+    """Format a positive Fraction as a Decimal-compatible factor string without losing exact powers of 10."""
+    if frac.denominator == 1:
+        return str(frac.numerator)
+    d = frac.denominator
+    twos = 0
+    fives = 0
+    while d % 2 == 0:
+        d //= 2
+        twos += 1
+    while d % 5 == 0:
+        d //= 5
+        fives += 1
+    if d == 1:
+        scale_exp = max(twos, fives)
+        dec = (Decimal(frac.numerator) * (Decimal(10) ** scale_exp) / Decimal(frac.denominator)).scaleb(-scale_exp)
+        norm = dec.normalize()
+        if norm == norm.to_integral_value():
+            norm = norm.quantize(Decimal(1))
+        return format(norm, 'f')
+    with localcontext() as ctx:
+        ctx.prec = 28
+        dec = Decimal(frac.numerator) / Decimal(frac.denominator)
+    return format(dec.normalize(), 'f')
+
+
 class UnitRegistry:
-    def __init__(self, units=()):
+    def __init__(self, units=(), *, compositional: bool = False, source_texts: Sequence[str] = ()):
         self._units: dict[str, Unit] = {}
         self._labels: dict[str, str] = {}
         self._base: dict[str, str] = {}
+        self._compositional = bool(compositional)
+        self._source_texts: tuple[str, ...] = tuple(
+            t for t in source_texts if isinstance(t, str) and t
+        )
+        self._dynamic_units: dict[str, Unit] = {}
+        self._dynamic_bases: dict[str, str] = {}
+        self._exact_factors: dict[str, Fraction] = {}
+        self._predeclared_sigs: dict[str, tuple[tuple[tuple[str, int], ...], Fraction]] | None = None
+        self._sig_to_units: dict[tuple[tuple[str, int], ...], list[tuple[Unit, Fraction]]] | None = None
+        self._sig_to_unique_dim: dict[tuple[tuple[str, int], ...], str | None] | None = None
+        self._sig_fac_to_unit: dict[tuple[tuple[tuple[str, int], ...], Fraction], Unit | None] | None = None
         for unit in units:
             self.add(unit)
+
+    @property
+    def compositional(self) -> bool:
+        return self._compositional
 
     def add(self, unit: Unit):
         if unit.name in self._units:
@@ -230,13 +312,16 @@ class UnitRegistry:
                 raise ValueError(f'Ambiguous unit label {label!r}')
             self._labels[key] = unit.name
         self._units[unit.name] = unit
+        self._exact_factors[unit.name] = Fraction(Decimal(unit.factor))
         if Decimal(unit.factor) == 1:
             if unit.dimension in self._base and self._base[unit.dimension] != unit.name:
                 raise ValueError(f'Two base units for dimension {unit.dimension}')
             self._base[unit.dimension] = unit.name
+        self._predeclared_sigs = None
 
-    def extend(self, units):
-        registry = UnitRegistry(self._units.values())
+    def extend(self, units, *, compositional: bool | None = None):
+        comp = self._compositional if compositional is None else bool(compositional)
+        registry = UnitRegistry(self._units.values(), compositional=comp, source_texts=self._source_texts)
         for unit in units:
             registry.add(unit)
         return registry
@@ -251,20 +336,335 @@ class UnitRegistry:
         for name, unit in self._units.items():
             extra = tuple(a for a in aliases.get(name, ()) if a not in unit.aliases)
             units.append(replace(unit, aliases=unit.aliases + extra) if extra else unit)
-        return UnitRegistry(units)
+        return UnitRegistry(units, compositional=self._compositional, source_texts=self._source_texts)
+
+    def with_source_units(self, source_texts: Sequence[str]) -> 'UnitRegistry':
+        """Return a registry view sharing static units while anchoring opaque case units in source_texts."""
+        return UnitRegistry(
+            self._units.values(),
+            compositional=self._compositional,
+            source_texts=source_texts,
+        )
+
+    def exact_factor(self, unit_or_name: Unit | str) -> Fraction:
+        name = unit_or_name.name if isinstance(unit_or_name, Unit) else str(unit_or_name)
+        if name in self._exact_factors:
+            return self._exact_factors[name]
+        u = unit_or_name if isinstance(unit_or_name, Unit) else self.lookup(name)
+        return Fraction(Decimal(u.factor))
+
+    def _split_top_level(self, text: str, sep: str) -> list[str]:
+        parts: list[str] = []
+        depth = 0
+        start = 0
+        for idx, ch in enumerate(text):
+            if ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+                if depth < 0:
+                    return []
+            elif ch == sep and depth == 0:
+                parts.append(text[start:idx])
+                start = idx + 1
+        if depth != 0:
+            return []
+        parts.append(text[start:])
+        return parts
+
+    def _resolve_atom_base(self, atom: str) -> tuple[str, Fraction] | None:
+        key = label_key(atom)
+        if key in self._labels:
+            u = self._units[self._labels[key]]
+            if u.dimension in _NON_COMPOSITIONAL_DIMENSIONS:
+                return None
+            if '/' in u.name or '*' in u.name:
+                return None
+            return u.name, Fraction(Decimal(u.factor))
+        # Try case-sensitive SI prefix + core SI stem ('g', 'm', 'L'/'l', 's')
+        for pref, exp in _SI_PREFIX_EXPONENTS:
+            if atom.startswith(pref) and len(atom) > len(pref):
+                stem_raw = atom[len(pref):]
+                stem_canon = _SI_STEM_CANON.get(stem_raw)
+                if stem_canon and label_key(stem_canon) in self._labels:
+                    stem_u = self._units[self._labels[label_key(stem_canon)]]
+                    if '/' not in stem_u.name and '*' not in stem_u.name:
+                        return stem_u.name, (Fraction(10) ** exp) * Fraction(Decimal(stem_u.factor))
+        return None
+
+    def _expand_predeclared_expr(self, name: str) -> tuple[tuple[tuple[str, int], ...], Fraction, bool] | None:
+        """Expand a predeclared unit into atomic dimensions and factor; flag dimension cancellations."""
+        u = self._units[name]
+        if u.dimension in _NON_COMPOSITIONAL_DIMENSIONS:
+            return None
+        if '/' not in u.name and '*' not in u.name:
+            return ((u.dimension, 1),), Fraction(Decimal(u.factor)), False
+        powers: Counter[str] = Counter()
+        factor = Fraction(1)
+        seen_dims: dict[str, int] = {}
+        for i, part in enumerate(u.name.split('/')):
+            sign = 1 if i == 0 else -1
+            for raw_term in part.split('*'):
+                term = raw_term.strip()
+                if i == 0 and term == '1':
+                    continue
+                m = _COMP_ATOM_RE.fullmatch(term)
+                if not m:
+                    return None
+                base_res = self._resolve_atom_base(m.group(1))
+                if base_res is None:
+                    return None
+                comp_name, comp_fac = base_res
+                comp_u = self._units[comp_name]
+                exp_val = sign * int(m.group(2) or m.group(3) or 1)
+                if comp_u.dimension in seen_dims and seen_dims[comp_u.dimension] * exp_val < 0:
+                    seen_dims[comp_u.dimension] = 0
+                elif comp_u.dimension not in seen_dims:
+                    seen_dims[comp_u.dimension] = exp_val
+                powers[comp_u.dimension] += exp_val
+                factor *= comp_fac ** exp_val
+        cancelled = any(v == 0 for v in seen_dims.values())
+        sig = tuple(sorted((d, e) for d, e in powers.items() if e))
+        return sig, factor, cancelled
+
+    def _ensure_sig_index(self) -> None:
+        if self._predeclared_sigs is not None:
+            return
+        pre_sigs: dict[str, tuple[tuple[tuple[str, int], ...], Fraction]] = {}
+        sig_to_units: dict[tuple[tuple[str, int], ...], list[tuple[Unit, Fraction]]] = {}
+        sig_to_dim: dict[tuple[tuple[str, int], ...], str | None] = {}
+        sig_fac_to_unit: dict[tuple[tuple[tuple[str, int], ...], Fraction], Unit | None] = {}
+        for unit in self._units.values():
+            expanded = self._expand_predeclared_expr(unit.name)
+            if expanded is None:
+                continue
+            sig, fac, cancelled = expanded
+            if not sig:
+                continue
+            pre_sigs[unit.name] = (sig, fac)
+            sig_to_units.setdefault(sig, []).append((unit, fac))
+            if not cancelled:
+                prev_dim = sig_to_dim.get(sig, unit.dimension)
+                sig_to_dim[sig] = unit.dimension if prev_dim == unit.dimension else None
+                key = (sig, fac)
+                sig_fac_to_unit[key] = None if key in sig_fac_to_unit else unit
+        self._predeclared_sigs = pre_sigs
+        self._sig_to_units = sig_to_units
+        self._sig_to_unique_dim = sig_to_dim
+        self._sig_fac_to_unit = sig_fac_to_unit
+
+    def _parse_expr_factors(self, raw_expr: str) -> tuple[Counter[str], Fraction, list[str], bool] | None:
+        text = raw_expr.strip()
+        for src, dst in (('²', '^2'), ('³', '^3'), ('⁴', '^4'), ('⁻¹', '^-1'), ('⁻²', '^-2'), ('⁻³', '^-3'), ('·', '*'), ('⋅', '*')):
+            text = text.replace(src, dst)
+        text = re.sub(r'\s+per\s+', '/', text, flags=re.IGNORECASE)
+        slash_parts = self._split_top_level(text, '/')
+        if not slash_parts or len(slash_parts) > 4:
+            return None
+        powers: Counter[str] = Counter()
+        total_factor = Fraction(1)
+        canon_parts: list[str] = []
+        has_power_or_slash = len(slash_parts) > 1 or '*' in text or '^' in text
+
+        def _consume(segment: str, sign: int, seg_idx: int) -> list[str] | None:
+            nonlocal total_factor, has_power_or_slash
+            s = segment.strip()
+            if seg_idx == 0 and s in ('', '1'):
+                return ['1']
+            if s.startswith('(') and s.endswith(')'):
+                s = s[1:-1].strip()
+                has_power_or_slash = True
+            if not s:
+                return None
+            star_parts = self._split_top_level(s, '*')
+            if not star_parts:
+                return None
+            out_terms: list[str] = []
+            for raw_t in star_parts:
+                t = raw_t.strip()
+                if not t:
+                    return None
+                if t.startswith('(') and t.endswith(')'):
+                    t = t[1:-1].strip()
+                m_pow10 = _COMP_TEN_POW_RE.fullmatch(t)
+                if m_pow10:
+                    exp10 = int(m_pow10.group(1))
+                    if abs(exp10) > 12:
+                        return None
+                    total_factor *= (Fraction(10) ** exp10) ** sign
+                    out_terms.append(f'10^{exp10}')
+                    has_power_or_slash = True
+                    continue
+                m_atom = _COMP_ATOM_RE.fullmatch(t)
+                if not m_atom:
+                    return None
+                atom_tok = m_atom.group(1)
+                exp_str = m_atom.group(2) or m_atom.group(3)
+                local_exp = int(exp_str) if exp_str else 1
+                if abs(local_exp) > 6:
+                    return None
+                if exp_str:
+                    has_power_or_slash = True
+                atom_key = label_key(atom_tok)
+                self._ensure_sig_index()
+                assert self._predeclared_sigs is not None
+                if atom_key in self._labels and self._labels[atom_key] in self._predeclared_sigs:
+                    pname = self._labels[atom_key]
+                    p_sig, p_fac = self._predeclared_sigs[pname]
+                    eff_exp = sign * local_exp
+                    for dim_k, dim_e in p_sig:
+                        powers[dim_k] += dim_e * eff_exp
+                    total_factor *= p_fac ** eff_exp
+                    out_terms.append(pname if local_exp == 1 else f'{pname}^{local_exp}')
+                    continue
+                base_res = self._resolve_atom_base(atom_tok)
+                if base_res is None:
+                    return None
+                comp_name, comp_fac = base_res
+                comp_u = self._units[comp_name]
+                eff_exp = sign * local_exp
+                powers[comp_u.dimension] += eff_exp
+                total_factor *= comp_fac ** eff_exp
+                # Keep explicit SI-prefixed spelling (e.g. 'cm', 'ng', 'km') intact.
+                canon_atom = comp_name if comp_fac == Fraction(Decimal(comp_u.factor)) else atom_tok
+                out_terms.append(canon_atom if local_exp == 1 else f'{canon_atom}^{local_exp}')
+            return out_terms
+
+        for idx, seg in enumerate(slash_parts):
+            seg_terms = _consume(seg, 1 if idx == 0 else -1, idx)
+            if seg_terms is None:
+                return None
+            joined = '*'.join(seg_terms) if len(seg_terms) == 1 else ('(' + '*'.join(seg_terms) + ')' if idx > 0 else '*'.join(seg_terms))
+            canon_parts.append(joined)
+        return powers, total_factor, canon_parts, has_power_or_slash
+
+    def _parse_compositional_unit(self, label: str) -> tuple[Unit, Fraction, tuple[tuple[str, int], ...]] | None:
+        if not self._compositional or not isinstance(label, str):
+            return None
+        clean = label.strip()
+        if not clean or len(clean) > 64 or not _COMP_ALLOWED_CHARS_RE.fullmatch(clean):
+            return None
+        parsed = self._parse_expr_factors(clean)
+        if parsed is None:
+            return None
+        powers, total_factor, canon_parts, _ = parsed
+        sig = tuple(sorted((d, e) for d, e in powers.items() if e))
+        if not sig:
+            return None
+        self._ensure_sig_index()
+        assert self._sig_fac_to_unit is not None and self._sig_to_unique_dim is not None and self._sig_to_units is not None
+        exact_pre = self._sig_fac_to_unit.get((sig, total_factor))
+        if exact_pre is not None:
+            return exact_pre, Fraction(Decimal(exact_pre.factor)), sig
+
+        canon_name = '/'.join(canon_parts)
+        existing_dim = self._sig_to_unique_dim.get(sig)
+        if existing_dim is not None:
+            base_name = self._base.get(existing_dim)
+            if base_name and base_name in self._predeclared_sigs:
+                _, base_atomic_fac = self._predeclared_sigs[base_name]
+                rel_factor = total_factor / base_atomic_fac
+                u = Unit(canon_name, existing_dim, _decimal_factor_str(rel_factor))
+                return u, rel_factor, sig
+
+        comp_dim = 'dim:' + '*'.join(f'{d}^{e}' if e != 1 else d for d, e in sig)
+        base_num = '*'.join(
+            self.base(d) if e == 1 else f'{self.base(d)}^{e}'
+            for d, e in sig if e > 0 and d in self._base
+        ) or '1'
+        base_den_terms = [
+            self.base(d) if e == -1 else f'{self.base(d)}^{-e}'
+            for d, e in sig if e < 0 and d in self._base
+        ]
+        if base_den_terms:
+            den_str = base_den_terms[0] if len(base_den_terms) == 1 else '(' + '*'.join(base_den_terms) + ')'
+            base_name = f'{base_num}/{den_str}'
+        else:
+            base_name = base_num
+        self._dynamic_bases.setdefault(comp_dim, base_name)
+        u = Unit(canon_name, comp_dim, _decimal_factor_str(total_factor))
+        return u, total_factor, sig
+
+    def _lookup_source_opaque_unit(self, label: str) -> Unit | None:
+        if not self._compositional or not self._source_texts or not isinstance(label, str):
+            return None
+        clean = label.strip()
+        if not clean or not _OPAQUE_LABEL_RE.fullmatch(clean):
+            return None
+        if clean.casefold() in _OPAQUE_STOPWORDS:
+            return None
+        esc = re.escape(clean)
+        num_bound_pat = re.compile(
+            r'(?<![0-9.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?\s*' + esc + r'(?![A-Za-z0-9_])'
+        )
+        decl_pat = re.compile(
+            r'(?:\b(?:in|units?\s+(?:of|is|are))\s+' + esc + r'(?![A-Za-z0-9_])|\(\s*' + esc + r'\s*\))'
+        )
+        if not any(num_bound_pat.search(src) or decl_pat.search(src) for src in self._source_texts):
+            return None
+        dim = f'opaque:{label_key(clean)}'
+        self._dynamic_bases.setdefault(dim, clean)
+        return Unit(clean, dim, '1')
+
+    def resolve_optional(self, label: str | None) -> Unit | None:
+        if not isinstance(label, str) or not label.strip():
+            return None
+        try:
+            return self.lookup(label)
+        except UnmappedProposal:
+            return None
+
+    def dimensional_signature(self, label: str | None) -> tuple[tuple[tuple[str, int], ...], Fraction]:
+        """Return canonical atomic (sig, atomic_factor) for product_scale / resolve_exact_product_unit."""
+        if not label:
+            return (), Fraction(1)
+        u = self.lookup(label)
+        if u.dimension == 'ratio':
+            return (), self.exact_factor(u) / Fraction(100)
+        if u.dimension in ('multiplier', 'score_points', 'count'):
+            return (), self.exact_factor(u)
+        self._ensure_sig_index()
+        assert self._predeclared_sigs is not None
+        if u.name in self._predeclared_sigs:
+            return self._predeclared_sigs[u.name]
+        parsed = self._parse_compositional_unit(label)
+        if parsed is not None:
+            _, _, sig = parsed
+            raw_parsed = self._parse_expr_factors(label)
+            if raw_parsed is not None:
+                return sig, raw_parsed[1]
+        return ((u.dimension, 1),), self.exact_factor(u)
 
     def lookup(self, label: str | None, path: str = 'unit') -> Unit:
         if not isinstance(label, str) or not label.strip():
             raise UnmappedProposal('unit_required', path, label)
-        name = self._labels.get(label_key(label))
-        if name is None:
-            raise UnmappedProposal('unknown_unit', path, label)
-        return self._units[name]
+        key = label_key(label)
+        name = self._labels.get(key)
+        if name is not None:
+            return self._units[name]
+        if key in self._dynamic_units:
+            return self._dynamic_units[key]
+        if self._compositional:
+            parsed = self._parse_compositional_unit(label)
+            if parsed is not None:
+                unit, exact_fac, _ = parsed
+                self._dynamic_units[key] = unit
+                self._dynamic_units.setdefault(label_key(unit.name), unit)
+                self._exact_factors.setdefault(unit.name, exact_fac)
+                return unit
+            opaque = self._lookup_source_opaque_unit(label)
+            if opaque is not None:
+                self._dynamic_units[key] = opaque
+                self._exact_factors.setdefault(opaque.name, Fraction(1))
+                return opaque
+        raise UnmappedProposal('unknown_unit', path, label)
 
     def base(self, dimension: str) -> str:
-        if dimension not in self._base:
-            raise ValueError(f'Dimension {dimension} has no declared base unit')
-        return self._base[dimension]
+        if dimension in self._base:
+            return self._base[dimension]
+        if dimension in self._dynamic_bases:
+            return self._dynamic_bases[dimension]
+        raise ValueError(f'Dimension {dimension} has no declared base unit')
 
     def to_base(self, value: Any, label: str, path: str) -> tuple[str, str]:
         unit = self.lookup(label, path)
@@ -272,7 +672,9 @@ class UnitRegistry:
         return decimal_text(number, path), self.base(unit.dimension)
 
     def dimension_of(self, unit_name: str) -> str:
-        return self._units[unit_name].dimension
+        if unit_name in self._units:
+            return self._units[unit_name].dimension
+        return self.lookup(unit_name).dimension
 
     @staticmethod
     def is_rate_or_ratio_dimension(dimension: str | None) -> bool:
@@ -430,7 +832,9 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
     Unit('g/day', 'mass_rate_mg_day', '1000', ('g per day',)),
     Unit('U/L', 'enzyme_activity_u_l', '1', ('IU/L', 'units/L', 'U/l', 'IU/l')),
     Unit('MME/day', 'mme_rate', '1', ('MME',)),
-])
+], compositional=True).with_aliases({
+    'hours': ('hr', 'hrs'),
+})
 
 # Named, explicit unit profiles. Callers select one by name; nothing mutates STANDARD_UNITS.
 UNIT_PROFILES: dict[str, UnitRegistry] = {

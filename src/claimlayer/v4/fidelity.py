@@ -314,7 +314,14 @@ def _extract_typed_v4_quantity_details(
     # Scan for additional registry units (including custom Vocabulary units or snake_case names)
     labels_by_len: list[str] = []
     seen_labels: set[str] = set()
-    for u in units._units.values():
+    all_units = list(units._units.values())
+    if getattr(units, "_dynamic_units", None):
+        seen_u = {u.name for u in all_units}
+        for du in units._dynamic_units.values():
+            if du.name not in seen_u:
+                seen_u.add(du.name)
+                all_units.append(du)
+    for u in all_units:
         for raw_label in (u.name, *u.aliases):
             for candidate in (raw_label, raw_label.replace("_", " ")):
                 key = candidate.strip()
@@ -349,11 +356,40 @@ def _extract_typed_v4_quantity_details(
                     continue
             num_tok = m.group("num").replace(",", "")
             lbl_tok = re.sub(r"\s+", " ", m.group("unit").strip())
-            lookup_lbl = lbl_tok if label_key(lbl_tok) in units._labels else lbl_tok.replace(" ", "_")
-            if label_key(lookup_lbl) not in units._labels:
+            lookup_lbl = lbl_tok if (label_key(lbl_tok) in units._labels or label_key(lbl_tok) in getattr(units, "_dynamic_units", {})) else lbl_tok.replace(" ", "_")
+            u_obj = units.resolve_optional(lookup_lbl) if hasattr(units, "resolve_optional") else None
+            if u_obj is None:
                 continue
             try:
-                u_obj = units.lookup(lookup_lbl)
+                amt, base_u = units.to_base(num_tok, u_obj.name, "fidelity")
+            except (UnmappedProposal, ValueError, InvalidOperation):
+                continue
+            occupied.append(span)
+            details.append((Decimal(amt), base_u, span, u_obj.name, Decimal(u_obj.factor)))
+
+    if getattr(units, "compositional", False):
+        comp_pat = re.compile(
+            r"(?<![0-9.])(?P<num>[-+]?\d+(?:,\d{3})*(?:\.\d+)?)\s*"
+            r"(?P<unit>(?:[x×]\s*10\^-?\d{1,2}\s*/\s*)?[A-Za-zµμ°1][A-Za-z0-9µμ°^*/·⋅²³⁴⁻¹⁻²⁻³-]{0,40}[A-Za-z0-9µμ²³⁴¹])"
+        )
+        for m in comp_pat.finditer(text):
+            lbl_tok = m.group("unit").strip()
+            if not any(ch in lbl_tok for ch in ("/", "^", "²", "³", "⁴", "¹", "·", "⋅")):
+                continue
+            span = (m.start(), m.end())
+            overlaps = [idx for idx, occ in enumerate(occupied) if _spans_overlap(span, occ)]
+            if overlaps:
+                if all(occupied[idx][0] >= span[0] and occupied[idx][1] <= span[1] and occupied[idx] != span for idx in overlaps):
+                    dominated = {occupied[idx] for idx in overlaps}
+                    occupied = [occ for idx, occ in enumerate(occupied) if idx not in overlaps]
+                    details = [d for d in details if d[2] not in dominated]
+                else:
+                    continue
+            u_obj = units.resolve_optional(lbl_tok)
+            if u_obj is None:
+                continue
+            num_tok = m.group("num").replace(",", "")
+            try:
                 amt, base_u = units.to_base(num_tok, u_obj.name, "fidelity")
             except (UnmappedProposal, ValueError, InvalidOperation):
                 continue
@@ -456,18 +492,18 @@ def _numeric_marker_present(
     if not target.is_finite():
         return False
 
-    typed_details, occupied_spans = _extract_typed_v4_quantity_details(text, units)
     if unit_hint is not None:
-        if label_key(unit_hint) not in units._labels:
+        u_obj = units.resolve_optional(unit_hint) if hasattr(units, "resolve_optional") else None
+        if u_obj is None:
             return False
         try:
-            u_obj = units.lookup(unit_hint)
             norm_amt, norm_unit = units.to_base(target, u_obj.name, "fidelity")
             target_val = Decimal(norm_amt)
             target_unit = norm_unit
             target_factor = Decimal(u_obj.factor)
         except (UnmappedProposal, ValueError, InvalidOperation):
             return False
+        typed_details, occupied_spans = _extract_typed_v4_quantity_details(text, units)
         if any(
             base_u == target_unit
             and base_quantities_equivalent(
@@ -484,6 +520,7 @@ def _numeric_marker_present(
             scaled_cell_val = target_val / scale_factor
             return any(n == scaled_cell_val for n in _extract_standalone_decimals_untyped(text, ()))
         return False
+    typed_details, occupied_spans = _extract_typed_v4_quantity_details(text, units)
 
     if any(n == target for n in _extract_standalone_decimals_untyped(text, occupied_spans)):
         return True
@@ -1826,7 +1863,7 @@ def _extract_header_scale_markers(header_text: str) -> set[Decimal]:
 def _currency_markers_for_code(code: str, units: UnitRegistry) -> set[str]:
     clean = code.strip()
     out = {clean.casefold(), label_key(clean)}
-    if label_key(clean) in units._labels:
+    if (units.resolve_optional(clean) if hasattr(units, "resolve_optional") else None) is not None:
         u = units.lookup(clean, "table_context.currency")
         out.add(u.name.casefold())
         for al in u.aliases:

@@ -59,7 +59,7 @@ def _numeric_goal_matches_claim(
                 return True
     eff_reg = unit_registry or PHYSICAL_UNITS
     typed_details, _ = _extract_typed_v4_quantity_details(claim, eff_reg)
-    if goal_unit and label_key(goal_unit) in eff_reg._labels:
+    if goal_unit and eff_reg.resolve_optional(goal_unit) is not None:
         u_obj = eff_reg.lookup(goal_unit)
         target_base = abs_val * Decimal(u_obj.factor)
         target_factor = Decimal(u_obj.factor)

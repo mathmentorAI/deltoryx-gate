@@ -21,7 +21,13 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 import math
-from .quantities import additive_scales, is_dimensionless_unit, product_scale, resolve_exact_product_unit
+from .quantities import (
+    additive_scales,
+    is_dimensionless_unit,
+    product_scale,
+    resolve_exact_product_unit,
+    resolve_exact_quotient_unit,
+)
 from .precision import rational, display, node_value, round_half_up
 import re
 from typing import Any, Mapping, Sequence
@@ -423,9 +429,13 @@ def evaluate_expression(
                 u1 = _lookup_unit_opt(units_list[1], unit_registry)
                 assert u0 is not None and u1 is not None
                 if u0.dimension == u1.dimension:
-                    num_b = _num(vals[0]) * rational(u0.factor)
-                    den_b = d * rational(u1.factor)
+                    num_b = _num(vals[0]) * rational(unit_registry.exact_factor(u0))
+                    den_b = d * rational(unit_registry.exact_factor(u1))
                     return num_b / den_b, None
+                if getattr(unit_registry, "compositional", False):
+                    q_u = resolve_exact_quotient_unit(u0.name, u1.name, unit_registry)
+                    if q_u is not None:
+                        return _num(vals[0]) / d, q_u
             return _num(vals[0]) / d, units_list[0] if units_list[1] is None else "__compound__"
 
         if op == "neg":
@@ -868,7 +878,17 @@ def _make_executor(op: ProposedOperation):
             unit = units.pop() if len(units) == 1 else None
         compound = inferred == "__compound__"
         product_factor = None
-        if compound and unit and op.output_unit!='inherit':
+        can_product_scale = (
+            compound
+            or (
+                unit is not None
+                and inferred is not None
+                and inferred != unit
+                and not is_dimensionless_unit(unit, reg)
+                and op.expression.get("op") in ("mul", "div")
+            )
+        )
+        if can_product_scale and unit and op.output_unit != 'inherit':
             try:
                 factor = product_scale(op.expression, units_env, unit, reg)
             except LookupError:

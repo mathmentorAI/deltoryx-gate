@@ -938,6 +938,36 @@ def _exec_unit_conversion(
     except UnmappedProposal as exc:
         return OperationOutput(ok=False, error_code=f"UNKNOWN_UNIT:{exc.detail}", error_kind="formal_error")
     if src_u.dimension != tgt_u.dimension:
+        if {src_u.dimension, tgt_u.dimension} == {"molar_conc_meq_l", "amount_conc_mmol_l"}:
+            valence = parameters.get("valence")
+            if type(valence) is not int or not (1 <= valence <= 4):
+                return OperationOutput(
+                    ok=False,
+                    error_code="UNIT_DIMENSION_MISMATCH",
+                    error_kind="formal_error",
+                    details={
+                        "source_dimension": src_u.dimension,
+                        "target_dimension": tgt_u.dimension,
+                        "hint": "Supply integer parameters.valence (1 for monovalent ions like Na+/K+/Cl-/HCO3-, 2 for divalent ions like Ca2+/Mg2+)",
+                    },
+                )
+            if src_u.dimension == "molar_conc_meq_l":
+                factor = rational(src_u.factor) / (rational(tgt_u.factor) * rational(valence))
+            else:
+                factor = (rational(src_u.factor) * rational(valence)) / rational(tgt_u.factor)
+            converted = rational(val) * factor
+            return OperationOutput(
+                ok=True,
+                value=converted,
+                unit=tgt_u.name,
+                details={
+                    "source_value": str(val),
+                    "source_unit": src_u.name,
+                    "target_unit": tgt_u.name,
+                    "valence": valence,
+                    "conversion_factor": str(factor),
+                },
+            )
         return OperationOutput(
             ok=False,
             error_code="UNIT_DIMENSION_MISMATCH",
@@ -1319,7 +1349,7 @@ def build_default_operation_catalog() -> OperationCatalog:
                 name="unit_conversion",
                 version="1.0.0",
                 family="quantities",
-                description="Convert a single premise quantity into parameters['target_unit'] within the same UnitRegistry dimension.",
+                description="Convert a single premise quantity into parameters['target_unit'] within the same UnitRegistry dimension (or between mEq/L and mmol/L/umol/L when an integer parameters['valence'] in 1..4 is declared for semantic audit).",
                 inputs=({"role": "quantity", "type": "quantity", "required": True},),
                 output_type="quantity",
                 executor=_exec_unit_conversion,

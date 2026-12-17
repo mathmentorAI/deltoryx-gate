@@ -105,7 +105,7 @@ def _terms_to_base(poly_terms, unit_name, registry):
         coeff = rational(Fraction(coeff_str)) * factor
         if coeff:
             scaled.append([key_pairs, str(coeff)])
-    dim = None if unit_obj.dimension in ('score_points', 'ratio') else unit_obj.dimension
+    dim = None if unit_obj.dimension in ('score_points', 'ratio', 'count') else unit_obj.dimension
     return sorted(scaled), dim
 
 
@@ -142,13 +142,13 @@ def _expr_dimension(node, bindings, registry):
         if not entry or entry[1] is None:
             return None, True
         dim = registry.lookup(entry[1]).dimension
-        return (None if dim in ('score_points', 'ratio') else dim), True
+        return (None if dim in ('score_points', 'ratio', 'count') else dim), True
     if 'const' in node:
         u = node.get('unit')
         if not u:
             return None, True
         dim = registry.lookup(u).dimension
-        return (None if dim in ('score_points', 'ratio') else dim), True
+        return (None if dim in ('score_points', 'ratio', 'count') else dim), True
     return None, False
 
 
@@ -203,6 +203,15 @@ def _pure_extremum_guard(node, truth, bound_fn, registry, *, bindings=None):
     return _canonical_pair_guard(b_win, 'le' if is_min else 'ge', b_lose)
 
 
+def _unit_scale_factor(unit_name, registry):
+    if not unit_name or registry is None:
+        return rational(1)
+    u_obj = registry.lookup(unit_name)
+    if u_obj.dimension == 'ratio':
+        return rational(u_obj.factor) / rational(100)
+    return rational(u_obj.factor)
+
+
 def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None):
     """Canonicalize inequality/equality branch guards onto exact base-unit normal forms."""
     op_raw = test.get('op')
@@ -223,6 +232,8 @@ def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None)
                 registry,
             )
             op_dim, dim_known = _expr_dimension(operand, bindings, registry)
+            if op_dim == 'acidity_ph' and const_node.get('unit') is None:
+                dim = 'acidity_ph'
             if not dim_known or op_dim == dim:
                 bound_op = _convert_bound_to_base(bound_fn(operand), registry)
                 var_key = (
@@ -232,10 +243,13 @@ def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None)
                 )
                 operand_key = var_key if var_key is not None else digest(['base_expr', bound_op])
                 gkey = digest(['bound_condition', operand_key, eff_op, str(base_val), dim])
+                c_factor = _unit_scale_factor(const_node.get('unit'), registry)
                 return gkey, {
                     'operand_key': operand_key,
                     'operator': eff_op,
                     'threshold': str(base_val),
+                    'raw_threshold': str(const_node['const']),
+                    'unit_factor': str(c_factor),
                     'dimension': dim,
                     'guard_key': gkey,
                 }
@@ -268,12 +282,30 @@ def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None)
                     c_dim, _ = quantity_key(dict(value=const_val, unit=const_unit), registry)
                     dim_ok = (not dim_known) or (op_dim == c_dim)
                 if dim_ok:
-                    return (
-                        digest([var_key, guard_signature({'operator': eff_op, 'value': const_val, 'unit': const_unit}, registry)]),
-                        None,
-                    )
+                    gkey = digest([var_key, guard_signature({'operator': eff_op, 'value': const_val, 'unit': const_unit}, registry)])
+                    return gkey, {
+                        'operand_key': var_key,
+                        'operator': eff_op,
+                        'value_key': digest(guard_signature({'operator': 'eq', 'value': const_val, 'unit': const_unit}, registry)),
+                        'guard_key': gkey,
+                    }
         bound_args = sorted([_convert_bound_to_base(bound_fn(a), registry) for a in args], key=canonical)
         return digest(['eq_condition', eff_op, bound_args]), None
+    elif isinstance(test, dict) and set(test) == {'input'}:
+        bound_op = _convert_bound_to_base(bound_fn(test), registry)
+        var_key = (
+            _single_fact_var_from_terms(bound_op['base_argument'])
+            if isinstance(bound_op, dict) and 'base_argument' in bound_op
+            else None
+        )
+        if var_key is not None:
+            gkey = digest([var_key, guard_signature({'operator': 'eq', 'value': bool(truth), 'unit': None}, registry)])
+            return gkey, {
+                'operand_key': var_key,
+                'operator': 'eq',
+                'value_key': digest(guard_signature({'operator': 'eq', 'value': bool(truth), 'unit': None}, registry)),
+                'guard_key': gkey,
+            }
     return digest(['condition', bound_fn(test), truth]), None
 
 
@@ -296,12 +328,16 @@ def reduce_implied_guards(guards, bound_specs):
     """Deduplicate identical guards and drop bounds strictly entailed on the same scoped operand."""
     unique_keys = {key for _, key in guards}
     groups = {}
+    eq_groups = {}
     for key in unique_keys:
         spec = bound_specs.get(key)
         if not spec:
             continue
-        group_id = (spec['operand_key'], spec['dimension'], spec['operator'][0])
-        groups.setdefault(group_id, []).append(spec)
+        if spec.get('operator') in NEGATED and 'threshold' in spec:
+            group_id = (spec['operand_key'], spec['dimension'], spec['operator'][0])
+            groups.setdefault(group_id, []).append(spec)
+        elif spec.get('operator') in ('eq', 'ne') and 'value_key' in spec:
+            eq_groups.setdefault(spec['operand_key'], []).append(spec)
     redundant = set()
     for specs in groups.values():
         if len(specs) < 2:
@@ -315,6 +351,13 @@ def reduce_implied_guards(guards, bound_specs):
                 if implies(strong['operator'], s_thresh, weak['operator'], w_thresh):
                     redundant.add(weak['guard_key'])
                     break
+    for specs in eq_groups.values():
+        eq_values = {s['value_key'] for s in specs if s['operator'] == 'eq'}
+        if not eq_values:
+            continue
+        for spec in specs:
+            if spec['operator'] == 'ne' and spec['value_key'] not in eq_values:
+                redundant.add(spec['guard_key'])
     return sorted(unique_keys - redundant)
 
 

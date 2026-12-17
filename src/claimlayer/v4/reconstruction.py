@@ -314,7 +314,17 @@ def evaluate_expression(
                 and is_dimensionless_unit(units_list[0], unit_registry)
                 and is_dimensionless_unit(units_list[1], unit_registry)
             )
-            if ((units_list[0] is None) != (units_list[1] is None)) and not both_dimensionless:
+            ph_vs_unitless = (
+                unit_registry is not None
+                and ((units_list[0] is None) != (units_list[1] is None))
+                and any(
+                    u is not None
+                    and _lookup_unit_opt(u, unit_registry) is not None
+                    and _lookup_unit_opt(u, unit_registry).dimension == "acidity_ph"
+                    for u in units_list
+                )
+            )
+            if ((units_list[0] is None) != (units_list[1] is None)) and not (both_dimensionless or ph_vs_unitless):
                 raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {op} operands {args!r} have units {units_list!r}"[:700])
         if op in ("add", "sub", "min", "max"):
             out_u: str | None = None

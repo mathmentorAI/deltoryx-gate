@@ -5,11 +5,13 @@ monomials. The domain survives cancellation. Opaque operations are compared
 structurally and never simplified by sampling their observed outputs.
 """
 from collections import Counter
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from functools import reduce
 
 from ..semantic.models import canonical, digest
-from .precision import rational
-from .branch_proof import NEGATED, branch_dependencies, reduce_implied_guards, specialize
+from .precision import rational, resolution
+from .branch_proof import NEGATED, _unit_scale_factor, branch_dependencies, reduce_implied_guards, specialize
 from .proof_search import expression_dependencies
 from .semantic_identity import guard_signature
 from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key, is_dimensionless_unit
@@ -113,7 +115,7 @@ def atom(f, registry=None):
     unit = f['unit']
     if registry and unit:
         dim = registry.lookup(unit).dimension
-        dimension = None if dim in ('score_points', 'ratio') else dim
+        dimension = None if dim in ('score_points', 'ratio', 'count') else dim
     else:
         dimension = unit
     return digest([f['semantic_id'] or f['predicate'], f['entity'], f['polarity'],
@@ -291,7 +293,7 @@ def signature(goal, facts, plan, registry):
                 dim, base_val = quantity_key(guard, registry)
                 if fact.get('unit'):
                     raw_dim = registry.lookup(fact['unit']).dimension
-                    fact_dim = None if raw_dim in ('score_points', 'ratio') else raw_dim
+                    fact_dim = None if raw_dim in ('score_points', 'ratio', 'count') else raw_dim
                 else:
                     fact_dim = None
                 if fact_dim == dim:
@@ -300,12 +302,22 @@ def signature(goal, facts, plan, registry):
                         'operand_key': fact_atom,
                         'operator': guard['operator'],
                         'threshold': str(base_val),
+                        'raw_threshold': str(guard['value']),
+                        'unit_factor': str(_unit_scale_factor(guard.get('unit'), registry)),
                         'dimension': dim,
                         'guard_key': gkey,
                     }
                     step_guards[cid].append((guard['fact_id'], gkey))
                     continue
-            step_guards[cid].append((guard['fact_id'], guard_key(fact_atom, guard, registry)))
+            gkey = guard_key(fact_atom, guard, registry)
+            if guard.get('operator') in ('eq', 'ne'):
+                bound_specs[gkey] = {
+                    'operand_key': fact_atom,
+                    'operator': guard['operator'],
+                    'value_key': digest(guard_signature({'operator': 'eq', 'value': guard['value'], 'unit': guard.get('unit')}, registry)),
+                    'guard_key': gkey,
+                }
+            step_guards[cid].append((guard['fact_id'], gkey))
         args = [env[p] for p in st['premises']]
         unit = st['recomputed_unit']
         sources = [routes[p] for p in st['premises']]
@@ -343,8 +355,26 @@ def signature(goal, facts, plan, registry):
                 raise ValueError('Unresolved result dimension')
             steps.append(digest([route_expression(expr,dict(zip(spec['inputs'],sources))),unit]))
         elif op=='unit_conversion' and len(args)==1:
-            value = times(args[0][0],constant(scale(args[0][1],unit,registry)))
-            steps.append(digest([op,sources,args[0][1],unit]))
+            valence = st['details'].get('valence')
+            if valence is not None:
+                if type(valence) is not int or not (1 <= valence <= 4):
+                    raise ValueError('Invalid electrolyte conversion valence')
+                src_u = registry.lookup(args[0][1])
+                tgt_u = registry.lookup(unit)
+                if {src_u.dimension, tgt_u.dimension} != {'molar_conc_meq_l', 'amount_conc_mmol_l'}:
+                    raise ValueError('Valence conversion requires mEq/L and mmol/L dimensions')
+                if src_u.dimension == 'molar_conc_meq_l':
+                    factor = rational(src_u.factor) / (rational(tgt_u.factor) * rational(valence))
+                else:
+                    factor = (rational(src_u.factor) * rational(valence)) / rational(tgt_u.factor)
+                if st['details'].get('conversion_factor') != str(factor):
+                    raise ValueError('Electrolyte conversion factor mismatch')
+                value = times(args[0][0], constant(factor))
+                step_assumptions[cid].append(f'electrolyte_valence:{valence}')
+                steps.append(digest([op, sources, args[0][1], unit, 'valence', valence]))
+            else:
+                value = times(args[0][0],constant(scale(args[0][1],unit,registry)))
+                steps.append(digest([op,sources,args[0][1],unit]))
         else:
             # Congruence only, including date_offset and other non-arithmetic nodes.
             opaque = digest([op,st['operation_version'],raw.get('parameters'),raw.get('rule_id'),
@@ -390,12 +420,29 @@ def signature(goal, facts, plan, registry):
         if not observed:
             raise ValueError('Undefined selector')
         local_nonzero[key] = str(observed)
+    operand_observations = {}
+    for pid in active_operand_leaves:
+        if pid not in pid_to_symbol:
+            continue
+        f = facts[pid]
+        if isinstance(f.get('value'), bool) or not isinstance(f.get('value'), (int, float)):
+            continue
+        _, base_val = quantity_key(f, registry)
+        f_factor = _unit_scale_factor(f.get('unit'), registry)
+        q = resolution(f['evidence']['quote'], f['value'])
+        operand_observations[pid_to_symbol[pid]] = {
+            'base_value': str(base_val),
+            'base_quantum': str(rational(q * f_factor)) if q is not None else None,
+        }
+    reduced_guards = reduce_implied_guards(active_guards, bound_specs)
     form = dict(version='exact-expression-3', terms=terms(value), unit=_norm_unit(unit, registry),
                 nonzero=sorted(domain), inputs=sorted(active_symbols),
-                guards=reduce_implied_guards(active_guards,bound_specs),
+                guards=reduced_guards,
                 assumptions=sorted(map(canonical,active_assumptions)))
     return dict(form=form, fingerprint=digest(form), route=routes[goal['proof']['root']], registered_scales=active_fixed,
                 decisions=active_branches, selector_nonzero=local_nonzero,
+                bound_specs={k: bound_specs[k] for k in reduced_guards if k in bound_specs},
+                operand_observations=operand_observations,
                 active_leaves=dict(operand_leaves=active_operand_leaves, rule_leaves=active_rule_leaves,
                                    applicability_leaves=active_app_leaves))
 
@@ -414,3 +461,116 @@ def certify(vp,plan,registry):
 def equivalent(old,new):
     return bool(old.get('form') and old['form']==new.get('form')
                 and old.get('fingerprint')==new.get('fingerprint')==digest(old['form']))
+
+
+def _holds_bound(val, op, threshold):
+    if op == 'lt':
+        return val < threshold
+    if op == 'le':
+        return val <= threshold
+    if op == 'gt':
+        return val > threshold
+    if op == 'ge':
+        return val >= threshold
+    return False
+
+
+def _match_lattice_pair(s1, s2, obs1, obs2):
+    if not isinstance(s1, dict) or not isinstance(s2, dict):
+        return False
+    op_key = s1.get('operand_key')
+    if not op_key or op_key != s2.get('operand_key') or s1.get('dimension') != s2.get('dimension'):
+        return False
+    op1, op2 = s1.get('operator'), s2.get('operator')
+    if {op1, op2} == {'le', 'lt'}:
+        upper = True
+        closed_spec, strict_spec = (s1, s2) if op1 == 'le' else (s2, s1)
+    elif {op1, op2} == {'ge', 'gt'}:
+        upper = False
+        closed_spec, strict_spec = (s1, s2) if op1 == 'ge' else (s2, s1)
+    else:
+        return False
+    try:
+        t_closed = rational(Fraction(closed_spec['threshold']))
+        t_strict = rational(Fraction(strict_spec['threshold']))
+        raw_str = closed_spec.get('raw_threshold')
+        factor_str = closed_spec.get('unit_factor')
+        if raw_str is None or factor_str is None:
+            return False
+        exp = Decimal(str(raw_str)).as_tuple().exponent
+        if not isinstance(exp, int):
+            return False
+        q_closed = rational((Fraction(10) ** exp) * rational(Fraction(factor_str)))
+    except (KeyError, ValueError, TypeError, ArithmeticError, InvalidOperation):
+        return False
+    if q_closed <= 0:
+        return False
+    if upper and not (t_strict > t_closed):
+        return False
+    if not upper and not (t_closed > t_strict):
+        return False
+    if abs(t_strict - t_closed) != q_closed or (t_strict / q_closed).denominator != 1:
+        return False
+    for obs_map in (obs1, obs2):
+        entry = (obs_map or {}).get(op_key)
+        if not isinstance(entry, dict):
+            continue
+        bq = entry.get('base_quantum')
+        if bq is not None:
+            try:
+                if rational(Fraction(bq)) < q_closed:
+                    return False
+            except (ValueError, TypeError, ArithmeticError):
+                return False
+        bv = entry.get('base_value')
+        if bv is not None:
+            try:
+                v = rational(Fraction(bv))
+            except (ValueError, TypeError, ArithmeticError):
+                return False
+            if not (_holds_bound(v, op1, rational(Fraction(s1['threshold'])))
+                    and _holds_bound(v, op2, rational(Fraction(s2['threshold'])))):
+                return False
+    return True
+
+
+def lattice_equivalent(old, new):
+    """Prove exact equivalence when two valid proofs differ only by discrete-lattice closed/strict bounds."""
+    if not (old.get('form') and new.get('form') and equivalent(old, old) and equivalent(new, new)):
+        return False
+    of, nf = old['form'], new['form']
+    if set(of) != set(nf):
+        return False
+    if any(of[k] != nf[k] for k in of if k != 'guards'):
+        return False
+    og, ng = of['guards'], nf['guards']
+    if len(set(og)) != len(og) or len(set(ng)) != len(ng):
+        return False
+    only1 = sorted(set(og) - set(ng))
+    only2 = sorted(set(ng) - set(og))
+    if not only1 or len(only1) != len(only2) or len(only1) > 16:
+        return False
+    bs1 = old.get('bound_specs') or {}
+    bs2 = new.get('bound_specs') or {}
+    obs1 = old.get('operand_observations') or {}
+    obs2 = new.get('operand_observations') or {}
+    adj = [
+        [j for j, k2 in enumerate(only2) if _match_lattice_pair(bs1.get(k1), bs2.get(k2), obs1, obs2)]
+        for k1 in only1
+    ]
+    if any(not opts for opts in adj):
+        return False
+    used = set()
+
+    def backtrack(idx):
+        if idx == len(only1):
+            return True
+        for j in adj[idx]:
+            if j not in used:
+                used.add(j)
+                if backtrack(idx + 1):
+                    return True
+                used.remove(j)
+        return False
+
+    return backtrack(0)

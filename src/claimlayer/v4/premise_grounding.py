@@ -362,6 +362,11 @@ _PERIOD_ALIASES: dict[str, str] = {
     "month": "month",
 }
 
+_CUBIC_MM_UNIT_RE = re.compile(
+    r"(?:mm\^?3|mm³|cubic\s*m(?:m|illimeters?))",
+    re.IGNORECASE,
+)
+
 
 def _parse_periodic_rate_unit(unit_name: str, registry: UnitRegistry) -> tuple[Unit, str] | None:
     """Split an explicit periodic rate unit into its numerator Unit and period key."""
@@ -496,6 +501,30 @@ def _find_matching_clauses_for_value(
                             continue
                         if provenance is not None:
                             provenance.append("explicit" if num_u.name in rate_eq_ok else "converted")
+                        matched_clauses.append(cl)
+                        continue
+                if target_dim == "count_per_volume" and u_obj.name == "1/uL":
+                    cubic_eq = [
+                        (src, mag) for mag, _, span_idx, src, src_factor in typed_details
+                        if src == "uL"
+                        and _CUBIC_MM_UNIT_RE.search(cl[slice(*span_idx)])
+                        and base_quantities_equivalent(
+                            abs(mag / Decimal(src_factor)), abs_target,
+                            raw_target_dec=abs_target,
+                            target_unit_factor=Decimal(1), same_unit=True,
+                        )
+                    ]
+                    if cubic_eq:
+                        cubic_ok = [
+                            src for src, mag in cubic_eq
+                            if mag == 0 or (mag < 0) == (num_dec < 0)
+                            or (mag > 0 and num_dec < 0 and _negative_direction(direction))
+                        ]
+                        if not cubic_ok:
+                            sign_mismatch_seen = True
+                            continue
+                        if provenance is not None:
+                            provenance.append("inferred")
                         matched_clauses.append(cl)
                         continue
                 unit_mismatch_seen = True

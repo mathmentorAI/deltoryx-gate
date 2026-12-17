@@ -1,10 +1,12 @@
 """Cross-turn obligations. Prior results constrain a correction but never prove it."""
+import re
+
 from ..semantic.models import digest
 from .semantic_identity import same_field, same_role, same_property, same_value
 from .reasoning_state import INPUT_SCHEMA, public_registry
 from .quantities import scale
-from .equivalence import equivalent
-from .selector_alignment import reviewed_pairs, translate, selector_link
+from .equivalence import equivalent, lattice_equivalent
+from .selector_alignment import literal_anchor, reviewed_pairs, translate, selector_link
 from .contracts import ContextBundle, GateResult
 from ._formal_utils import _value_kind
 
@@ -28,7 +30,7 @@ including other inputs besides the one tested. Do not list unused branches, conv
 data, or inputs supplied by derivation. Each item must have entity, concept (resolved
 unit-neutral name, never @ref), event (empty string if none), description, document_id,
 quote (exact source substring requiring this input). If an answer omits a required
-available input, flag it in issues. For each preselected coefficient or rule branch list the actual selector in selectors with step_id, fact_id, document_id and quote (exact rule excerpt). Check even implicit default branches. Use the source fact ID of the selector in both selectors and links, even if a separate literal mention exists. If the fact or guard is absent report a missing_selector issue. Do not list branches tested dynamically inside an expression. Always return all five arrays, for example
+available input, flag it in issues. For each preselected coefficient or rule branch list the actual selector in selectors with step_id, fact_id, document_id and quote (exact rule excerpt). Check even implicit default branches. Use the source observation fact ID (never a kind="quote" rule ID) in selectors and links, even if a separate literal mention exists. If the fact or guard is absent report a missing_selector issue. Do not list branches tested dynamically inside an expression. Always return all five arrays, for example
 {"issues":[],"answer_goals":[],"links":[],"unmet_inputs":[],"selectors":[]}."""
 EXTRA_FIELDS = {
     "unmet_inputs": INPUT_SCHEMA,
@@ -153,6 +155,28 @@ def reminders(cp):
                                  for item in state['prior'] if item.get('category')!='operational']}
 
 
+def _witness_covered_by_interpretation(item, fact, interp_by_fact):
+    """True when a literal string witness is backed by an audited model interpretation."""
+    if (item.get('kind') != 'witness' or item.get('source_kind') != 'literal'
+            or fact.get('kind') != 'interpreted' or fact.get('polarity') != 1):
+        return False
+    observed = item.get('observed') or {}
+    val = observed.get('value')
+    if observed.get('unit') is not None or fact.get('unit') is not None:
+        return False
+    if not isinstance(val, str) or not val.strip():
+        return False
+    reading = interp_by_fact.get(fact.get('claim_id'))
+    if not isinstance(reading, dict):
+        return False
+    if (reading.get('document_id') != item['evidence']['document_id']
+            or reading.get('interpreted_value') != fact.get('value')):
+        return False
+    pattern = r'(?<!\w)' + re.escape(val.strip()) + r'(?!\w)'
+    return (re.search(pattern, str(reading.get('quote') or ''), re.IGNORECASE) is not None
+            or literal_anchor(item['evidence'], fact['evidence'], val) is not None)
+
+
 def progress(state, vp, review, registry):
     """Check proposed links against the fresh proof graph and its executed leaves."""
     rows = {g['goal_id']:g for g in vp['goals']}
@@ -194,6 +218,10 @@ def progress(state, vp, review, registry):
     verified_results = set()
     equivalent_results = set()
     bridges = reviewed_pairs(state, facts, review)
+    interp_by_fact = {
+        r['fact_id']: r for r in (vp.get('interpretations') or [])
+        if isinstance(r, dict) and r.get('fact_id')
+    }
     all_facts = {f['claim_id']:f for f in vp['evidence_checks']}
     aligned = {}
     for item in prior:
@@ -223,7 +251,11 @@ def progress(state, vp, review, registry):
             old = item['certificate']
             new = current.get('operation_certificate',{})
             ok = owner in verified_results and equivalent(old,new)
+            lattice_matched = False
             contextual = []
+            if not ok and owner in verified_results and lattice_equivalent(old, new):
+                ok = True
+                lattice_matched = True
             if not ok and owner in verified_results:
                 proof = current['proof']
                 contextual = [b for b in bridges.get(owner,[])
@@ -237,7 +269,9 @@ def progress(state, vp, review, registry):
             if ok:
                 equivalent_results.add(owner)
             detail = dict(previous=old.get('fingerprint'),current=new.get('fingerprint'),
-                          comparison=('same_route' if old.get('route')==new.get('route') else 'equivalent_route')
+                          comparison=('same_route' if old.get('route')==new.get('route')
+                                      else 'lattice_equivalent_route' if lattice_matched
+                                      else 'equivalent_route')
                           if ok else 'not_proven')
             if ok and contextual:
                 detail.update(comparison='contextual_selector', alignments=contextual)
@@ -257,26 +291,50 @@ def progress(state, vp, review, registry):
             ok = (any(ref in g['proof']['rule_leaves'] for g in candidates)
                   and a['document_id']==b['document_id'] and a['revision']==b['revision']
                   and max(a['start'],b['start']) < min(a['end'],b['end']))
-        elif item['kind'] in ('input','witness','gap','requirement') and ref in facts:
-            ok = facts[ref]['value'] is not None
-            if item.get('semantic_id') and (item['kind'] in ('input','witness','requirement') or item['predicate'].startswith('present:')):
-                ok = ok and same_property(item,facts[ref])
-            if item['kind'] in ('input','witness'):
-                a, b = item['evidence'], facts[ref]['evidence']
-                observed = item['observed']
-                fact = facts[ref]
-                if oid in aligned:
-                    detail['alignment_id'] = aligned[oid]['pair_id']
-                ok = (ok and (oid in aligned or fact['kind']==item['source_kind'])
-                      and any(
-                          ref in g['proof']['operand_leaves'] or ref in g['proof']['applicability_leaves']
-                          for g in candidates
-                      )
-                      and (oid in aligned or same_value(observed,fact,registry))
-                      and item['subject']==fact['entity'] and item['scope']==fact['scope']
-                      and item['conditions']==fact['conditions'] and item['revision']==fact['revision_mode']
-                      and a['document_id']==b['document_id'] and a['revision']==b['revision']
-                      and (same_property(item,fact) or max(a['start'],b['start']) < min(a['end'],b['end'])))
+        elif item['kind'] in ('input','witness','gap','requirement'):
+            if ref not in facts and item['kind'] == 'witness' and ref in all_facts:
+                mention = all_facts[ref]
+                obs_val = (item.get('observed') or {}).get('value')
+                if (mention.get('kind') == 'literal' and mention.get('polarity') == 1
+                        and same_property(item, mention) and same_value(item['observed'], mention, registry)
+                        and isinstance(obs_val, str)):
+                    matched_interps = [
+                        cand_fact for cand_fact in facts.values()
+                        if same_property(item, cand_fact)
+                        and any(
+                            cand_fact['claim_id'] in g['proof']['operand_leaves']
+                            or cand_fact['claim_id'] in g['proof']['applicability_leaves']
+                            for g in candidates
+                        )
+                        and _witness_covered_by_interpretation(item, cand_fact, interp_by_fact)
+                        and literal_anchor(mention['evidence'], cand_fact['evidence'], obs_val) is not None
+                    ]
+                    if len(matched_interps) == 1:
+                        detail['submitted_id'] = ref
+                        ref = matched_interps[0]['claim_id']
+            if ref in facts:
+                ok = facts[ref]['value'] is not None
+                if item.get('semantic_id') and (item['kind'] in ('input','witness','requirement') or item['predicate'].startswith('present:')):
+                    ok = ok and same_property(item,facts[ref])
+                if item['kind'] in ('input','witness'):
+                    a, b = item['evidence'], facts[ref]['evidence']
+                    observed = item['observed']
+                    fact = facts[ref]
+                    witness_interp = _witness_covered_by_interpretation(item, fact, interp_by_fact)
+                    if witness_interp:
+                        detail['interpretation_fact_id'] = fact['claim_id']
+                    if oid in aligned:
+                        detail['alignment_id'] = aligned[oid]['pair_id']
+                    ok = (ok and (oid in aligned or witness_interp or fact['kind']==item['source_kind'])
+                          and any(
+                              ref in g['proof']['operand_leaves'] or ref in g['proof']['applicability_leaves']
+                              for g in candidates
+                          )
+                          and (oid in aligned or witness_interp or same_value(observed,fact,registry))
+                          and item['subject']==fact['entity'] and item['scope']==fact['scope']
+                          and item['conditions']==fact['conditions'] and item['revision']==fact['revision_mode']
+                          and a['document_id']==b['document_id'] and a['revision']==b['revision']
+                          and (same_property(item,fact) or max(a['start'],b['start']) < min(a['end'],b['end'])))
         checks.append(dict(obligation_id=oid,kind=item['kind'],current_id=ref,
                            category=obligation_class(item['kind']), **detail,
                            status='rechecked' if ok else 'open'))

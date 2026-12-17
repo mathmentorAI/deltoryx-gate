@@ -115,15 +115,25 @@ def _envelope(raw, base, changes):
     unique = list(dict.fromkeys(names))
     if len(unique)!=len(names):
         changes.append(dict(path='reuse_facts',action='duplicate_reference'))
+    kept_reuse = []
     for name in unique:
         if name not in available:
+            if name in supplied:
+                changes.append(dict(path='reuse_facts',action='dropped_unknown_supplied',name=name))
+                continue
             fail(f'Unknown validated fact {name}. Supply it in facts and remove it from reuse_facts.')
         if name in supplied:
             if canonical(supplied[name])!=canonical(available[name]):
                 fail(f'Conflicting reuse of {name}. Remove it from reuse_facts and submit the correction with its source.')
             del supplied[name]
             changes.append(dict(path='facts',action='identical_reuse',name=name))
-    raw.update(reuse_facts=unique,facts=list(supplied.values()))
+        kept_reuse.append(name)
+    if kept_reuse:
+        raw.update(reuse_facts=kept_reuse,facts=list(supplied.values()))
+    else:
+        raw.pop('patch', None)
+        raw['facts'] = list(supplied.values())
+        changes.append(dict(path='patch',action='full_submission'))
 
 
 def _explicit_references(goals):

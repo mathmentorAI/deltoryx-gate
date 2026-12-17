@@ -380,6 +380,8 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
         '/uL', '/µL', '/μL', '/mm3', '/mm^3', '/mm³',
         '1/mm3', '1/mm^3', '1/mm³', 'cells/uL', 'cells/mm3', 'cells/mm³',
         'per mm3', 'per uL',
+        'per cubic millimeter', 'per cubic mm', 'cells per cubic millimeter',
+        'cells per cubic mm', 'per cu mm', 'per cmm', '/cubic mm', '/cubic millimeter',
     )),
     Unit('10^3/uL', 'count_per_volume', '1000000000', (
         'x10^3/uL', 'x10^3/µL', 'x10^3/μL',

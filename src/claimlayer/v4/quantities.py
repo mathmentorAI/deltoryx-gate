@@ -14,13 +14,13 @@ def scale(source, target, registry):
 
 
 def is_dimensionless_unit(unit_name, registry):
-    """True when unit_name is None or resolves to the dimensionless count dimension 'score_points'."""
+    """True when unit_name is None or resolves to the dimensionless dimensions 'score_points' or 'count'."""
     if unit_name is None:
         return True
     if registry is None:
         return False
     try:
-        return registry.lookup(unit_name).dimension == 'score_points'
+        return registry.lookup(unit_name).dimension in ('score_points', 'count')
     except ValueError:
         return False
 
@@ -59,7 +59,7 @@ def quantity_key(item, registry):
     if item.get('unit') is None:
         return None, value
     unit = registry.lookup(item['unit'])
-    if unit.dimension == 'score_points':
+    if unit.dimension in ('score_points', 'count'):
         return None, rational(value * rational(unit.factor))
     if unit.dimension == 'ratio':
         return None, rational(value * rational(unit.factor) / rational(100))
@@ -170,7 +170,7 @@ def product_signature(label, registry):
     unit = registry.lookup(label)
     if unit.dimension == 'ratio':
         return (), rational(unit.factor) / rational(100)
-    if unit.dimension in ('multiplier', 'score_points'):
+    if unit.dimension in ('multiplier', 'score_points', 'count'):
         return (), rational(unit.factor)
     name = unit.name
     if '/' not in name and '*' not in name:

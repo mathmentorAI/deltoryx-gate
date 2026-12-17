@@ -284,7 +284,11 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         if spec is not None and spec.name in proposed:
             op=spec.name
         refs=st.get('rule_sources',[])
-        if (op in proposed and proposed[op].grade=='C' and not refs) or any(
+        st_params = st.get('parameters') or {}
+        needs_rule_citation = (op in proposed and proposed[op].grade=='C') or (
+            op == 'unit_conversion' and (st_params.get('scale') is not None or st_params.get('offset') is not None)
+        )
+        if (needs_rule_citation and not refs) or any(
                 ref in st.get('premises',[]) or ref not in records or records[ref]['kind']!='quote' or records[ref]['polarity']!=1
                 or records[ref]['conditions'] or records[ref]['scope']
                 or not records[ref]['evidence']['quote'].strip() for ref in refs):
@@ -483,7 +487,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         ob=VerificationObligation(f'{sid}::{spec.family}',spec.family,description=f'Check {spec.name}',parameters=params)
         graph_steps.append(InferenceStep(sid,tuple(pids),cid,spec.name,rule_id=st.get('rule_id'),
                                          rule_version=st.get('rule_version'),parameters=params,obligations=(ob,),
-                                         assumptions=nodes[cid].assumptions))
+                                         assumptions=nodes[cid].assumptions,rule_sources=tuple(refs)))
         row['verified_steps'].append(dict(step_id=sid,operation=spec.name,operation_version=spec.version,premises=pids,rule_sources=refs,applicability=checks,
                                           conclusion_id=cid,recomputed_value=out.value,recomputed_unit=out.unit,
                                           details=out.details,output={**output,'revision':sem[cid]},grade=grades[cid],

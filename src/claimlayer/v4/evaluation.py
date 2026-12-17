@@ -1395,6 +1395,7 @@ def evaluate_response(
         target_step_id = "mandatory::conclusion"
         conc_extra_steps.add(target_step_id)
         merged_premises = tuple(dict.fromkeys(pid for st in existing_conc_steps for pid in st.premises))
+        merged_rule_sources = tuple(dict.fromkeys(rs for st in existing_conc_steps for rs in getattr(st, "rule_sources", ())))
         merged_params: dict[str, Any] = {}
         primary_op = "mandatory_conclusion_verification"
         if existing_conc_steps:
@@ -1410,6 +1411,7 @@ def evaluate_response(
             obligations=tuple(remaining_mandatory),
             parameters=merged_params,
             critical=True,
+            rule_sources=merged_rule_sources,
         )
         mandatory_cache_key = digest({
             "kind": "mandatory_conclusion",

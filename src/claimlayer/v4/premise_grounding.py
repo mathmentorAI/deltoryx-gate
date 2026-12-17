@@ -340,6 +340,10 @@ _RATE_PERIOD_PATTERNS: dict[str, re.Pattern[str]] = {
         r"\b(?:per\s+minute|a\s+minute|each\s+minute|every\s+minute)\b",
         re.IGNORECASE,
     ),
+    "second": re.compile(
+        r"\b(?:per\s+second|a\s+second|each\s+second|every\s+second)\b",
+        re.IGNORECASE,
+    ),
     "year": re.compile(
         r"\b(?:annual|annually|yearly|per\s+year|per\s+annum|a\s+year|each\s+year|p\.?a\.?)\b",
         re.IGNORECASE,
@@ -352,14 +356,26 @@ _RATE_PERIOD_PATTERNS: dict[str, re.Pattern[str]] = {
 
 _PERIOD_ALIASES: dict[str, str] = {
     "day": "day",
+    "days": "day",
+    "d": "day",
     "hr": "hour",
     "h": "hour",
     "hour": "hour",
+    "hrs": "hour",
+    "hours": "hour",
     "min": "minute",
     "minute": "minute",
+    "minutes": "minute",
+    "s": "second",
+    "sec": "second",
+    "second": "second",
+    "seconds": "second",
     "yr": "year",
+    "yrs": "year",
     "year": "year",
+    "years": "year",
     "month": "month",
+    "months": "month",
 }
 
 _CUBIC_MM_UNIT_RE = re.compile(
@@ -371,8 +387,8 @@ _CUBIC_MM_UNIT_RE = re.compile(
 def _parse_periodic_rate_unit(unit_name: str, registry: UnitRegistry) -> tuple[Unit, str] | None:
     """Split an explicit periodic rate unit into its numerator Unit and period key."""
     match = re.fullmatch(
-        r"([^/]+)/(day|hr|h|hour|min|minute|year|yr|month)", unit_name
-    ) or re.fullmatch(r"(.+)_per_(day|hour|minute|year|month)", unit_name)
+        r"([^/]+)/(days?|d|hr|hrs|h|hours?|minutes?|min|seconds?|sec|s|years?|yrs?|months?)", unit_name
+    ) or re.fullmatch(r"(.+)_per_(days?|hours?|minutes?|seconds?|years?|months?)", unit_name)
     if not match:
         return None
     period_key = _PERIOD_ALIASES.get(match.group(2).lower())
@@ -481,13 +497,18 @@ def _find_matching_clauses_for_value(
                 rate_info = _parse_periodic_rate_unit(u_obj.name, unit_registry)
                 if rate_info is not None and _RATE_PERIOD_PATTERNS[rate_info[1]].search(cl):
                     num_u, _ = rate_info
-                    num_target_base = abs_target * Decimal(num_u.factor)
+                    if hasattr(unit_registry, "exact_factor"):
+                        num_fac_frac = unit_registry.exact_factor(num_u)
+                        num_fac = Decimal(num_fac_frac.numerator) / Decimal(num_fac_frac.denominator)
+                    else:
+                        num_fac = Decimal(num_u.factor)
+                    num_target_base = abs_target * num_fac
                     rate_eq = [
                         (src, mag) for mag, base, _, src, _ in typed_details
                         if unit_registry.lookup(base).dimension == num_u.dimension
                         and base_quantities_equivalent(
                             abs(mag), num_target_base, raw_target_dec=abs_target,
-                            target_unit_factor=Decimal(num_u.factor), same_unit=(src == num_u.name),
+                            target_unit_factor=num_fac, same_unit=(src == num_u.name),
                         )
                     ]
                     if rate_eq:

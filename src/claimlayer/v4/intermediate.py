@@ -415,6 +415,8 @@ def compile_named(raw, context):
             rules = [symbol(r) for r in sequence(item.get('rule_sources', []))]
             if formula and not rules:
                 fail(f'{name}: a formula requires rule_sources naming quote facts')
+            if op == 'unit_conversion' and (params.get('scale') is not None or params.get('offset') is not None) and not rules:
+                fail(f'{name}: parametric unit_conversion with scale/offset requires rule_sources naming quote facts')
             for arg in args:
                 if symbol(arg) not in refs:
                     fail(f'{name}: undefined input {arg}')

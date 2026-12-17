@@ -21,7 +21,7 @@ import unicodedata
 from ..semantic.models import canonical, digest
 from .domain_profile import DomainProfile
 from .justification import ClaimNode, VERIFIER_FAMILIES
-from .vocabulary import STANDARD_UNITS, UnitRegistry, UnmappedProposal, label_key, normalize_date
+from .vocabulary import STANDARD_UNITS, Unit, UnitRegistry, UnmappedProposal, label_key, normalize_date
 
 CANONICAL_WEEKDAYS_ES: tuple[str, ...] = (
     "lunes",
@@ -918,6 +918,102 @@ def _exec_comparison(
     )
 
 
+_TEMPERATURE_AFFINE_PRESETS: dict[tuple[str, str], tuple[Fraction, Fraction, str]] = {
+    ("temperature_f", "temperature_c"): (Fraction(5, 9), Fraction(-160, 9), "degF_to_degC"),
+    ("temperature_c", "temperature_f"): (Fraction(9, 5), Fraction(32), "degC_to_degF"),
+    ("temperature_k", "temperature_c"): (Fraction(1), Fraction(-27315, 100), "degK_to_degC"),
+    ("temperature_c", "temperature_k"): (Fraction(1), Fraction(27315, 100), "degC_to_degK"),
+    ("temperature_k", "temperature_f"): (Fraction(9, 5), Fraction(-45967, 100), "degK_to_degF"),
+    ("temperature_f", "temperature_k"): (Fraction(5, 9), Fraction(45967, 180), "degF_to_degK"),
+}
+
+
+def _parse_finite_rational(raw_val: Any, *, field_name: str, allow_zero: bool = True) -> Fraction:
+    if isinstance(raw_val, bool) or raw_val is None:
+        raise ValueError(f"Invalid parametric conversion {field_name}: {raw_val!r}")
+    if isinstance(raw_val, (int, Decimal, Fraction)):
+        rat = rational(raw_val)
+    elif isinstance(raw_val, float):
+        if raw_val != raw_val or abs(raw_val) == float("inf"):
+            raise ValueError(f"Non-finite parametric conversion {field_name}")
+        rat = rational(str(raw_val))
+    elif isinstance(raw_val, str):
+        tok = raw_val.strip()
+        if not tok:
+            raise ValueError(f"Empty parametric conversion {field_name}")
+        if tok.count("/") == 1:
+            num_s, den_s = (part.strip() for part in tok.split("/", 1))
+            den_r = rational(den_s)
+            if den_r == 0:
+                raise ValueError(f"Zero denominator in parametric conversion {field_name}")
+            rat = rational(rational(num_s) / den_r)
+        else:
+            rat = rational(tok)
+    else:
+        raise ValueError(f"Unsupported parametric conversion {field_name} type")
+    if not allow_zero and rat == 0:
+        raise ValueError("Parametric conversion scale must be non-zero")
+    return rat
+
+
+def resolve_affine_conversion(
+    src_u: Unit,
+    tgt_u: Unit,
+    parameters: Mapping[str, Any],
+    registry: UnitRegistry,
+) -> dict[str, Any] | None:
+    """Resolve a cross-dimension affine/proportional conversion specification `y = scale * x + offset`."""
+    if src_u.dimension == tgt_u.dimension:
+        return None
+    preset = _TEMPERATURE_AFFINE_PRESETS.get((src_u.dimension, tgt_u.dimension))
+    if preset is not None:
+        s, b, mode = preset
+        return {
+            "scale": s,
+            "offset": b,
+            "mode": mode,
+            "assumption": None,
+            "requires_rule_source": False,
+            "details": {"affine_conversion": mode},
+        }
+    if {src_u.dimension, tgt_u.dimension} == {"molar_conc_meq_l", "amount_conc_mmol_l"}:
+        valence = parameters.get("valence")
+        if type(valence) is not int or not (1 <= valence <= 4):
+            return None
+        src_fac = rational(registry.exact_factor(src_u)) if hasattr(registry, "exact_factor") else rational(src_u.factor)
+        tgt_fac = rational(registry.exact_factor(tgt_u)) if hasattr(registry, "exact_factor") else rational(tgt_u.factor)
+        if src_u.dimension == "molar_conc_meq_l":
+            factor = rational(src_fac / (tgt_fac * rational(valence)))
+        else:
+            factor = rational((src_fac * rational(valence)) / tgt_fac)
+        return {
+            "scale": factor,
+            "offset": Fraction(0),
+            "mode": "electrolyte_valence",
+            "assumption": f"electrolyte_valence:{valence}",
+            "requires_rule_source": False,
+            "details": {"valence": valence, "conversion_factor": str(factor)},
+        }
+    has_scale = parameters.get("scale") is not None
+    has_offset = parameters.get("offset") is not None
+    if not has_scale and not has_offset:
+        return None
+    scale_rat = _parse_finite_rational(parameters["scale"], field_name="scale", allow_zero=False) if has_scale else Fraction(1)
+    offset_rat = _parse_finite_rational(parameters["offset"], field_name="offset", allow_zero=True) if has_offset else Fraction(0)
+    return {
+        "scale": scale_rat,
+        "offset": offset_rat,
+        "mode": "parametric_affine",
+        "assumption": None,
+        "requires_rule_source": True,
+        "details": {
+            "affine_conversion": "parametric_affine",
+            "parametric_scale": str(scale_rat),
+            "parametric_offset": str(offset_rat),
+        },
+    }
+
+
 def _exec_unit_conversion(
     premises: Sequence[ClaimNode],
     parameters: Mapping[str, Any],
@@ -938,61 +1034,43 @@ def _exec_unit_conversion(
     except UnmappedProposal as exc:
         return OperationOutput(ok=False, error_code=f"UNKNOWN_UNIT:{exc.detail}", error_kind="formal_error")
     if src_u.dimension != tgt_u.dimension:
-        if {src_u.dimension, tgt_u.dimension} == {"molar_conc_meq_l", "amount_conc_mmol_l"}:
-            valence = parameters.get("valence")
-            if type(valence) is not int or not (1 <= valence <= 4):
-                return OperationOutput(
-                    ok=False,
-                    error_code="UNIT_DIMENSION_MISMATCH",
-                    error_kind="formal_error",
-                    details={
-                        "source_dimension": src_u.dimension,
-                        "target_dimension": tgt_u.dimension,
-                        "hint": "Supply integer parameters.valence (1 for monovalent ions like Na+/K+/Cl-/HCO3-, 2 for divalent ions like Ca2+/Mg2+)",
-                    },
+        try:
+            spec = resolve_affine_conversion(src_u, tgt_u, parameters, reg)
+        except (ValueError, TypeError, ArithmeticError, InvalidOperation) as exc:
+            return OperationOutput(
+                ok=False,
+                error_code="INVALID_PARAMETRIC_CONVERSION",
+                error_kind="formal_error",
+                details={"reason": str(exc)},
+            )
+        if spec is None:
+            details: dict[str, Any] = {"source_dimension": src_u.dimension, "target_dimension": tgt_u.dimension}
+            if {src_u.dimension, tgt_u.dimension} == {"molar_conc_meq_l", "amount_conc_mmol_l"}:
+                details["hint"] = (
+                    "Supply integer parameters.valence (1 for monovalent ions like Na+/K+/Cl-/HCO3-, "
+                    "2 for divalent ions like Ca2+/Mg2+)"
                 )
-            if src_u.dimension == "molar_conc_meq_l":
-                factor = rational(src_u.factor) / (rational(tgt_u.factor) * rational(valence))
-            else:
-                factor = (rational(src_u.factor) * rational(valence)) / rational(tgt_u.factor)
-            converted = rational(val) * factor
             return OperationOutput(
-                ok=True,
-                value=converted,
-                unit=tgt_u.name,
-                details={
-                    "source_value": str(val),
-                    "source_unit": src_u.name,
-                    "target_unit": tgt_u.name,
-                    "valence": valence,
-                    "conversion_factor": str(factor),
-                },
+                ok=False,
+                error_code="UNIT_DIMENSION_MISMATCH",
+                error_kind="formal_error",
+                details=details,
             )
-        if {src_u.dimension, tgt_u.dimension} == {"temperature_f", "temperature_c"}:
-            if src_u.dimension == "temperature_f":
-                converted = (rational(val) - rational(32)) * rational(5) / rational(9)
-                mode = "degF_to_degC"
-            else:
-                converted = rational(val) * rational(9) / rational(5) + rational(32)
-                mode = "degC_to_degF"
-            return OperationOutput(
-                ok=True,
-                value=converted,
-                unit=tgt_u.name,
-                details={
-                    "source_value": str(val),
-                    "source_unit": src_u.name,
-                    "target_unit": tgt_u.name,
-                    "affine_conversion": mode,
-                },
-            )
+        converted = rational(val) * spec["scale"] + spec["offset"]
         return OperationOutput(
-            ok=False,
-            error_code="UNIT_DIMENSION_MISMATCH",
-            error_kind="formal_error",
-            details={"source_dimension": src_u.dimension, "target_dimension": tgt_u.dimension},
+            ok=True,
+            value=converted,
+            unit=tgt_u.name,
+            details={
+                "source_value": str(val),
+                "source_unit": src_u.name,
+                "target_unit": tgt_u.name,
+                **spec["details"],
+            },
         )
-    converted = (val * rational(src_u.factor)) / rational(tgt_u.factor)
+    src_fac = rational(reg.exact_factor(src_u)) if hasattr(reg, "exact_factor") else rational(src_u.factor)
+    tgt_fac = rational(reg.exact_factor(tgt_u)) if hasattr(reg, "exact_factor") else rational(tgt_u.factor)
+    converted = (rational(val) * src_fac) / tgt_fac
     return OperationOutput(
         ok=True,
         value=converted,

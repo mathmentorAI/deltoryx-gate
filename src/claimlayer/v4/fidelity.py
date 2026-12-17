@@ -254,64 +254,30 @@ def _extract_typed_v4_quantity_details(
     text: str,
     units: UnitRegistry = STANDARD_UNITS,
 ) -> tuple[list[tuple[Decimal, str, tuple[int, int], str, Decimal]], list[tuple[int, int]]]:
-    """Extract `(base_Decimal, base_unit, (start, end), source_unit_name, source_factor)` and occupied spans."""
+    """Extract `(base_Decimal, base_unit, (start, end), source_unit_name, source_factor)` and occupied spans.
+
+    `UnitRegistry` (static, dynamic, and compositional units) runs first as the primary
+    source of truth; legacy `_source_quantities.extract_quantities` acts only as a
+    non-overlapping (or strictly dominating suffix-extended) fallback for prefix
+    currencies, word numbers, and percentage/currency rate suffixes.
+    """
     details: list[tuple[Decimal, str, tuple[int, int], str, Decimal]] = []
     occupied: list[tuple[int, int]] = []
 
-    for q in extract_quantities(text):
-        start, end = q.span
-        tail = text[end:]
-        mapped: tuple[Decimal, str, str, Decimal] | None = None
+    def _record_span(entry: tuple[Decimal, str, tuple[int, int], str, Decimal]) -> None:
+        span = entry[2]
+        overlaps = [idx for idx, occ in enumerate(occupied) if _spans_overlap(span, occ)]
+        if overlaps:
+            if all(occupied[idx][0] >= span[0] and occupied[idx][1] <= span[1] and occupied[idx] != span for idx in overlaps):
+                dominated = {occupied[idx] for idx in overlaps}
+                occupied[:] = [occ for idx, occ in enumerate(occupied) if idx not in overlaps]
+                details[:] = [d for d in details if d[2] not in dominated]
+            else:
+                return
+        occupied.append(span)
+        details.append(entry)
 
-        if q.unit == "PERCENT":
-            m = _PCT_PER_ANNUM_SUFFIX_RE.match(tail)
-            if m:
-                end += m.end()
-                u_obj = units.lookup("percent_per_annum")
-                mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
-        elif q.unit in ("USD", "EUR"):
-            m_yr = _CUR_PER_YEAR_SUFFIX_RE.match(tail)
-            m_mo = _CUR_PER_MONTH_SUFFIX_RE.match(tail) if not m_yr else None
-            if m_yr:
-                end += m_yr.end()
-                u_obj = units.lookup(f"{q.unit}_per_year")
-                mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
-            elif m_mo:
-                end += m_mo.end()
-                u_obj = units.lookup(f"{q.unit}_per_month")
-                mapped = (q.magnitude * Decimal("12"), units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
-        elif q.unit == "HOURS":
-            m_wk = _HOURS_PER_WEEK_SUFFIX_RE.match(tail)
-            m_dy = _HOURS_PER_DAY_SUFFIX_RE.match(tail) if not m_wk else None
-            if m_wk:
-                end += m_wk.end()
-                u_obj = units.lookup("hours_per_week")
-                mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
-            elif m_dy:
-                end += m_dy.end()
-                u_obj = units.lookup("hours_per_day")
-                mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
-
-        if mapped is None:
-            if q.unit and label_key(q.unit) in units._labels:
-                u_obj = units.lookup(q.unit)
-                amt, reg_base = units.to_base(q.magnitude, u_obj.name, "fidelity")
-                mapped = (Decimal(amt), reg_base, u_obj.name, Decimal(u_obj.factor))
-            elif q.unit in _UNIT_TO_V4_FACTOR:
-                factor, base_u = _UNIT_TO_V4_FACTOR[q.unit]
-                if label_key(base_u) in units._labels:
-                    u_obj = units.lookup(base_u)
-                    amt, reg_base = units.to_base(q.magnitude * factor, u_obj.name, "fidelity")
-                    mapped = (Decimal(amt), reg_base, u_obj.name, Decimal(u_obj.factor))
-                else:
-                    mapped = (q.magnitude * factor, base_u, base_u, Decimal("1"))
-
-        if mapped is not None or q.unit not in ("NONE", "COUNT", None, ""):
-            occupied.append((start, end))
-        if mapped is not None:
-            details.append((mapped[0], mapped[1], (start, end), mapped[2], mapped[3]))
-
-    # Scan for additional registry units (including custom Vocabulary units or snake_case names)
+    # Pass 1a: declared + dynamic registry units (longest label first)
     labels_by_len: list[str] = []
     seen_labels: set[str] = set()
     all_units = list(units._units.values())
@@ -338,22 +304,12 @@ def _extract_typed_v4_quantity_details(
                 esc += r"(?![a-z0-9_])"
             parts.append(esc)
         unit_pat = re.compile(
-            r"(?<![0-9.])(?P<num>[-+]?\d+(?:,\d{3})*(?:\.\d+)?)(?:\s+|-)?"
+            r"(?<![0-9.,])(?P<num>[-+]?\d+(?:,\d{3})*(?:\.\d+)?)(?:\s+|-)?"
             r"(?P<unit>(?:" + "|".join(parts) + r"))",
             re.IGNORECASE,
         )
         for m in unit_pat.finditer(text):
             span = (m.start(), m.end())
-            overlaps = [idx for idx, occ in enumerate(occupied) if _spans_overlap(span, occ)]
-            if overlaps:
-                # Allow a strictly longer registered unit span (e.g. '3 times a day' or '45 mg/day')
-                # to replace dominated Pass-1 sub-spans ('3 times', '45 mg', '21 x' + '4/uL').
-                if all(occupied[idx][0] >= span[0] and occupied[idx][1] <= span[1] and occupied[idx] != span for idx in overlaps):
-                    dominated = {occupied[idx] for idx in overlaps}
-                    occupied = [occ for idx, occ in enumerate(occupied) if idx not in overlaps]
-                    details = [d for d in details if d[2] not in dominated]
-                else:
-                    continue
             num_tok = m.group("num").replace(",", "")
             lbl_tok = re.sub(r"\s+", " ", m.group("unit").strip())
             lookup_lbl = lbl_tok if (label_key(lbl_tok) in units._labels or label_key(lbl_tok) in getattr(units, "_dynamic_units", {})) else lbl_tok.replace(" ", "_")
@@ -364,12 +320,12 @@ def _extract_typed_v4_quantity_details(
                 amt, base_u = units.to_base(num_tok, u_obj.name, "fidelity")
             except (UnmappedProposal, ValueError, InvalidOperation):
                 continue
-            occupied.append(span)
-            details.append((Decimal(amt), base_u, span, u_obj.name, Decimal(u_obj.factor)))
+            _record_span((Decimal(amt), base_u, span, u_obj.name, Decimal(u_obj.factor)))
 
+    # Pass 1b: compositional SI/dimensional units (e.g. m^2, mL/kg/hr, 5 x 10^5/uL)
     if getattr(units, "compositional", False):
         comp_pat = re.compile(
-            r"(?<![0-9.])(?P<num>[-+]?\d+(?:,\d{3})*(?:\.\d+)?)\s*"
+            r"(?<![0-9.,])(?P<num>[-+]?\d+(?:,\d{3})*(?:\.\d+)?)\s*"
             r"(?P<unit>(?:[x×]\s*10\^-?\d{1,2}\s*/\s*)?[A-Za-zµμ°1][A-Za-z0-9µμ°^*/·⋅²³⁴⁻¹⁻²⁻³-]{0,40}[A-Za-z0-9µμ²³⁴¹])"
         )
         for m in comp_pat.finditer(text):
@@ -378,13 +334,11 @@ def _extract_typed_v4_quantity_details(
                 continue
             span = (m.start(), m.end())
             overlaps = [idx for idx, occ in enumerate(occupied) if _spans_overlap(span, occ)]
-            if overlaps:
-                if all(occupied[idx][0] >= span[0] and occupied[idx][1] <= span[1] and occupied[idx] != span for idx in overlaps):
-                    dominated = {occupied[idx] for idx in overlaps}
-                    occupied = [occ for idx, occ in enumerate(occupied) if idx not in overlaps]
-                    details = [d for d in details if d[2] not in dominated]
-                else:
-                    continue
+            if overlaps and not all(
+                occupied[idx][0] >= span[0] and occupied[idx][1] <= span[1] and occupied[idx] != span
+                for idx in overlaps
+            ):
+                continue
             u_obj = units.resolve_optional(lbl_tok)
             if u_obj is None:
                 continue
@@ -393,10 +347,9 @@ def _extract_typed_v4_quantity_details(
                 amt, base_u = units.to_base(num_tok, u_obj.name, "fidelity")
             except (UnmappedProposal, ValueError, InvalidOperation):
                 continue
-            occupied.append(span)
-            details.append((Decimal(amt), base_u, span, u_obj.name, Decimal(u_obj.factor)))
+            _record_span((Decimal(amt), base_u, span, u_obj.name, Decimal(u_obj.factor)))
 
-    # Detect European comma percentages (e.g. '5,80 %' or '5,80 percent') and separated numbers
+    # Pass 1c: European comma percentages (e.g. '5,80 %' or '5,80 percent')
     pct_pat = re.compile(
         r"(?<![0-9.,])(?P<num>[-+]?(?:\d{1,3}(?:\.\d{3})*|\d+),\d{1,2})\s*"
         r"(?P<unit>%|pct\b|per\s*cent\b|percent\b)(?P<yr>\s*(?:per\s+annum|p\.a\.|per\s+year|annually))?",
@@ -417,8 +370,72 @@ def _extract_typed_v4_quantity_details(
             amt, base_u = units.to_base(norm_num, u_obj.name, "fidelity")
         except (UnmappedProposal, ValueError, InvalidOperation):
             continue
-        occupied.append(span)
-        details.append((Decimal(amt), base_u, span, u_obj.name, Decimal(u_obj.factor)))
+        _record_span((Decimal(amt), base_u, span, u_obj.name, Decimal(u_obj.factor)))
+
+    # Pass 2: legacy fallback for prefix currencies, word numbers, and rate suffixes not matched above
+    for q in extract_quantities(text):
+        start, end = q.span
+        tail = text[end:]
+        mapped: tuple[Decimal, str, str, Decimal] | None = None
+
+        if q.unit == "PERCENT":
+            m = _PCT_PER_ANNUM_SUFFIX_RE.match(tail)
+            if m:
+                end += m.end()
+                u_obj = units.resolve_optional("percent_per_annum")
+                if u_obj is not None:
+                    mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
+        elif q.unit in ("USD", "EUR"):
+            m_yr = _CUR_PER_YEAR_SUFFIX_RE.match(tail)
+            m_mo = _CUR_PER_MONTH_SUFFIX_RE.match(tail) if not m_yr else None
+            if m_yr:
+                end += m_yr.end()
+                u_obj = units.resolve_optional(f"{q.unit}_per_year")
+                if u_obj is not None:
+                    mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
+            elif m_mo:
+                end += m_mo.end()
+                u_obj = units.resolve_optional(f"{q.unit}_per_month")
+                if u_obj is not None:
+                    mapped = (q.magnitude * Decimal("12"), units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
+        elif q.unit == "HOURS":
+            m_wk = _HOURS_PER_WEEK_SUFFIX_RE.match(tail)
+            m_dy = _HOURS_PER_DAY_SUFFIX_RE.match(tail) if not m_wk else None
+            if m_wk:
+                end += m_wk.end()
+                u_obj = units.resolve_optional("hours_per_week")
+                if u_obj is not None:
+                    mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
+            elif m_dy:
+                end += m_dy.end()
+                u_obj = units.resolve_optional("hours_per_day")
+                if u_obj is not None:
+                    mapped = (q.magnitude, units.base(u_obj.dimension), u_obj.name, Decimal(u_obj.factor))
+
+        if mapped is None and q.unit:
+            u_obj = units.resolve_optional(q.unit) if label_key(q.unit) in units._labels else None
+            if u_obj is not None:
+                amt, reg_base = units.to_base(q.magnitude, u_obj.name, "fidelity")
+                mapped = (Decimal(amt), reg_base, u_obj.name, Decimal(u_obj.factor))
+            elif q.unit in _UNIT_TO_V4_FACTOR:
+                factor, base_u = _UNIT_TO_V4_FACTOR[q.unit]
+                base_obj = units.resolve_optional(base_u) if label_key(base_u) in units._labels else None
+                if base_obj is not None:
+                    amt, reg_base = units.to_base(q.magnitude * factor, base_obj.name, "fidelity")
+                    mapped = (Decimal(amt), reg_base, base_obj.name, Decimal(base_obj.factor))
+                else:
+                    mapped = (q.magnitude * factor, base_u, base_u, Decimal("1"))
+
+        span = (start, end)
+        overlaps = [idx for idx, occ in enumerate(occupied) if _spans_overlap(span, occ)]
+        if mapped is not None:
+            if not overlaps or all(
+                occupied[idx][0] >= span[0] and occupied[idx][1] <= span[1] and occupied[idx] != span
+                for idx in overlaps
+            ):
+                _record_span((mapped[0], mapped[1], span, mapped[2], mapped[3]))
+        elif q.unit not in ("NONE", "COUNT", None, "") and not overlaps:
+            occupied.append(span)
 
     # Pass 4: combine adjacent decreasing-scale same-dimension compound quantities (e.g. "5 ft 3 in", "3 years 6 months")
     single_sorted = sorted(details, key=lambda item: item[2][0])

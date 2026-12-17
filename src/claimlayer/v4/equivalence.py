@@ -14,6 +14,7 @@ from .precision import rational, resolution
 from .branch_proof import NEGATED, _unit_scale_factor, branch_dependencies, reduce_implied_guards, specialize
 from .proof_search import expression_dependencies
 from .semantic_identity import guard_signature
+from .operations import resolve_affine_conversion
 from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key, is_dimensionless_unit, resolve_exact_product_unit, resolve_exact_quotient_unit
 
 
@@ -400,40 +401,45 @@ def signature(goal, facts, plan, registry):
                 raise ValueError('Unresolved result dimension')
             steps.append(digest([route_expression(expr,dict(zip(spec['inputs'],sources))),unit]))
         elif op=='unit_conversion' and len(args)==1:
-            valence = st['details'].get('valence')
-            affine = st['details'].get('affine_conversion')
-            if valence is not None:
-                if type(valence) is not int or not (1 <= valence <= 4):
-                    raise ValueError('Invalid electrolyte conversion valence')
-                src_u = registry.lookup(args[0][1])
-                tgt_u = registry.lookup(unit)
-                if {src_u.dimension, tgt_u.dimension} != {'molar_conc_meq_l', 'amount_conc_mmol_l'}:
-                    raise ValueError('Valence conversion requires mEq/L and mmol/L dimensions')
-                if src_u.dimension == 'molar_conc_meq_l':
-                    factor = rational(src_u.factor) / (rational(tgt_u.factor) * rational(valence))
+            src_u = registry.lookup(args[0][1])
+            tgt_u = registry.lookup(unit)
+            if src_u.dimension != tgt_u.dimension:
+                raw_params = dict(raw.get('parameters') or {})
+                details = st.get('details') or {}
+                eff_params = dict(raw_params)
+                if 'valence' not in eff_params and details.get('valence') is not None:
+                    eff_params['valence'] = details['valence']
+                if details.get('affine_conversion') == 'parametric_affine':
+                    if 'scale' not in eff_params and details.get('parametric_scale') is not None:
+                        eff_params['scale'] = details['parametric_scale']
+                    if 'offset' not in eff_params and details.get('parametric_offset') is not None:
+                        eff_params['offset'] = details['parametric_offset']
+                spec = resolve_affine_conversion(src_u, tgt_u, eff_params, registry)
+                if spec is None:
+                    raise ValueError('Incompatible conversion dimensions')
+                if spec['mode'] == 'electrolyte_valence':
+                    valence = spec['details']['valence']
+                    if details.get('conversion_factor') is not None and details.get('conversion_factor') != str(spec['scale']):
+                        raise ValueError('Electrolyte conversion factor mismatch')
+                    value = times(args[0][0], constant(spec['scale']))
+                    step_assumptions[cid].append(spec['assumption'])
+                    steps.append(digest([op, sources, args[0][1], unit, 'valence', valence]))
+                elif spec['mode'] == 'parametric_affine':
+                    if not st.get('rule_sources'):
+                        raise ValueError('Parametric unit conversion requires cited rule_sources')
+                    if details.get('parametric_scale') is not None and details.get('parametric_scale') != str(spec['scale']):
+                        raise ValueError('Parametric conversion scale mismatch')
+                    if details.get('parametric_offset') is not None and details.get('parametric_offset') != str(spec['offset']):
+                        raise ValueError('Parametric conversion offset mismatch')
+                    scaled = times(args[0][0], constant(spec['scale']))
+                    value = combine(scaled, constant(spec['offset'])) if spec['offset'] else scaled
+                    steps.append(digest([op, sources, args[0][1], unit, 'parametric', str(spec['scale']), str(spec['offset']), list(st['rule_sources'])]))
                 else:
-                    factor = (rational(src_u.factor) * rational(valence)) / rational(tgt_u.factor)
-                if st['details'].get('conversion_factor') != str(factor):
-                    raise ValueError('Electrolyte conversion factor mismatch')
-                value = times(args[0][0], constant(factor))
-                step_assumptions[cid].append(f'electrolyte_valence:{valence}')
-                steps.append(digest([op, sources, args[0][1], unit, 'valence', valence]))
-            elif affine is not None:
-                if affine not in ('degF_to_degC', 'degC_to_degF'):
-                    raise ValueError('Invalid affine temperature conversion mode')
-                src_u = registry.lookup(args[0][1])
-                tgt_u = registry.lookup(unit)
-                if {src_u.dimension, tgt_u.dimension} != {'temperature_f', 'temperature_c'}:
-                    raise ValueError('Temperature affine conversion requires degF and degC dimensions')
-                if affine == 'degF_to_degC':
-                    if src_u.dimension != 'temperature_f':
-                        raise ValueError('Expected temperature_f source for degF_to_degC')
-                    value = times(combine(args[0][0], constant(-32)), constant(Fraction(5, 9)))
-                else:
-                    if src_u.dimension != 'temperature_c':
-                        raise ValueError('Expected temperature_c source for degC_to_degF')
-                    value = combine(times(args[0][0], constant(Fraction(9, 5))), constant(32))
-                steps.append(digest([op, sources, args[0][1], unit, affine]))
+                    if details.get('affine_conversion') is not None and details.get('affine_conversion') != spec['mode']:
+                        raise ValueError('Temperature affine conversion mode mismatch')
+                    scaled = times(args[0][0], constant(spec['scale']))
+                    value = combine(scaled, constant(spec['offset'])) if spec['offset'] else scaled
+                    steps.append(digest([op, sources, args[0][1], unit, spec['mode']]))
             else:
                 value = times(args[0][0],constant(scale(args[0][1],unit,registry)))
                 steps.append(digest([op,sources,args[0][1],unit]))
@@ -483,19 +489,25 @@ def signature(goal, facts, plan, registry):
             raise ValueError('Undefined selector')
         local_nonzero[key] = str(observed)
     operand_observations = {}
-    for pid in active_operand_leaves:
-        if pid not in pid_to_symbol:
+    for pid in sorted(set(active_operand_leaves) | set(active_app_leaves)):
+        if pid in fixed:
             continue
-        f = facts[pid]
-        if isinstance(f.get('value'), bool) or not isinstance(f.get('value'), (int, float)):
+        f = facts.get(pid)
+        if not f or f.get('kind') == 'quote':
             continue
-        _, base_val = quantity_key(f, registry)
-        f_factor = _unit_scale_factor(f.get('unit'), registry)
-        q = resolution(f['evidence']['quote'], f['value'])
-        operand_observations[pid_to_symbol[pid]] = {
-            'base_value': str(base_val),
-            'base_quantum': str(rational(q * f_factor)) if q is not None else None,
-        }
+        op_sym = pid_to_symbol.get(pid) or atom(f, registry)
+        f_val = f.get('value')
+        obs_entry = {}
+        if f_val is not None:
+            obs_entry['value_key'] = digest(guard_signature({'operator': 'eq', 'value': f_val, 'unit': f.get('unit')}, registry))
+        if not isinstance(f_val, bool) and isinstance(f_val, (int, float)):
+            _, base_val = quantity_key(f, registry)
+            f_factor = _unit_scale_factor(f.get('unit'), registry)
+            q = resolution(f['evidence']['quote'], f_val)
+            obs_entry['base_value'] = str(base_val)
+            obs_entry['base_quantum'] = str(rational(q * f_factor)) if q is not None else None
+        if obs_entry:
+            operand_observations[op_sym] = obs_entry
     reduced_guards = reduce_implied_guards(active_guards, bound_specs)
     form = dict(version='exact-expression-3', terms=terms(value), unit=_norm_unit(unit, registry),
                 nonzero=sorted(domain), inputs=sorted(active_symbols),
@@ -596,8 +608,29 @@ def _match_lattice_pair(s1, s2, obs1, obs2):
     return True
 
 
+def _match_eq_ne_guard_pair(s1, s2, obs1, obs2):
+    if not isinstance(s1, dict) or not isinstance(s2, dict):
+        return False
+    op_key = s1.get('operand_key')
+    if not op_key or op_key != s2.get('operand_key'):
+        return False
+    op1, op2 = s1.get('operator'), s2.get('operator')
+    if {op1, op2} != {'eq', 'ne'}:
+        return False
+    eq_spec, ne_spec = (s1, s2) if op1 == 'eq' else (s2, s1)
+    vk_eq = eq_spec.get('value_key')
+    vk_ne = ne_spec.get('value_key')
+    if not vk_eq or not vk_ne or vk_eq == vk_ne:
+        return False
+    e1 = (obs1 or {}).get(op_key)
+    e2 = (obs2 or {}).get(op_key)
+    if not isinstance(e1, dict) or not isinstance(e2, dict):
+        return False
+    return e1.get('value_key') == vk_eq and e2.get('value_key') == vk_eq
+
+
 def lattice_equivalent(old, new):
-    """Prove exact equivalence when two valid proofs differ only by discrete-lattice closed/strict bounds."""
+    """Prove exact equivalence when two valid proofs differ only by discrete-lattice or {eq, ne} entailed bounds."""
     if not (old.get('form') and new.get('form') and equivalent(old, old) and equivalent(new, new)):
         return False
     of, nf = old['form'], new['form']
@@ -617,7 +650,11 @@ def lattice_equivalent(old, new):
     obs1 = old.get('operand_observations') or {}
     obs2 = new.get('operand_observations') or {}
     adj = [
-        [j for j, k2 in enumerate(only2) if _match_lattice_pair(bs1.get(k1), bs2.get(k2), obs1, obs2)]
+        [
+            j for j, k2 in enumerate(only2)
+            if _match_lattice_pair(bs1.get(k1), bs2.get(k2), obs1, obs2)
+            or _match_eq_ne_guard_pair(bs1.get(k1), bs2.get(k2), obs1, obs2)
+        ]
         for k1 in only1
     ]
     if any(not opts for opts in adj):

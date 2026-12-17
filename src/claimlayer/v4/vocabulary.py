@@ -255,9 +255,13 @@ _OPAQUE_LABEL_RE = re.compile(r'^[A-Za-zµμ°][A-Za-z0-9µμ°/%^._-]{0,23}$')
 
 
 def _decimal_factor_str(frac: Fraction) -> str:
-    """Format a positive Fraction as a Decimal-compatible factor string without losing exact powers of 10."""
+    """Format a Fraction as a Decimal-compatible string without losing exact powers of 10."""
+    if frac == 0:
+        return '0'
+    sign = '-' if frac < 0 else ''
+    frac = abs(frac)
     if frac.denominator == 1:
-        return str(frac.numerator)
+        return sign + str(frac.numerator)
     d = frac.denominator
     twos = 0
     fives = 0
@@ -273,15 +277,22 @@ def _decimal_factor_str(frac: Fraction) -> str:
         norm = dec.normalize()
         if norm == norm.to_integral_value():
             norm = norm.quantize(Decimal(1))
-        return format(norm, 'f')
+        return sign + format(norm, 'f')
     with localcontext() as ctx:
         ctx.prec = 28
         dec = Decimal(frac.numerator) / Decimal(frac.denominator)
-    return format(dec.normalize(), 'f')
+    return sign + format(dec.normalize(), 'f')
 
 
 class UnitRegistry:
-    def __init__(self, units=(), *, compositional: bool = False, source_texts: Sequence[str] = ()):
+    def __init__(
+        self,
+        units=(),
+        *,
+        compositional: bool = False,
+        source_texts: Sequence[str] = (),
+        exact_factors: Mapping[str, Fraction] | None = None,
+    ):
         self._units: dict[str, Unit] = {}
         self._labels: dict[str, str] = {}
         self._base: dict[str, str] = {}
@@ -298,6 +309,11 @@ class UnitRegistry:
         self._sig_fac_to_unit: dict[tuple[tuple[tuple[str, int], ...], Fraction], Unit | None] | None = None
         for unit in units:
             self.add(unit)
+        if exact_factors:
+            for uname, fac in exact_factors.items():
+                if uname in self._units:
+                    self._exact_factors[uname] = Fraction(fac)
+            self._predeclared_sigs = None
 
     @property
     def compositional(self) -> bool:
@@ -319,11 +335,37 @@ class UnitRegistry:
             self._base[unit.dimension] = unit.name
         self._predeclared_sigs = None
 
-    def extend(self, units, *, compositional: bool | None = None):
+    def extend(
+        self,
+        units,
+        *,
+        compositional: bool | None = None,
+        override_units: Sequence[Unit] = (),
+        exact_factors: Mapping[str, Fraction] | None = None,
+    ):
         comp = self._compositional if compositional is None else bool(compositional)
-        registry = UnitRegistry(self._units.values(), compositional=comp, source_texts=self._source_texts)
+        overridden_names = {u.name for u in override_units}
+        base_units = [u for u in self._units.values() if u.name not in overridden_names]
+        base_units.extend(override_units)
+        inherited_exact = {
+            k: v for k, v in self._exact_factors.items()
+            if k in self._units and k not in overridden_names
+        }
+        if exact_factors:
+            inherited_exact.update({k: Fraction(v) for k, v in exact_factors.items()})
+        registry = UnitRegistry(
+            base_units,
+            compositional=comp,
+            source_texts=self._source_texts,
+            exact_factors=inherited_exact,
+        )
         for unit in units:
             registry.add(unit)
+        if exact_factors:
+            for uname, fac in exact_factors.items():
+                if uname in registry._units:
+                    registry._exact_factors[uname] = Fraction(fac)
+            registry._predeclared_sigs = None
         return registry
 
     def with_aliases(self, aliases: Mapping[str, tuple[str, ...]]) -> 'UnitRegistry':
@@ -336,14 +378,22 @@ class UnitRegistry:
         for name, unit in self._units.items():
             extra = tuple(a for a in aliases.get(name, ()) if a not in unit.aliases)
             units.append(replace(unit, aliases=unit.aliases + extra) if extra else unit)
-        return UnitRegistry(units, compositional=self._compositional, source_texts=self._source_texts)
+        static_exact = {k: v for k, v in self._exact_factors.items() if k in self._units}
+        return UnitRegistry(
+            units,
+            compositional=self._compositional,
+            source_texts=self._source_texts,
+            exact_factors=static_exact,
+        )
 
     def with_source_units(self, source_texts: Sequence[str]) -> 'UnitRegistry':
         """Return a registry view sharing static units while anchoring opaque case units in source_texts."""
+        static_exact = {k: v for k, v in self._exact_factors.items() if k in self._units}
         return UnitRegistry(
             self._units.values(),
             compositional=self._compositional,
             source_texts=source_texts,
+            exact_factors=static_exact,
         )
 
     def exact_factor(self, unit_or_name: Unit | str) -> Fraction:
@@ -380,7 +430,7 @@ class UnitRegistry:
                 return None
             if '/' in u.name or '*' in u.name:
                 return None
-            return u.name, Fraction(Decimal(u.factor))
+            return u.name, self.exact_factor(u)
         # Try case-sensitive SI prefix + core SI stem ('g', 'm', 'L'/'l', 's')
         for pref, exp in _SI_PREFIX_EXPONENTS:
             if atom.startswith(pref) and len(atom) > len(pref):
@@ -389,7 +439,7 @@ class UnitRegistry:
                 if stem_canon and label_key(stem_canon) in self._labels:
                     stem_u = self._units[self._labels[label_key(stem_canon)]]
                     if '/' not in stem_u.name and '*' not in stem_u.name:
-                        return stem_u.name, (Fraction(10) ** exp) * Fraction(Decimal(stem_u.factor))
+                        return stem_u.name, (Fraction(10) ** exp) * self.exact_factor(stem_u)
         return None
 
     def _expand_predeclared_expr(self, name: str) -> tuple[tuple[tuple[str, int], ...], Fraction, bool] | None:
@@ -398,7 +448,7 @@ class UnitRegistry:
         if u.dimension in _NON_COMPOSITIONAL_DIMENSIONS:
             return None
         if '/' not in u.name and '*' not in u.name:
-            return ((u.dimension, 1),), Fraction(Decimal(u.factor)), False
+            return ((u.dimension, 1),), self.exact_factor(u), False
         powers: Counter[str] = Counter()
         factor = Fraction(1)
         seen_dims: dict[str, int] = {}
@@ -555,7 +605,7 @@ class UnitRegistry:
         assert self._sig_fac_to_unit is not None and self._sig_to_unique_dim is not None and self._sig_to_units is not None
         exact_pre = self._sig_fac_to_unit.get((sig, total_factor))
         if exact_pre is not None:
-            return exact_pre, Fraction(Decimal(exact_pre.factor)), sig
+            return exact_pre, self.exact_factor(exact_pre), sig
 
         canon_name = '/'.join(canon_parts)
         existing_dim = self._sig_to_unique_dim.get(sig)
@@ -668,8 +718,12 @@ class UnitRegistry:
 
     def to_base(self, value: Any, label: str, path: str) -> tuple[str, str]:
         unit = self.lookup(label, path)
-        number = Decimal(decimal_text(value, path)) * Decimal(unit.factor)
-        return decimal_text(number, path), self.base(unit.dimension)
+        fac = self.exact_factor(unit)
+        if fac == Fraction(Decimal(unit.factor)):
+            number = Decimal(decimal_text(value, path)) * Decimal(unit.factor)
+            return decimal_text(number, path), self.base(unit.dimension)
+        exact = Fraction(Decimal(decimal_text(value, path))) * fac
+        return _decimal_factor_str(exact), self.base(unit.dimension)
 
     def dimension_of(self, unit_name: str) -> str:
         if unit_name in self._units:
@@ -801,13 +855,14 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
         '× 10^4/uL', '× 10^4/µL', '× 10^4/μL',
         '10^4/µL', '10^4/μL',
     )),
-    # Temperature (separate dimensions so offset conversion stays explicit; no bare 'C'/'F' aliases)
+    # Temperature (separate dimensions so offset conversion stays explicit; no bare 'C'/'F'/'K' aliases)
     Unit('degC', 'temperature_c', '1', ('°C', '℃', 'celsius', 'degrees C', 'degrees Celsius', 'deg C')),
     Unit('degF', 'temperature_f', '1', ('°F', '℉', 'fahrenheit', 'degrees F', 'degrees Fahrenheit', 'deg F')),
+    Unit('degK', 'temperature_k', '1', ('kelvin', '°K', 'deg K')),
     Unit('kg/m2', 'bmi', '1', ('kg/m²', 'kg/m^2', 'kg per m2', 'kg per m^2')),
     Unit('mL/min', 'flow_rate_ml_min', '1', ()),
     Unit('mL/min/1.73m2', 'indexed_flow_rate_ml_min_bsa', '1', ('mL/min/1.73 m2', 'mL/min/1.73 m^2')),
-    Unit('mL/hr', 'flow_rate_ml_hr', '1', ('mL/h',)),
+    Unit('mL/hr', 'flow_rate_ml_min', _decimal_factor_str(Fraction(1, 60)), ('mL/h',)),
     Unit('mL/day', 'flow_rate_ml_day', '1', ('mL/24h', 'mL/24hr')),
     Unit('mOsm/kg', 'osmolality', '1', ('mOsm/L',)),
     Unit('1/min', 'frequency_per_min', '1', (
@@ -832,8 +887,10 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
     Unit('g/day', 'mass_rate_mg_day', '1000', ('g per day',)),
     Unit('U/L', 'enzyme_activity_u_l', '1', ('IU/L', 'units/L', 'U/l', 'IU/l')),
     Unit('MME/day', 'mme_rate', '1', ('MME',)),
-], compositional=True).with_aliases({
-    'hours': ('hr', 'hrs'),
+], compositional=True, override_units=(
+    Unit('hours', 'duration_seconds', '3600', ('hour', 'hr', 'hrs')),
+), exact_factors={
+    'mL/hr': Fraction(1, 60),
 })
 
 # Named, explicit unit profiles. Callers select one by name; nothing mutates STANDARD_UNITS.

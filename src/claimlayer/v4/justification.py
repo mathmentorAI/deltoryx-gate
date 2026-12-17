@@ -446,6 +446,7 @@ class InferenceStep:
     obligations: tuple[VerificationObligation, ...] = ()
     critical: bool = True
     parameters: dict[str, Any] = field(default_factory=dict)
+    rule_sources: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.step_id, str) or not self.step_id.strip():
@@ -457,6 +458,7 @@ class InferenceStep:
 
         prem_tuple = tuple(str(p) for p in self.premises)
         assump_tuple = tuple(str(a) for a in (self.assumptions or ()))
+        rule_tuple = tuple(str(r) for r in (self.rule_sources or ()))
         clean_params = dict(self.parameters or {})
         canonical(clean_params)
 
@@ -483,9 +485,10 @@ class InferenceStep:
         object.__setattr__(self, "obligations", coerced_obs)
         object.__setattr__(self, "critical", bool(self.critical))
         object.__setattr__(self, "parameters", clean_params)
+        object.__setattr__(self, "rule_sources", rule_tuple)
 
     def canonical_payload(self) -> dict[str, Any]:
-        return {
+        payload = {
             "step_id": self.step_id,
             "premises": list(self.premises),
             "conclusion_id": self.conclusion_id,
@@ -497,6 +500,9 @@ class InferenceStep:
             "critical": self.critical,
             "parameters": self.parameters,
         }
+        if self.rule_sources:
+            payload["rule_sources"] = list(self.rule_sources)
+        return payload
 
     def step_digest(self) -> str:
         return digest(self.canonical_payload())
@@ -519,6 +525,7 @@ class InferenceStep:
             obligations=tuple(data.get("obligations") or ()),
             critical=bool(data.get("critical", True)),
             parameters=dict(data.get("parameters") or {}),
+            rule_sources=tuple(data.get("rule_sources") or ()),
         )
 
 

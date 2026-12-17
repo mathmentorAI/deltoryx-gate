@@ -2020,13 +2020,14 @@ def test_ratio_fraction_percent_scalar_equivalence_across_branches_and_products(
 
 
 def test_planner39_prompt_includes_cases_and_selector_guidance() -> None:
-    """gate-layers-planner-44 keeps flat cases(...), active selector guidance, primary-record provenance, and compositional units."""
+    """gate-layers-planner-45 keeps flat cases(...), active selector guidance, primary-record provenance, compositional units, and parametric affine conversions."""
     from claimlayer.v4 import DERIVATION_PLANNER_PROMPT_VERSION
     from claimlayer.v4.plan_synthesis import DERIVATION_PLANNER_PROMPT
 
-    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-44"
+    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-45"
     assert "cases(c1,v1" in DERIVATION_PLANNER_PROMPT
     assert "step.applicability" in DERIVATION_PLANNER_PROMPT
     assert "valence" in DERIVATION_PLANNER_PROMPT
     assert "sqrt, ln, log10" in DERIVATION_PLANNER_PROMPT
     assert "composes SI/physical units" in DERIVATION_PLANNER_PROMPT
+    assert '"scale"/"offset"' in DERIVATION_PLANNER_PROMPT

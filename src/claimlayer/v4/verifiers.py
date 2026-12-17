@@ -25,7 +25,7 @@ from .domain_profile import DomainProfile
 from .engine import EvidenceLayer, evaluate_unit_admissibility
 from .justification import ClaimNode, InferenceStep, VERIFIER_FAMILIES, VerificationObligation
 from .models import AcceptancePolicy
-from .operations import DEFAULT_OPERATION_CATALOG, normalize_weekday
+from .operations import DEFAULT_OPERATION_CATALOG, normalize_weekday, resolve_affine_conversion
 from .precision import node_value, rational
 from .vocabulary import UnitRegistry, UnmappedProposal, label_key, normalize_date
 
@@ -652,12 +652,16 @@ class QuantityVerifier:
         premise_pairs = [_extract_quantity_pair(p) for p in premises]
 
         # Validate all declared units exist in UnitRegistry
+        p_uobj: Any = None
+        c_uobj: Any = None
         resolved_premises: list[tuple[Decimal | None, str | None, str | None]] = []
         for idx, (pval, punit) in enumerate(premise_pairs):
             if punit is not None:
                 try:
-                    p_uobj = registry.lookup(punit)
-                    resolved_premises.append((pval, p_uobj.name, p_uobj.dimension))
+                    u_item = registry.lookup(punit)
+                    if idx == 0:
+                        p_uobj = u_item
+                    resolved_premises.append((pval, u_item.name, u_item.dimension))
                 except UnmappedProposal:
                     return VerifierResult(
                         obligation_id=obligation.obligation_id,
@@ -756,7 +760,6 @@ class QuantityVerifier:
             )
 
         prem_dim = next(iter(p_dims), None)
-        valence = params.get("valence")
         valid_cross_dim_diff = (
             op in {"sub", "diff"}
             and (
@@ -764,18 +767,40 @@ class QuantityVerifier:
                 or (prem_dim == "annual_rate" and conc_dim == "annual_rate_difference")
             )
         )
-        valid_valence_conv = (
-            op in {"unit_conversion", "quantities"}
-            and {prem_dim, conc_dim} == {"molar_conc_meq_l", "amount_conc_mmol_l"}
-            and type(valence) is int
-            and 1 <= valence <= 4
-        )
-        valid_temp_conv = (
-            op in {"unit_conversion", "quantities"}
-            and {prem_dim, conc_dim} == {"temperature_f", "temperature_c"}
-        )
+        affine_spec: dict[str, Any] | None = None
+        if op in {"unit_conversion", "quantities"} and p_uobj is not None and c_uobj is not None and prem_dim != conc_dim:
+            try:
+                affine_spec = resolve_affine_conversion(p_uobj, c_uobj, params, registry)
+            except (ValueError, TypeError, ArithmeticError, InvalidOperation) as exc:
+                return VerifierResult(
+                    obligation_id=obligation.obligation_id,
+                    step_id=context.step.step_id,
+                    family=self.family,
+                    status="refuted",
+                    guarantee_kind=self.guarantee_kind,
+                    evidence={
+                        "reason": str(exc),
+                        "premise_dimension": prem_dim,
+                        "conclusion_dimension": conc_dim,
+                    },
+                    reasons=("INVALID_PARAMETRIC_CONVERSION",),
+                    verifier_id=self.verifier_id,
+                    verifier_version=self.version,
+                )
+        if affine_spec is not None and affine_spec["requires_rule_source"] and not (getattr(context.step, "rule_sources", ()) or ()):
+            return VerifierResult(
+                obligation_id=obligation.obligation_id,
+                step_id=context.step.step_id,
+                family=self.family,
+                status="refuted",
+                guarantee_kind=self.guarantee_kind,
+                evidence={"premise_dimension": prem_dim, "conclusion_dimension": conc_dim},
+                reasons=("MISSING_CONVERSION_RULE_SOURCE",),
+                verifier_id=self.verifier_id,
+                verifier_version=self.version,
+            )
         if prem_dim is not None and conc_dim is not None and prem_dim != conc_dim and not (
-            valid_cross_dim_diff or valid_valence_conv or valid_temp_conv
+            valid_cross_dim_diff or affine_spec is not None
         ):
             return VerifierResult(
                 obligation_id=obligation.obligation_id,
@@ -807,28 +832,17 @@ class QuantityVerifier:
             assert p_val is not None
             p_rat_fac = rational(registry.exact_factor(p_uname)) if p_uname and hasattr(registry, "exact_factor") else rational(registry.lookup(p_uname).factor) if p_uname else rational(1)
             c_rat_fac = rational(registry.exact_factor(conc_uname)) if conc_uname and hasattr(registry, "exact_factor") else rational(registry.lookup(conc_uname).factor) if conc_uname else rational(1)
-            p_factor = Decimal(p_rat_fac.numerator) / Decimal(p_rat_fac.denominator)
-            c_factor = Decimal(c_rat_fac.numerator) / Decimal(c_rat_fac.denominator)
             tol = _to_decimal(params.get("tolerance", "0")) or Decimal(0)
-            if valid_valence_conv or valid_temp_conv:
-                try:
-                    p_rat = rational(node_value(premises[0]))
-                except (ValueError, TypeError, ArithmeticError, InvalidOperation):
-                    p_rat = rational(p_val)
-                try:
-                    c_rat = rational(node_value(conc))
-                except (ValueError, TypeError, ArithmeticError, InvalidOperation):
-                    c_rat = rational(conc_val)
-                if valid_valence_conv:
-                    if prem_dim == "molar_conc_meq_l":
-                        expected_rat = (p_rat * rational(p_factor)) / (rational(c_factor) * rational(valence))
-                    else:
-                        expected_rat = (p_rat * rational(p_factor) * rational(valence)) / rational(c_factor)
-                else:
-                    if prem_dim == "temperature_f":
-                        expected_rat = (p_rat - rational(32)) * rational(5) / rational(9)
-                    else:
-                        expected_rat = p_rat * rational(9) / rational(5) + rational(32)
+            try:
+                p_rat = rational(node_value(premises[0]))
+            except (ValueError, TypeError, ArithmeticError, InvalidOperation):
+                p_rat = rational(p_val)
+            try:
+                c_rat = rational(node_value(conc))
+            except (ValueError, TypeError, ArithmeticError, InvalidOperation):
+                c_rat = rational(conc_val)
+            if affine_spec is not None:
+                expected_rat = p_rat * affine_spec["scale"] + affine_spec["offset"]
                 if abs(expected_rat - c_rat) > rational(tol):
                     return VerifierResult(
                         obligation_id=obligation.obligation_id,
@@ -847,9 +861,9 @@ class QuantityVerifier:
                         verifier_version=self.version,
                     )
             else:
-                converted_base_p = p_val * p_factor
-                converted_base_c = conc_val * c_factor
-                if abs(converted_base_p - converted_base_c) > tol:
+                converted_base_p = p_rat * p_rat_fac
+                converted_base_c = c_rat * c_rat_fac
+                if abs(converted_base_p - converted_base_c) > rational(tol):
                     return VerifierResult(
                         obligation_id=obligation.obligation_id,
                         step_id=context.step.step_id,

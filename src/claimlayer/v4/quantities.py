@@ -178,6 +178,8 @@ def product_signature(label, registry):
     powers, factor = Counter(), rational(1)
     for i, part in enumerate(name.split('/')):
         for term in part.split('*'):
+            if i == 0 and term == '1':
+                continue
             match = re.fullmatch(r'([A-Za-z]+)(?:\^?([2-8]))?',term)
             if not match:
                 raise LookupError('Opaque component')
@@ -191,6 +193,54 @@ def product_signature(label, registry):
     return tuple(sorted((k,v) for k,v in powers.items() if v)),factor
 
 
+_EXACT_PRODUCT_INDEX_CACHE: dict[int, dict[tuple[tuple[tuple[str, int], ...], Fraction], str | None]] = {}
+
+
+def _exact_product_index(registry) -> dict[tuple[tuple[tuple[str, int], ...], Fraction], str | None]:
+    cache_key = id(registry)
+    cached = _EXACT_PRODUCT_INDEX_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    index: dict[tuple[tuple[tuple[str, int], ...], Fraction], str | None] = {}
+    for unit in registry._units.values():
+        try:
+            sig, factor = product_signature(unit.name, registry)
+        except (LookupError, ValueError, InvalidOperation):
+            continue
+        if not sig:
+            continue
+        key = (sig, factor)
+        index[key] = None if key in index else unit.name
+    _EXACT_PRODUCT_INDEX_CACHE[cache_key] = index
+    return index
+
+
+def resolve_exact_product_unit(unit_names, registry) -> str | None:
+    """Resolve an unscaled product of concrete registered units to a unique matching unit."""
+    if registry is None or len(unit_names) < 2:
+        return None
+    from collections import Counter
+    powers, factor = Counter(), rational(1)
+    for name in unit_names:
+        if not name or name == '__compound__':
+            return None
+        try:
+            u_obj = registry.lookup(name)
+            if u_obj.dimension in ('ratio', 'multiplier', 'score_points', 'count'):
+                return None
+            sig, u_fac = product_signature(u_obj.name, registry)
+        except (LookupError, ValueError, InvalidOperation):
+            return None
+        if not sig:
+            return None
+        powers.update(dict(sig))
+        factor = rational(factor * u_fac)
+    canon = tuple(sorted((k, v) for k, v in powers.items() if v))
+    if not canon:
+        return None
+    return _exact_product_index(registry).get((canon, factor))
+
+
 def product_scale(expr, units, target, registry):
     """Exact residual scale after the expression executor's same-dimension divisions."""
     from collections import Counter
@@ -200,11 +250,24 @@ def product_scale(expr, units, target, registry):
             powers, factor = product_signature(u,registry)
             return Counter(dict(powers)),factor,u
         op = node.get('op')
-        if op not in ('mul','div','neg'):
+        if op not in ('mul','div','neg','add','sub'):
             raise LookupError('Outside multiplicative fragment')
         parts = [visit(x) for x in node['args']]
         if op=='neg':
             return parts[0]
+        if op in ('add', 'sub'):
+            dims = {tuple(sorted((k, v) for k, v in p[0].items() if v)) for p in parts}
+            if len(dims) != 1:
+                raise LookupError('Incompatible additive dimensions in product')
+            factors = {p[1] for p in parts}
+            if len(factors) == 1:
+                return parts[0]
+            part_units = [p[2] for p in parts]
+            if all(u and u != '__compound__' for u in part_units):
+                target_u, _ = additive_scales(part_units, registry)
+                p_sig, p_fac = product_signature(target_u, registry)
+                return Counter(dict(p_sig)), p_fac, target_u
+            raise LookupError('Unaligned compound additive factors')
         if op=='div':
             a,b = (p[2] for p in parts)
             if a and b and '__compound__' not in (a,b) and registry.lookup(a).dimension==registry.lookup(b).dimension:
@@ -218,6 +281,9 @@ def product_scale(expr, units, target, registry):
                 powers.update(dims)
                 factor = rational(factor*mult)
         typed = [p[2] for p in parts if p[2]]
+        if op == 'mul' and len(typed) > 1 and '__compound__' not in typed:
+            exact_u = resolve_exact_product_unit(typed, registry)
+            return powers, factor, (exact_u if exact_u is not None else '__compound__')
         scalar = len(typed)<=1 and (op=='mul' or not parts[1][2])
         return powers,factor,(typed[0] if typed else None) if scalar else '__compound__'
     want, base = product_signature(target,registry)

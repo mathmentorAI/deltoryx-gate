@@ -18,10 +18,10 @@ The reliability of a conclusion is its weakest link (premises and steps it depen
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 import math
-from .quantities import additive_scales, is_dimensionless_unit, product_scale
+from .quantities import additive_scales, is_dimensionless_unit, product_scale, resolve_exact_product_unit
 from .precision import rational, display, node_value, round_half_up
 import re
 from typing import Any, Mapping, Sequence
@@ -123,7 +123,26 @@ EXPRESSION_PRIMITIVES: dict[str, dict[str, Any]] = {
     "round": {"arity": "1-2", "doc": "redondeo numérico (1 arg entero, 2 args decimales)"},
     "floor": {"arity": 1, "doc": "entero inferior"},
     "ceil": {"arity": 1, "doc": "entero superior"},
+    "pow": {"arity": 2, "doc": "potencia adimensional a ** b (base > 0 para exponentes no enteros)"},
+    "sqrt": {"arity": 1, "doc": "raíz cuadrada adimensional (a >= 0)"},
+    "ln": {"arity": 1, "doc": "logaritmo natural adimensional (a > 0)"},
+    "log10": {"arity": 1, "doc": "logaritmo base 10 adimensional (a > 0)"},
+    "exp": {"arity": 1, "doc": "exponencial e^a adimensional"},
 }
+
+
+def _decimal_to_bounded_rational(d: Decimal) -> Fraction:
+    """Quantize a high-precision nonlinear Decimal output to 20 sig digits before Fraction conversion."""
+    if not d.is_finite():
+        raise ExpressionError("non-finite nonlinear result")
+    with localcontext() as ctx:
+        ctx.prec = 20
+        bounded = +d
+    if bounded == 0:
+        return Fraction(0)
+    if abs(bounded.adjusted()) > 250:
+        raise ExpressionError("nonlinear result exceeds bounded magnitude")
+    return rational(str(bounded))
 
 
 class ExpressionError(ValueError):
@@ -328,6 +347,10 @@ def evaluate_expression(
                 raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {op} operands {args!r} have units {units_list!r}"[:700])
         if op in ("add", "sub", "min", "max"):
             out_u: str | None = None
+            if "__compound__" in units_list:
+                raise ExpressionError(
+                    f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: cannot apply '{op}' to unresolved compound units {units_list!r}"[:700]
+                )
             if unit_registry is not None:
                 resolved = [_lookup_unit_opt(u, unit_registry) for u in units_list if u is not None]
                 if resolved:
@@ -381,7 +404,13 @@ def evaluate_expression(
             for v in vals:
                 r = rational(r * _num(v))
             typed = [u for u in units_list if u is not None]
-            return r, (typed[0] if len(typed) == 1 else "__compound__" if typed else None)
+            if len(typed) == 1:
+                return r, typed[0]
+            if len(typed) > 1 and "__compound__" not in typed and unit_registry is not None:
+                exact_u = resolve_exact_product_unit(typed, unit_registry)
+                if exact_u is not None:
+                    return r, exact_u
+            return r, ("__compound__" if typed else None)
 
         if op == "div":
             d = _num(vals[1])
@@ -462,6 +491,71 @@ def evaluate_expression(
             return math.floor(_num(vals[0])), units_list[0]
         if op == "ceil":
             return math.ceil(_num(vals[0])), units_list[0]
+        if op in ("sqrt", "ln", "log10", "exp", "pow"):
+            if any(u is not None and not is_dimensionless_unit(u, unit_registry) for u in units_list):
+                raise ExpressionError(
+                    f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {op} requires dimensionless operands"
+                )
+            x = _num(vals[0])
+            if op == "sqrt":
+                if x < 0:
+                    raise ExpressionError("sqrt domain error: negative argument")
+                if x == 0:
+                    return Fraction(0), None
+                with localcontext() as ctx:
+                    ctx.prec = 50
+                    d_x = Decimal(x.numerator) / Decimal(x.denominator)
+                    res_dec = d_x.sqrt()
+                return _decimal_to_bounded_rational(res_dec), None
+            if op in ("ln", "log10"):
+                if x <= 0:
+                    raise ExpressionError(f"{op} domain error: argument must be positive")
+                with localcontext() as ctx:
+                    ctx.prec = 50
+                    d_x = Decimal(x.numerator) / Decimal(x.denominator)
+                    res_dec = d_x.ln() if op == "ln" else d_x.log10()
+                return _decimal_to_bounded_rational(res_dec), None
+            if op == "exp":
+                if abs(x) > 500:
+                    raise ExpressionError("exp argument exceeds bounded domain [-500, 500]")
+                with localcontext() as ctx:
+                    ctx.prec = 50
+                    d_x = Decimal(x.numerator) / Decimal(x.denominator)
+                    res_dec = d_x.exp()
+                return _decimal_to_bounded_rational(res_dec), None
+            # op == "pow"
+            y = _num(vals[1])
+            if y.denominator == 1:
+                k = int(y)
+                if abs(k) > 100:
+                    raise ExpressionError("pow integer exponent exceeds limit [-100, 100]")
+                if x == 0 and k <= 0:
+                    raise ExpressionError("pow domain error: zero to non-positive exponent")
+                if k == 0:
+                    return Fraction(1), None
+                if abs(k) <= 20 and max(x.numerator.bit_length(), x.denominator.bit_length()) * abs(k) <= 2048:
+                    return rational(x ** k), None
+                with localcontext() as ctx:
+                    ctx.prec = 50
+                    d_x = Decimal(x.numerator) / Decimal(x.denominator)
+                    res_dec = d_x ** k
+                return _decimal_to_bounded_rational(res_dec), None
+            if abs(y) > 1000:
+                raise ExpressionError("pow exponent exceeds limit [-1000, 1000]")
+            if x < 0:
+                raise ExpressionError("pow domain error: negative base with non-integer exponent")
+            if x == 0:
+                if y <= 0:
+                    raise ExpressionError("pow domain error: zero to non-positive exponent")
+                return Fraction(0), None
+            with localcontext() as ctx:
+                ctx.prec = 50
+                d_x = Decimal(x.numerator) / Decimal(x.denominator)
+                d_y = Decimal(y.numerator) / Decimal(y.denominator)
+                if abs(d_y * d_x.ln()) > Decimal(500):
+                    raise ExpressionError("pow result exceeds bounded exponential range")
+                res_dec = d_x ** d_y
+            return _decimal_to_bounded_rational(res_dec), None
         raise ExpressionError(f"primitive not allowed: {op!r}")
 
     result, result_unit = ev(expr, env, dict(units_env or {}))

@@ -337,8 +337,16 @@ def _extract_typed_v4_quantity_details(
         )
         for m in unit_pat.finditer(text):
             span = (m.start(), m.end())
-            if any(_spans_overlap(span, occ) for occ in occupied):
-                continue
+            overlaps = [idx for idx, occ in enumerate(occupied) if _spans_overlap(span, occ)]
+            if overlaps:
+                # Allow a strictly longer registered unit span (e.g. '3 times a day' or '45 mg/day')
+                # to replace dominated Pass-1 sub-spans ('3 times', '45 mg', '21 x' + '4/uL').
+                if all(occupied[idx][0] >= span[0] and occupied[idx][1] <= span[1] and occupied[idx] != span for idx in overlaps):
+                    dominated = {occupied[idx] for idx in overlaps}
+                    occupied = [occ for idx, occ in enumerate(occupied) if idx not in overlaps]
+                    details = [d for d in details if d[2] not in dominated]
+                else:
+                    continue
             num_tok = m.group("num").replace(",", "")
             lbl_tok = re.sub(r"\s+", " ", m.group("unit").strip())
             lookup_lbl = lbl_tok if label_key(lbl_tok) in units._labels else lbl_tok.replace(" ", "_")

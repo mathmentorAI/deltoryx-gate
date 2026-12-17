@@ -85,7 +85,7 @@ def formula_tree(text, *, allow_quantity=False, allow_scalar=False, step_name=No
     inputs = []
     operators = {ast.Add:'add', ast.Sub:'sub', ast.Mult:'mul', ast.Div:'div',
                  ast.Gt:'gt', ast.GtE:'ge', ast.Lt:'lt', ast.LtE:'le', ast.Eq:'eq', ast.NotEq:'ne'}
-    aliases = {'choose':'if', 'both':'and', 'either':'or', 'invert':'not'}
+    aliases = {'choose':'if', 'both':'and', 'either':'or', 'invert':'not', 'log':'ln'}
 
     def _numeric_literal(node):
         sign = 1
@@ -130,6 +130,8 @@ def formula_tree(text, *, allow_quantity=False, allow_scalar=False, step_name=No
                 and isinstance(node.left,ast.Name) and isinstance(node.right,ast.Constant)
                 and type(node.right.value) is int and 2 <= node.right.value <= 8):
             return {'op':'mul','args':[child(node.left) for _ in range(node.right.value)]}
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+            return {'op': 'pow', 'args': [child(node.left), child(node.right)]}
         if isinstance(node, ast.BinOp) and type(node.op) in operators:
             return {'op':operators[type(node.op)],'args':[child(node.left),child(node.right)]}
         if isinstance(node, ast.Compare) and node.ops and all(type(op) in operators for op in node.ops):

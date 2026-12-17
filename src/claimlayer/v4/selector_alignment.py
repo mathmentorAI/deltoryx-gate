@@ -11,24 +11,41 @@ SCHEMA = {'type':'array','items':{'type':'object','additionalProperties':False,
           'required':list(FIELDS),'properties':{k:{'type':v} for k,v in FIELDS.items()}}}
 PROMPT = """
 Additionally return alignments, one object per selector_pairs entry with pair_id,
-equivalent (boolean), quote (copy the literal anchor exactly), reason (specific justification).
-Judge whether both labels denote the same category for the cited observation under
-the applicable source rule. Check entity, event, context, exceptions and branch.
-Ordinary translations can be justified by language knowledge. Explain the translation.
+equivalent (boolean), quote (copy the literal anchor verbatim when it is a single label,
+or an exact verbatim substring from the anchor excerpt), reason (specific justification).
+Judge whether both labels denote the same category or boolean condition for the cited
+observation under the applicable source rule. Check entity, event, context, exceptions and branch.
+Ordinary translations or boolean recodings of the same criterion can be justified by language
+and clinical knowledge. Explain the equivalence.
 A shared field or a plausible association is insufficient. If uncertain, ambiguous
 or different, return false. A prior label is untrusted and cannot establish a fact.
 Continue to link the earlier input independently in links."""
 
 
-def literal_anchor(a, b, label):
+def _overlap_span(a, b):
     if (a['document_id'], a['revision']) != (b['document_id'], b['revision']):
         return None
     start, end = max(a['start'], b['start']), min(a['end'], b['end'])
     if start >= end:
         return None
     left, right = [r['quote'][start-r['start']:end-r['start']] for r in (a,b)]
-    if left != right:
+    if left != right or not left.strip():
         return None
+    return start, end, left
+
+
+def _is_categorical_value(value):
+    if isinstance(value, bool):
+        return True
+    return (isinstance(value, str) and 0 < len(value) <= 80 and value.strip() == value
+            and any(c.isalpha() for c in value))
+
+
+def literal_anchor(a, b, label):
+    ov = _overlap_span(a, b)
+    if ov is None:
+        return None
+    start, _, left = ov
     matches = list(re.finditer(r'(?<!\w)' + re.escape(label) + r'(?!\w)', left))
     if len(matches) == 1:
         return start + matches[0].start()
@@ -36,28 +53,43 @@ def literal_anchor(a, b, label):
 
 def pairs(state, facts):
     for item in state.get('prior', []):
-        if (item['kind'] != 'input' or item['roles'] != ['applicability_leaves']
+        roles = set(item.get('roles') or [])
+        if (item['kind'] != 'input' or not roles or not roles <= {'applicability_leaves', 'operand_leaves'}
                 or not item.get('semantic_id') or item['observed']['unit'] is not None):
             continue
         for fact in facts:
+            kinds = {item['source_kind'], fact['kind']}
             if (not same_property(fact,item) or fact['polarity'] != 1
-                    or {item['source_kind'],fact['kind']} != {'literal','interpreted'}
+                    or kinds not in ({'literal','interpreted'}, {'interpreted'})
                     or fact['unit'] is not None or fact['entity'] != item['subject']
                     or fact['revision_mode'] != item['revision']
                     or any(item.get(k) != fact.get(k) for k in ('event','scope','conditions'))):
                 continue
             before, after = item['observed']['value'], fact['value']
-            if not all(isinstance(s,str) and 0 < len(s) <= 80 and s.strip() == s
-                       and any(c.isalpha() for c in s) and not any(c.isnumeric() for c in s)
-                       for s in (before,after)):
+            if not (_is_categorical_value(before) and _is_categorical_value(after)):
                 continue
-            literal = before if item['source_kind']=='literal' else after
+            if isinstance(before, bool) and isinstance(after, bool):
+                continue
+            if type(before) is type(after) and before == after:
+                continue
             evidence = item['evidence']
-            offset = literal_anchor(evidence, fact['evidence'], literal)
-            if offset is None:
-                continue
+            if kinds == {'literal', 'interpreted'}:
+                if item['roles'] != ['applicability_leaves'] or not (isinstance(before, str) and isinstance(after, str)):
+                    continue
+                if any(c.isnumeric() for c in before) or any(c.isnumeric() for c in after):
+                    continue
+                literal = before if item['source_kind']=='literal' else after
+                offset = literal_anchor(evidence, fact['evidence'], literal)
+                if offset is None:
+                    continue
+                anchor_text = literal
+            else:
+                ov = _overlap_span(evidence, fact['evidence'])
+                if ov is None:
+                    continue
+                offset, _, anchor_text = ov
             pair = dict(obligation_id=item['obligation_id'], current_id=fact['claim_id'],
-                        before=before, after=after, anchor=literal, start=offset,
+                        before=before, after=after, anchor=anchor_text, start=offset,
                         document_id=evidence['document_id'], revision=evidence['revision'],
                         concept=item['concept'], entity=item['subject'], event=item.get('event'))
             yield dict(pair, pair_id=digest([state['key'],state['turn'],pair])), item, fact
@@ -105,7 +137,10 @@ def reviewed_pairs(state, facts, review):
                 or row['pair_id'] not in candidates):
             continue
         pair, item, fact = candidates[row['pair_id']]
-        if row['quote'] != pair['anchor']:
+        if {item['source_kind'], fact['kind']} == {'literal', 'interpreted'}:
+            if row['quote'] != pair['anchor']:
+                continue
+        elif not isinstance(row['quote'], str) or not row['quote'].strip() or row['quote'] not in pair['anchor']:
             continue
         prior = dict(item, entity=item['subject'], polarity=1, kind=item['source_kind'],
                      unit=None, revision_mode=item['revision'])

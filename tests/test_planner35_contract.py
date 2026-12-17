@@ -30,10 +30,11 @@ def test_dimensions_are_binding(text):
         product_scale(formula_tree(text)[0],dict(a='kg',b='m'),'kg/m2',units)
 
 
-@pytest.mark.parametrize('text',['x**0','x**9','x**-1','x**1.5','(x+x)**2','(x**2)**2'])
-def test_bounded_power(text):
-    with pytest.raises(ContractError):
-        formula_tree(text)
+@pytest.mark.parametrize('text', ['x**0', 'x**9', 'x**-1', 'x**1.5', '(x+x)**2', '(x**2)**2'])
+def test_general_power_compiles_to_pow_primitive(text):
+    expr, args = formula_tree(text)
+    assert args == ['x']
+    assert expr['op'] == 'pow'
 
 
 def test_question_cannot_supply_an_assertion():

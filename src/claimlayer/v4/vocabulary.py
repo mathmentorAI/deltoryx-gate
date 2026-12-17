@@ -385,10 +385,19 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
     )),
     Unit('10^3/uL', 'count_per_volume', '1000000000', (
         'x10^3/uL', 'x10^3/µL', 'x10^3/μL',
+        'x 10^3/uL', 'x 10^3/µL', 'x 10^3/μL',
         '×10^3/uL', '×10^3/µL', '×10^3/μL',
+        '× 10^3/uL', '× 10^3/µL', '× 10^3/μL',
         '10^3/µL', '10^3/μL', '10^3/mm3', 'x10^3/mm3',
         '10^9/L', 'x10^9/L', '×10^9/L',
         'K/uL', 'K/µL', 'K/μL', '10^3/mcl',
+    )),
+    Unit('10^4/uL', 'count_per_volume', '10000000000', (
+        'x10^4/uL', 'x10^4/µL', 'x10^4/μL',
+        'x 10^4/uL', 'x 10^4/µL', 'x 10^4/μL',
+        '×10^4/uL', '×10^4/µL', '×10^4/μL',
+        '× 10^4/uL', '× 10^4/µL', '× 10^4/μL',
+        '10^4/µL', '10^4/μL',
     )),
     # Temperature (separate dimensions so offset conversion stays explicit; no bare 'C'/'F' aliases)
     Unit('degC', 'temperature_c', '1', ('°C', '℃', 'celsius', 'degrees C', 'degrees Celsius', 'deg C')),
@@ -411,6 +420,15 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
     Unit('minutes', 'duration_seconds', '60', ('min', 'minute')),
     Unit('ms', 'duration_seconds', '0.001', ('msec', 'millisecond', 'milliseconds')),
     Unit('points', 'score_points', '1', ('point', 'pts', 'score', 'criteria', 'criterion')),
+    Unit('1/day', 'frequency_per_day', '1', (
+        '/day', 'per day', 'times a day', 'time a day',
+        'times per day', 'time per day', 'doses/day', 'dose/day',
+        'doses per day', 'dose per day', 'x/day',
+    )),
+    Unit('mg/day', 'mass_rate_mg_day', '1', ('mg per day', 'mg/d')),
+    Unit('mcg/day', 'mass_rate_mg_day', '0.001', ('ug/day', 'µg/day', 'μg/day', 'mcg per day', 'µg per day')),
+    Unit('g/day', 'mass_rate_mg_day', '1000', ('g per day',)),
+    Unit('U/L', 'enzyme_activity_u_l', '1', ('IU/L', 'units/L', 'U/l', 'IU/l')),
     Unit('MME/day', 'mme_rate', '1', ('MME',)),
 ])
 

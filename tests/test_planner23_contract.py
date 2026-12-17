@@ -29,7 +29,7 @@ def test_expression_syntax():
     assert expr['args'][1]['args'][1]=={'const':2,'unit':'m'}
 
 
-@pytest.mark.parametrize('text',['x.y','x[0]','x ** y','f(x)','2 + 3','x + 1e500','x +','x()','(x for x in y)'])
+@pytest.mark.parametrize('text',['x.y','x[0]','x ^ y','f(x)','2 + 3','x + 1e500','x +','x()','(x for x in y)'])
 def test_non_language(text):
     with pytest.raises(ContractError):
         formula_tree(text)

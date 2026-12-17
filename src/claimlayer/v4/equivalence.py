@@ -14,7 +14,7 @@ from .precision import rational, resolution
 from .branch_proof import NEGATED, _unit_scale_factor, branch_dependencies, reduce_implied_guards, specialize
 from .proof_search import expression_dependencies
 from .semantic_identity import guard_signature
-from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key, is_dimensionless_unit
+from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key, is_dimensionless_unit, resolve_exact_product_unit
 
 
 def constant(n):
@@ -90,7 +90,13 @@ def normalize(node, env, registry, domain, output_unit=None):
         return variable(digest(['round_half_up',terms(polys[0]),units[0],places])),units[0]
     if op=='mul':
         typed = [u for u in units if u]
-        return reduce(times,polys), ('__compound__' if len(typed)>1 else next(iter(typed),None))
+        if len(typed) == 1:
+            return reduce(times,polys), typed[0]
+        if len(typed) > 1 and '__compound__' not in typed and registry is not None:
+            exact_u = resolve_exact_product_unit(typed, registry)
+            if exact_u is not None:
+                return reduce(times,polys), exact_u
+        return reduce(times,polys), ('__compound__' if typed else None)
     if op=='div':
         a,b = units
         value = times(polys[0],inverse(polys[1],domain))
@@ -99,6 +105,26 @@ def normalize(node, env, registry, domain, output_unit=None):
         if not a or '__compound__' in units or registry.lookup(a).dimension!=registry.lookup(b).dimension:
             return value,'__compound__'
         return times(value,constant(scale(a,b,registry))),None
+    if op in ('sqrt','ln','log10','exp','pow'):
+        if any(u is not None and not is_dimensionless_unit(u, registry) for u in units):
+            raise ValueError('Dimensional operand in nonlinear primitive')
+        if op=='sqrt':
+            return variable(digest(['pow',terms(polys[0]),terms(constant(Fraction(1,2)))])),None
+        if op=='pow':
+            exp_poly = polys[1]
+            if not exp_poly:
+                domain.update(k for key in polys[0] for k, _ in key)
+                return constant(1),None
+            if len(exp_poly)==1 and () in exp_poly:
+                exp_val = exp_poly[()]
+                if exp_val == 1:
+                    return polys[0],None
+                if exp_val.denominator == 1 and 2 <= int(exp_val) <= 8:
+                    k = int(exp_val)
+                    if len(polys[0]) == 1 or (len(polys[0]) <= 3 and k <= 6):
+                        return reduce(times, [polys[0]] * k),None
+            return variable(digest(['pow',terms(polys[0]),terms(exp_poly)])),None
+        return variable(digest([op,terms(polys[0])])),None
     raise ValueError('Non-polynomial primitive')
 
 

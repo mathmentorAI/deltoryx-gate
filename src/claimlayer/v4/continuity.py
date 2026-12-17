@@ -260,7 +260,7 @@ def progress(state, vp, review, registry):
                 proof = current['proof']
                 contextual = [b for b in bridges.get(owner,[])
                               if b['current_id'] in proof['applicability_leaves']
-                              and b['current_id'] not in proof['operand_leaves']]
+                              or b['current_id'] in proof['operand_leaves']]
                 # A reviewed pair may point at a literal mention instead of the
                 # executed selector. Only repair a unique, anchored reference.
                 contextual = [b for b in contextual if selector_link(b, bindings, all_facts)]

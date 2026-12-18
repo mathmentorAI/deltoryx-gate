@@ -226,14 +226,19 @@ def resolve_objective(previous, context, verification, decision, registry):
     refuted = any(d['disposition']=='INFORM' and v.get('semantic_review')=='no_objection'
                   and v['goals'] and all(is_absence_refuted(g) for g in v['goals']) for d,v in pair)
     trigger = continuation_reason(state['response_kind'], refuted,
-                                  [d['escalation_category'] for d,_ in pair])
+                                  [d['escalation_category'] for d,_ in pair],
+                                  all_unmet_empty=all(
+                                      v.get('semantic_review') == 'no_objection'
+                                      and not (d.get('objective_progress') or {}).get('pending_inputs')
+                                      for d, v in pair
+                                  ))
     if trigger:
         return dict(result, reason=trigger, next_action='derive_question')
     return dict(result,reason=reason)
 
 
 
-def continuation_reason(kind, refuted, categories):
+def continuation_reason(kind, refuted, categories, *, all_unmet_empty=False):
     """Search once more without turning a failed attempt into evidence."""
     categories = set(categories)
     if kind not in ('answer','abstention') or categories - {None,'planner_defect','insufficient_evidence'}:
@@ -242,4 +247,8 @@ def continuation_reason(kind, refuted, categories):
         return 'absence_refuted'
     if 'planner_defect' in categories:
         return 'incomplete_planning'
+    if kind=='answer' and categories == {None, 'insufficient_evidence'}:
+        return 'inconsistent_evidence_retrieval'
+    if kind=='abstention' and not refuted and categories == {'insufficient_evidence'} and all_unmet_empty:
+        return 'unrequired_abstention_field'
     return None

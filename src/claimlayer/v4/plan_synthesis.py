@@ -23,7 +23,7 @@ from . import selector_alignment
 from .continuity import reminders, EXTRA_FIELDS, OBJECTIVE_REVIEW
 from .obligations import normalize_gap, REVIEW_PROMPT, REVIEW_SCHEMA, review_payload
 
-DERIVATION_PLANNER_PROMPT_VERSION = 'gate-layers-planner-45'
+DERIVATION_PLANNER_PROMPT_VERSION = 'gate-layers-planner-46'
 
 def turn_instruction(cp):
     """Only show the instructions for the current goal binding."""

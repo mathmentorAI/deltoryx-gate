@@ -1,5 +1,8 @@
 """Path certificates for the closed expression interpreter. No model-supplied verdicts."""
+from __future__ import annotations
+
 from fractions import Fraction
+from typing import Any
 
 from ..semantic.models import canonical, digest
 from .precision import interval, rational, resolution
@@ -169,23 +172,96 @@ def _has_branch_node(node):
     return any(_has_branch_node(a) for a in (node.get('args') or ()))
 
 
+def _rational_to_exact_const(rat: Fraction) -> int | str | None:
+    """Represent a rational exactly as an int or finite Decimal string if exact; else None."""
+    if rat.denominator == 1:
+        return int(rat.numerator)
+    d = rat.denominator
+    twos = 0
+    fives = 0
+    while d % 2 == 0:
+        d //= 2
+        twos += 1
+    while d % 5 == 0:
+        d //= 5
+        fives += 1
+    if d != 1:
+        return None
+    from decimal import Decimal
+    scale_exp = max(twos, fives)
+    dec = (Decimal(rat.numerator) * (Decimal(10) ** scale_exp) / Decimal(rat.denominator)).scaleb(-scale_exp)
+    norm = dec.normalize()
+    if norm == norm.to_integral_value():
+        norm = norm.quantize(Decimal(1))
+    return format(norm, 'f')
+
+
+def _peel_positive_scale(operand: Any, const_node: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """Peel positive scalar/unit denominators or multipliers like `(x / qty(1, 'years')) op c` -> `x op qty(c, 'years')`."""
+    cur_op = operand
+    cur_const = dict(const_node)
+    for _ in range(4):
+        if not isinstance(cur_op, dict):
+            break
+        op = cur_op.get('op')
+        args = cur_op.get('args') or []
+        if op == 'div' and len(args) == 2 and _is_numeric_const_node(args[1]):
+            denom = args[1]
+            d_rat = rational(denom['const'])
+            if d_rat <= 0:
+                break
+            c_unit = cur_const.get('unit')
+            d_unit = denom.get('unit')
+            if c_unit is None and d_unit is not None:
+                target_unit = d_unit
+            elif d_unit is None:
+                target_unit = c_unit
+            else:
+                break
+            scaled = rational(rational(cur_const['const']) * d_rat)
+            encoded = _rational_to_exact_const(scaled)
+            if encoded is None:
+                break
+            cur_op = args[0]
+            cur_const = {'const': encoded, 'unit': target_unit}
+            continue
+        if op == 'mul' and len(args) == 2:
+            left_c = _is_numeric_const_node(args[0]) and args[0].get('unit') is None
+            right_c = _is_numeric_const_node(args[1]) and args[1].get('unit') is None
+            if left_c == right_c:
+                break
+            scale_node, sub = (args[0], args[1]) if left_c else (args[1], args[0])
+            k_rat = rational(scale_node['const'])
+            if k_rat <= 0:
+                break
+            scaled = rational(rational(cur_const['const']) / k_rat)
+            encoded = _rational_to_exact_const(scaled)
+            if encoded is None:
+                break
+            cur_op = sub
+            cur_const = {'const': encoded, 'unit': cur_const.get('unit')}
+            continue
+        break
+    return cur_op, cur_const
+
+
 def _pure_extremum_guard(node, truth, bound_fn, registry, *, bindings=None):
     """Normalize 2-branch conditional min/max idioms onto the same guard as min/max."""
     args = node.get('args') or []
     if len(args) != 3:
-        return None
+        return None, None
     test, yes_branch, no_branch = args
     op = test.get('op')
     cmp_args = test.get('args') or []
     if op not in NEGATED or len(cmp_args) != 2:
-        return None
+        return None, None
     left, right = cmp_args
     if any(_has_branch_node(x) for x in (left, right, yes_branch, no_branch)):
-        return None
+        return None, None
     l_dim, l_known = _expr_dimension(left, bindings, registry)
     r_dim, r_known = _expr_dimension(right, bindings, registry)
     if l_known and r_known and l_dim != r_dim:
-        return None
+        return None, None
     b_left = _convert_bound_to_base(bound_fn(left), registry)
     b_right = _convert_bound_to_base(bound_fn(right), registry)
     b_yes = _convert_bound_to_base(bound_fn(yes_branch), registry)
@@ -194,14 +270,20 @@ def _pure_extremum_guard(node, truth, bound_fn, registry, *, bindings=None):
     same_order = c_yes == c_left and c_no == c_right
     swapped_order = c_yes == c_right and c_no == c_left
     if not (same_order or swapped_order):
-        return None
+        return None, None
     is_min = (op in ('lt', 'le') and same_order) or (op in ('gt', 'ge') and swapped_order)
     is_max = (op in ('gt', 'ge') and same_order) or (op in ('lt', 'le') and swapped_order)
     if not (is_min or is_max):
-        return None
-    b_win = b_yes if truth else b_no
-    b_lose = b_no if truth else b_yes
-    return _canonical_pair_guard(b_win, 'le' if is_min else 'ge', b_lose)
+        return None, None
+    win_node = yes_branch if truth else no_branch
+    lose_node = no_branch if truth else yes_branch
+    return normalize_guard_condition(
+        {'op': 'le' if is_min else 'ge', 'args': [win_node, lose_node]},
+        True,
+        bound_fn,
+        registry,
+        bindings=bindings,
+    )
 
 
 def _unit_scale_factor(unit_name, registry):
@@ -228,6 +310,7 @@ def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None)
                 operand, const_node = right, left
             else:
                 operand, const_node = left, right
+            operand, const_node = _peel_positive_scale(operand, const_node)
             dim, base_val = quantity_key(
                 dict(value=const_node['const'], unit=const_node.get('unit')),
                 registry,
@@ -396,11 +479,13 @@ def specialize(expr, step, refs, bindings, producers, facts, registry):
             if witness:
                 evidence['corroboration'] = witness
             else:
-                ext_key = _pure_extremum_guard(
+                ext_key, ext_bound = _pure_extremum_guard(
                     node, choice['truth'], bound, registry, bindings=bindings
                 )
                 if ext_key is not None:
                     evidence['guard_key'] = ext_key
+                    if ext_bound is not None:
+                        evidence['normalized_bound'] = ext_bound
                 else:
                     parts = decompose_guard_conditions(
                         test, choice['truth'], bound, registry, bindings=bindings
@@ -424,9 +509,16 @@ def specialize(expr, step, refs, bindings, producers, facts, registry):
         if len(numbers)!=len(args) or index!=numbers.index((min if op=='min' else max)(numbers)):
             raise ValueError('Inconsistent extremum trace')
         if len(args) == 2:
-            b_win = _convert_bound_to_base(bound(args[index]), registry)
-            b_lose = _convert_bound_to_base(bound(args[1 - index]), registry)
-            evidence['guard_key'] = _canonical_pair_guard(b_win, 'le' if op == 'min' else 'ge', b_lose)
+            gkey, norm_bound = normalize_guard_condition(
+                {'op': 'le' if op == 'min' else 'ge', 'args': [args[index], args[1 - index]]},
+                True,
+                bound,
+                registry,
+                bindings=bindings,
+            )
+            evidence['guard_key'] = gkey
+            if norm_bound is not None:
+                evidence['normalized_bound'] = norm_bound
         else:
             evidence['guard_key'] = digest([op,[bound(a) for a in args],index])
         checks.append(evidence)

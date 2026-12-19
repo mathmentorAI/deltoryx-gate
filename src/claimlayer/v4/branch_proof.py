@@ -12,6 +12,7 @@ from .semantic_identity import guard_signature
 NEGATED = {'lt':'ge','le':'gt','gt':'le','ge':'lt'}
 FLIP = {'lt':'gt','le':'ge','gt':'lt','ge':'le'}
 EQ_NEGATED = {'eq':'ne','ne':'eq'}
+_TEMPERATURE_DIMENSIONS = frozenset({'temperature_c', 'temperature_f', 'temperature_k'})
 
 
 def implies(operator, bound, required, threshold):
@@ -138,6 +139,40 @@ def _single_fact_var_from_terms(base_terms):
     return None
 
 
+def _univariate_affine_from_terms(base_terms):
+    """Return (var, a, b) when base_terms encodes a*var + b with a != 0, else None."""
+    if not isinstance(base_terms, list) or not base_terms:
+        return None
+    var_name = None
+    slope = rational(0)
+    offset = rational(0)
+    for entry in base_terms:
+        if not isinstance(entry, list) or len(entry) != 2:
+            return None
+        key_pairs, coeff_str = entry
+        coeff = rational(Fraction(coeff_str))
+        if key_pairs == []:
+            offset = rational(offset + coeff)
+        elif (
+            isinstance(key_pairs, list)
+            and len(key_pairs) == 1
+            and isinstance(key_pairs[0], list)
+            and len(key_pairs[0]) == 2
+            and key_pairs[0][1] == 1
+        ):
+            name = key_pairs[0][0]
+            if var_name is None:
+                var_name = name
+            elif var_name != name:
+                return None
+            slope = rational(slope + coeff)
+        else:
+            return None
+    if var_name is None or slope == 0:
+        return None
+    return var_name, slope, offset
+
+
 def _expr_dimension(node, bindings, registry):
     if not isinstance(node, dict) or registry is None:
         return None, False
@@ -245,7 +280,7 @@ def _peel_positive_scale(operand: Any, const_node: dict[str, Any]) -> tuple[Any,
     return cur_op, cur_const
 
 
-def _pure_extremum_guard(node, truth, bound_fn, registry, *, bindings=None):
+def _pure_extremum_guard(node, truth, bound_fn, registry, *, bindings=None, var_dims=None):
     """Normalize 2-branch conditional min/max idioms onto the same guard as min/max."""
     args = node.get('args') or []
     if len(args) != 3:
@@ -283,6 +318,7 @@ def _pure_extremum_guard(node, truth, bound_fn, registry, *, bindings=None):
         bound_fn,
         registry,
         bindings=bindings,
+        var_dims=var_dims,
     )
 
 
@@ -295,7 +331,7 @@ def _unit_scale_factor(unit_name, registry):
     return rational(u_obj.factor)
 
 
-def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None):
+def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None, var_dims=None):
     """Canonicalize inequality/equality branch guards onto exact base-unit normal forms."""
     op_raw = test.get('op')
     args = test.get('args') or []
@@ -325,14 +361,43 @@ def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None)
                     if isinstance(bound_op, dict) and 'base_argument' in bound_op
                     else None
                 )
+                c_factor = _unit_scale_factor(const_node.get('unit'), registry)
+                raw_thresh_str = str(const_node['const'])
+                if (
+                    var_key is None
+                    and var_dims is not None
+                    and isinstance(bound_op, dict)
+                    and 'base_argument' in bound_op
+                ):
+                    affine = _univariate_affine_from_terms(bound_op['base_argument'])
+                    if affine is not None:
+                        x_var, a_rat, b_rat = affine
+                        if x_var in var_dims:
+                            x_dim = var_dims[x_var]
+                            same_or_temp = (
+                                x_dim == dim
+                                or (dim in _TEMPERATURE_DIMENSIONS and x_dim in _TEMPERATURE_DIMENSIONS)
+                            )
+                            if same_or_temp:
+                                inv_thresh = rational((base_val - b_rat) / a_rat)
+                                if a_rat < 0:
+                                    eff_op = FLIP[eff_op]
+                                var_key = x_var
+                                base_val = inv_thresh
+                                raw_thresh_str = str(inv_thresh)
+                                c_factor = (
+                                    rational(1)
+                                    if (dim in _TEMPERATURE_DIMENSIONS and x_dim in _TEMPERATURE_DIMENSIONS)
+                                    else rational(c_factor / abs(a_rat))
+                                )
+                                dim = x_dim
                 operand_key = var_key if var_key is not None else digest(['base_expr', bound_op])
                 gkey = digest(['bound_condition', operand_key, eff_op, str(base_val), dim])
-                c_factor = _unit_scale_factor(const_node.get('unit'), registry)
                 return gkey, {
                     'operand_key': operand_key,
                     'operator': eff_op,
                     'threshold': str(base_val),
-                    'raw_threshold': str(const_node['const']),
+                    'raw_threshold': raw_thresh_str,
                     'unit_factor': str(c_factor),
                     'dimension': dim,
                     'guard_key': gkey,
@@ -393,19 +458,19 @@ def normalize_guard_condition(test, truth, bound_fn, registry, *, bindings=None)
     return digest(['condition', bound_fn(test), truth]), None
 
 
-def decompose_guard_conditions(test, truth, bound_fn, registry, *, bindings=None):
+def decompose_guard_conditions(test, truth, bound_fn, registry, *, bindings=None, var_dims=None):
     """Flatten boolean conjunctions (true `and`, false `or` via De Morgan, and `not`) into atomic normalized guards."""
     op_raw = test.get('op') if isinstance(test, dict) else None
     args = (test.get('args') or []) if isinstance(test, dict) else []
     if op_raw == 'not' and len(args) == 1:
-        return decompose_guard_conditions(args[0], not truth, bound_fn, registry, bindings=bindings)
+        return decompose_guard_conditions(args[0], not truth, bound_fn, registry, bindings=bindings, var_dims=var_dims)
     if (op_raw == 'and' and truth) or (op_raw == 'or' and not truth):
         if args:
             parts = []
             for sub in args:
-                parts.extend(decompose_guard_conditions(sub, truth, bound_fn, registry, bindings=bindings))
+                parts.extend(decompose_guard_conditions(sub, truth, bound_fn, registry, bindings=bindings, var_dims=var_dims))
             return parts
-    return [normalize_guard_condition(test, truth, bound_fn, registry, bindings=bindings)]
+    return [normalize_guard_condition(test, truth, bound_fn, registry, bindings=bindings, var_dims=var_dims)]
 
 
 def reduce_implied_guards(guards, bound_specs):
@@ -445,7 +510,7 @@ def reduce_implied_guards(guards, bound_specs):
     return sorted(unique_keys - redundant)
 
 
-def specialize(expr, step, refs, bindings, producers, facts, registry):
+def specialize(expr, step, refs, bindings, producers, facts, registry, *, var_dims=None):
     """Walk only the path selected by the kernel. Keep other conditions opaque and scoped."""
     decisions = step['details'].get('decisions',[])
     recorded = {d['node']:d for d in decisions}
@@ -480,7 +545,7 @@ def specialize(expr, step, refs, bindings, producers, facts, registry):
                 evidence['corroboration'] = witness
             else:
                 ext_key, ext_bound = _pure_extremum_guard(
-                    node, choice['truth'], bound, registry, bindings=bindings
+                    node, choice['truth'], bound, registry, bindings=bindings, var_dims=var_dims
                 )
                 if ext_key is not None:
                     evidence['guard_key'] = ext_key
@@ -488,7 +553,7 @@ def specialize(expr, step, refs, bindings, producers, facts, registry):
                         evidence['normalized_bound'] = ext_bound
                 else:
                     parts = decompose_guard_conditions(
-                        test, choice['truth'], bound, registry, bindings=bindings
+                        test, choice['truth'], bound, registry, bindings=bindings, var_dims=var_dims
                     )
                     if len(parts) == 1:
                         gkey, norm_bound = parts[0]
@@ -515,6 +580,7 @@ def specialize(expr, step, refs, bindings, producers, facts, registry):
                 bound,
                 registry,
                 bindings=bindings,
+                var_dims=var_dims,
             )
             evidence['guard_key'] = gkey
             if norm_bound is not None:

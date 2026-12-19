@@ -95,8 +95,22 @@ def pairs(state, facts):
             yield dict(pair, pair_id=digest([state['key'],state['turn'],pair])), item, fact
 
 
+def _term_vars(terms_obj):
+    found = set()
+    if isinstance(terms_obj, dict):
+        for val in terms_obj.values():
+            found.update(_term_vars(val))
+    elif isinstance(terms_obj, list):
+        for entry in terms_obj:
+            if isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], list):
+                for pair in entry[0]:
+                    if isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str):
+                        found.add(pair[0])
+    return found
+
+
 def translate(old, new, bridges):
-    """Preserve both fingerprints and prove exact equality modulo a bijection of guards."""
+    """Preserve both fingerprints and prove exact equality modulo a bijection of guards and applicability selector atoms."""
     if not bridges or not equivalent(old,old) or not equivalent(new,new):
         return False
     guards = old['form']['guards']
@@ -107,6 +121,27 @@ def translate(old, new, bridges):
     if any(guards.count(k)!=1 or target.count(v)!=1 or k in target or v in guards
            for k,v in mapping.items()):
         return False
+    atom_map = {
+        b['old_atom']: b['new_atom']
+        for b in bridges
+        if b.get('old_atom') and b.get('new_atom') and b['old_atom'] != b['new_atom']
+    }
+    if atom_map:
+        old_inputs = old['form'].get('inputs')
+        if old_inputs is None or len(set(atom_map.values())) != len(atom_map):
+            return False
+        term_vars = _term_vars(old['form'].get('terms'))
+        nonzero_vars = set(old['form'].get('nonzero') or ())
+        if any(oa in term_vars or oa in nonzero_vars or old_inputs.count(oa) != 1 for oa in atom_map):
+            return False
+        kept_inputs = {a for a in old_inputs if a not in atom_map}
+        if any(na in kept_inputs for na in atom_map.values()):
+            return False
+        return dict(
+            old['form'],
+            guards=sorted(mapping.get(k,k) for k in guards),
+            inputs=sorted(atom_map.get(a, a) for a in old_inputs),
+        ) == new['form']
     return dict(old['form'], guards=sorted(mapping.get(k,k) for k in guards)) == new['form']
 
 
@@ -144,10 +179,13 @@ def reviewed_pairs(state, facts, review):
             continue
         prior = dict(item, entity=item['subject'], polarity=1, kind=item['source_kind'],
                      unit=None, revision_mode=item['revision'])
-        keys = [guard_key(atom(f), dict(operator='eq',value=v,unit=None))
-                for f,v in ((prior,pair['before']), (fact,pair['after']))]
+        old_atom = atom(prior)
+        new_atom = atom(fact)
+        keys = [guard_key(at, dict(operator='eq',value=v,unit=None))
+                for at,v in ((old_atom,pair['before']), (new_atom,pair['after']))]
         result.setdefault(item['owner'], []).append(dict(pair, reason=row['reason'],
-                                                         old_key=keys[0], new_key=keys[1]))
+                                                         old_key=keys[0], new_key=keys[1],
+                                                         old_atom=old_atom, new_atom=new_atom))
     return result
 
 

@@ -411,7 +411,7 @@ def signature(goal, facts, plan, registry):
         if registered:
             fixed[pid] = registered
     env, bound_specs, domain, steps = {}, {}, set(), []
-    symbols, pid_to_symbol = set(), {}
+    symbols, pid_to_symbol, var_dims = set(), {}, {}
     producers, domains, executed_deps, domain_deps = {}, {}, {}, {}
     step_guards, step_branches, step_assumptions = {}, {}, {}
     step_rules, step_app_leaves, step_opaque = {}, {}, {}
@@ -436,8 +436,11 @@ def signature(goal, facts, plan, registry):
                     if u_obj.dimension == 'ratio'
                     else raw_fac
                 )
+                raw_dim = u_obj.dimension
+                var_dims[key] = None if raw_dim in ('score_points', 'ratio', 'count') else raw_dim
             else:
                 factor = 1
+                var_dims[key] = None
             env[pid] = times(variable(key),constant(rational(1)/factor)),unit
             observations[key] = f['value']
     routes = {key:digest([terms(poly),unit]) for key,(poly,unit) in env.items()}
@@ -497,7 +500,7 @@ def signature(goal, facts, plan, registry):
             refs = dict(zip(spec['inputs'],st['premises'],strict=True))
             inputs = dict(zip(spec['inputs'],args,strict=True))
             bindings = {k:[terms(p),u] for k,(p,u) in inputs.items()}
-            selected, checks = specialize(expr,st,refs,bindings,producers,facts,registry)
+            selected, checks = specialize(expr,st,refs,bindings,producers,facts,registry,var_dims=var_dims)
             step_branches[cid] = list(checks)
             for check in checks:
                 if 'guard_keys' in check:

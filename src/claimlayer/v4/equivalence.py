@@ -5,6 +5,7 @@ monomials. The domain survives cancellation. Opaque operations are compared
 structurally and never simplified by sampling their observed outputs.
 """
 from collections import Counter
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from functools import reduce
@@ -27,41 +28,167 @@ def variable(key):
     return {((key,1),): rational(1)}
 
 
-def combine(a,b,product=False):
-    if len(a)*len(b)>4096:
+@dataclass(frozen=True)
+class RationalPoly:
+    """Normalized multivariate rational expression `num / den` with `len(den) >= 2` and monic `den`."""
+    num: dict
+    den: dict
+
+
+def _mono_inv(poly):
+    (key, n), = poly.items()
+    return {tuple((k, -p) for k, p in key): rational(1) / n}
+
+
+def _poly_combine(a, b, product=False):
+    if len(a) * len(b) > 4096:
         raise ValueError('Symbolic expansion limit')
     out = {} if product else dict(a)
-    for x, u in (a.items() if product else [((),1)]):
+    for x, u in (a.items() if product else [((), 1)]):
         for y, v in b.items():
             powers = Counter(dict(x))
             powers.update(dict(y))
-            key = tuple(sorted((k,n) for k,n in powers.items() if n))
-            if len(key)>64 or any(abs(n)>128 for _,n in key):
+            key = tuple(sorted((k, n) for k, n in powers.items() if n))
+            if len(key) > 64 or any(abs(n) > 128 for _, n in key):
                 raise ValueError('Symbolic degree limit')
-            value = rational(out.get(key,0) + u*v)
+            value = rational(out.get(key, 0) + u * v)
             if value:
                 out[key] = value
             else:
-                out.pop(key,None)
-            if len(out)>128:
+                out.pop(key, None)
+            if len(out) > 128:
                 raise ValueError('Symbolic term limit')
     return out
 
 
-def times(a,b):
-    return combine(a,b,True)
+def _poly_scale_ratio(a, b):
+    """Return constant `c` if polynomial `a == c * b`, else None."""
+    if len(a) != len(b) or not a or set(a) != set(b):
+        return None
+    ratio = None
+    for k in a:
+        r = rational(a[k] / b[k])
+        if ratio is None:
+            ratio = r
+        elif r != ratio:
+            return None
+    return ratio
+
+
+def _monic_poly(poly):
+    """Scale a non-empty polynomial so its highest-sorted term has coefficient 1."""
+    lead = sorted(poly.items())[-1][1]
+    return {k: rational(v / lead) for k, v in poly.items()}
+
+
+def _reduce_rational(num, den):
+    """Reduce `num / den` to canonical plain `dict` (if monomial den or constant ratio) or `RationalPoly`."""
+    if not den:
+        raise ValueError('Zero polynomial divisor')
+    if not num:
+        return {}
+    if len(den) == 1:
+        return _poly_combine(num, _mono_inv(den), product=True)
+
+    # Clear negative exponents & cancel common variable powers across num and den
+    all_vars = {k for term in (*num.keys(), *den.keys()) for k, _ in term}
+    if all_vars:
+        shifts = {}
+        num_dicts = [dict(k) for k in num]
+        den_dicts = [dict(k) for k in den]
+        for v in all_vars:
+            min_p = min(d.get(v, 0) for d in (*num_dicts, *den_dicts))
+            if min_p:
+                shifts[v] = min_p
+        if shifts:
+            def _shift(pdict):
+                shifted = {}
+                for k, c in pdict.items():
+                    d = dict(k)
+                    for v, s in shifts.items():
+                        np = d.get(v, 0) - s
+                        if np:
+                            d[v] = np
+                        else:
+                            d.pop(v, None)
+                    if any(abs(e) > 128 for e in d.values()):
+                        raise ValueError('Symbolic degree limit')
+                    shifted[tuple(sorted(d.items()))] = c
+                return shifted
+            num = _shift(num)
+            den = _shift(den)
+
+    if len(den) == 1:
+        return _poly_combine(num, _mono_inv(den), product=True)
+
+    lead = sorted(den.items())[-1][1]
+    num = {k: rational(v / lead) for k, v in num.items()}
+    den = {k: rational(v / lead) for k, v in den.items()}
+
+    ratio = _poly_scale_ratio(num, den)
+    if ratio is not None:
+        return constant(ratio)
+    return RationalPoly(num=num, den=den)
+
+
+def combine(a, b, product=False):
+    if not isinstance(a, RationalPoly) and not isinstance(b, RationalPoly):
+        return _poly_combine(a, b, product=product)
+    na, da = (a.num, a.den) if isinstance(a, RationalPoly) else (a, {(): rational(1)})
+    nb, db = (b.num, b.den) if isinstance(b, RationalPoly) else (b, {(): rational(1)})
+    if product:
+        if not na or not nb:
+            return {}
+        r1 = _poly_scale_ratio(na, db)
+        if r1 is not None:
+            return _reduce_rational(_poly_combine(constant(r1), nb, product=True), da)
+        r2 = _poly_scale_ratio(nb, da)
+        if r2 is not None:
+            return _reduce_rational(_poly_combine(na, constant(r2), product=True), db)
+        return _reduce_rational(
+            _poly_combine(na, nb, product=True),
+            _poly_combine(da, db, product=True),
+        )
+    if not na:
+        return b
+    if not nb:
+        return a
+    if da == db:
+        return _reduce_rational(_poly_combine(na, nb), da)
+    return _reduce_rational(
+        _poly_combine(_poly_combine(na, db, product=True), _poly_combine(nb, da, product=True)),
+        _poly_combine(da, db, product=True),
+    )
+
+
+def times(a, b):
+    return combine(a, b, True)
 
 
 def inverse(poly, domain):
-    if len(poly)!=1:
-        raise ValueError('Expected a nonzero monomial')
-    (key,n), = poly.items()
-    domain.update(k for k,_ in key)
-    return {tuple((k,-p) for k,p in key):rational(1)/n}
+    if isinstance(poly, RationalPoly):
+        if not poly.num:
+            raise ValueError('Zero polynomial divisor')
+        if len(poly.num) == 1:
+            (key, _), = poly.num.items()
+            domain.update(k for k, _ in key)
+        else:
+            domain.add(digest(['nonzero_poly', terms(_monic_poly(poly.num))]))
+        return _reduce_rational(poly.den, poly.num)
+    if not poly:
+        raise ValueError('Zero polynomial divisor')
+    if len(poly) == 1:
+        (key, _), = poly.items()
+        domain.update(k for k, _ in key)
+        return _mono_inv(poly)
+    domain.add(digest(['nonzero_poly', terms(_monic_poly(poly))]))
+    return _reduce_rational({(): rational(1)}, poly)
 
 
 def terms(poly):
-    return [[[list(pair) for pair in key],str(n)] for key,n in sorted(poly.items())]
+    if isinstance(poly, RationalPoly):
+        return ['rational', terms(poly.num), terms(poly.den)]
+    return [[[list(pair) for pair in key], str(n)] for key, n in sorted(poly.items())]
 
 
 def normalize(node, env, registry, domain, output_unit=None):
@@ -122,15 +249,20 @@ def normalize(node, env, registry, domain, output_unit=None):
         if op=='pow':
             exp_poly = polys[1]
             if not exp_poly:
-                domain.update(k for key in polys[0] for k, _ in key)
+                if isinstance(polys[0], dict):
+                    domain.update(k for key in polys[0] for k, _ in key)
+                elif isinstance(polys[0], RationalPoly):
+                    domain.add(digest(['nonzero_poly', terms(_monic_poly(polys[0].num))]))
                 return constant(1),None
-            if len(exp_poly)==1 and () in exp_poly:
+            if isinstance(exp_poly, dict) and len(exp_poly)==1 and () in exp_poly:
                 exp_val = exp_poly[()]
                 if exp_val == 1:
                     return polys[0],None
                 if exp_val.denominator == 1 and 2 <= int(exp_val) <= 8:
                     k = int(exp_val)
-                    if len(polys[0]) == 1 or (len(polys[0]) <= 3 and k <= 6):
+                    if isinstance(polys[0], RationalPoly) and k <= 6 and len(polys[0].num) <= 3 and len(polys[0].den) <= 3:
+                        return reduce(times, [polys[0]] * k),None
+                    if isinstance(polys[0], dict) and (len(polys[0]) == 1 or (len(polys[0]) <= 3 and k <= 6)):
                         return reduce(times, [polys[0]] * k),None
             return variable(digest(['pow',terms(polys[0]),terms(exp_poly)])),None
         return variable(digest([op,terms(polys[0])])),None
@@ -484,6 +616,8 @@ def signature(goal, facts, plan, registry):
         raise ValueError('Unbound selector domain')
     local_nonzero = {}
     for key in sorted(conditional):
+        if key not in observations:
+            continue
         observed = rational(observations[key])
         if not observed:
             raise ValueError('Undefined selector')

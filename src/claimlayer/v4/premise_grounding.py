@@ -408,6 +408,7 @@ def _find_matching_clauses_for_value(
     unit_registry: UnitRegistry,
     provenance: list[str] | None = None,
     direction: str | None = None,
+    diagnostics: dict[str, Any] | None = None,
 ) -> tuple[list[str], str | None]:
     """Locate the elementary clause(s) within *clauses* supporting *value* and check value/unit presence."""
     # 1. Weekday value
@@ -453,6 +454,8 @@ def _find_matching_clauses_for_value(
         matched_clauses: list[str] = []
         sign_mismatch_seen = False
         unit_mismatch_seen = False
+        opaque_unit_mismatch_seen = False
+        non_opaque_unit_mismatch_seen = False
         for cl in clauses:
             cl_nums = _extract_clause_numbers(cl)
             raw_match = any(abs(n) == abs_target for n, _ in cl_nums)
@@ -549,6 +552,10 @@ def _find_matching_clauses_for_value(
                         matched_clauses.append(cl)
                         continue
                 unit_mismatch_seen = True
+                if bound and all(unit_registry.lookup(src).dimension.startswith("opaque:") for _, _, _, src, _ in bound):
+                    opaque_unit_mismatch_seen = True
+                else:
+                    non_opaque_unit_mismatch_seen = True
             elif raw_match:
                 if provenance is not None:
                     provenance.append("inferred")
@@ -559,6 +566,8 @@ def _find_matching_clauses_for_value(
         if sign_mismatch_seen:
             return [], "DIRECTION_SIGN_MISMATCH"
         if unit_mismatch_seen:
+            if diagnostics is not None and opaque_unit_mismatch_seen and not non_opaque_unit_mismatch_seen:
+                diagnostics["opaque_source_unit"] = True
             return [], "UNIT_MISMATCH_WITH_EVIDENCE" if unit else "EXPLICIT_UNIT_DROPPED"
         return [], "VALUE_NOT_IN_EVIDENCE"
 
@@ -942,8 +951,9 @@ def verify_premise_grounding(
         quote_clauses = [exact_slice]
 
     origins: list[str] = []
+    val_diag: dict[str, Any] = {}
     val_clauses, val_err = _find_matching_clauses_for_value(
-        quote_clauses, norm_val, norm_unit, unit_registry, origins, raw_premise.get("direction")
+        quote_clauses, norm_val, norm_unit, unit_registry, origins, raw_premise.get("direction"), val_diag
     )
     # A short quote must not sever a number from an adjacent unit.
     if not val_err and isinstance(norm_val, (int, float)) and not isinstance(norm_val, bool):
@@ -962,12 +972,15 @@ def verify_premise_grounding(
                     val_err = "TRUNCATED_QUANTITY_REFERENCE"
                     break
     if val_err is not None:
+        detail: dict[str, Any] = {"value": norm_val, "unit": norm_unit, "quote": exact_slice}
+        if val_diag.get("opaque_source_unit"):
+            detail["opaque_source_unit"] = True
         defects.append(
             FidelityFinding(
                 code=val_err,
                 message=f"Premise value {norm_val!r} (unit={norm_unit!r}) could not be verified in cited quote {exact_slice!r}.",
                 field="value",
-                detail={"value": norm_val, "unit": norm_unit, "quote": exact_slice},
+                detail=detail,
             )
         )
         val_clauses = list(quote_clauses)

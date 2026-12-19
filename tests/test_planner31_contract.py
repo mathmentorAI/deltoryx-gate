@@ -23,9 +23,12 @@ def test_division_keeps_domain():
     x=variable('x')
     assert times(x,inverse(x,domain))==constant(1)
     assert domain=={'x'}
-    for d in (constant(0),combine(x,variable('y'))):
-        with pytest.raises(ValueError):
-            inverse(d,domain)
+    with pytest.raises(ValueError):
+        inverse(constant(0),domain)
+    s=combine(x,variable('y'))
+    inv_s=inverse(s,domain)
+    assert times(s,inv_s)==constant(1)
+    assert len(domain)==2
 
 
 def test_round_trip_and_changed_domain():

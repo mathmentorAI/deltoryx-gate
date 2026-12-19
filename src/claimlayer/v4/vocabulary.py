@@ -240,6 +240,22 @@ _SI_STEM_CANON: dict[str, str] = {
     'l': 'L',
     's': 's',
 }
+_SI_WORD_PREFIXES: tuple[tuple[str, int], ...] = (
+    ('femto', -15),
+    ('pico', -12),
+    ('nano', -9),
+    ('micro', -6),
+    ('milli', -3),
+    ('centi', -2),
+    ('deci', -1),
+    ('kilo', 3),
+)
+_SI_WORD_STEM_CANON: dict[str, str] = {
+    'gram': 'g', 'grams': 'g',
+    'liter': 'L', 'liters': 'L', 'litre': 'L', 'litres': 'L',
+    'meter': 'm', 'meters': 'm', 'metre': 'm', 'metres': 'm',
+    'second': 's', 'seconds': 's',
+}
 _OPAQUE_STOPWORDS = frozenset({
     'a', 'an', 'and', 'are', 'as', 'at', 'by', 'con', 'de', 'el', 'en',
     'for', 'in', 'is', 'la', 'las', 'los', 'no', 'o', 'of', 'on', 'or',
@@ -440,6 +456,15 @@ class UnitRegistry:
                     stem_u = self._units[self._labels[label_key(stem_canon)]]
                     if '/' not in stem_u.name and '*' not in stem_u.name:
                         return stem_u.name, (Fraction(10) ** exp) * self.exact_factor(stem_u)
+        if self._compositional:
+            atom_low = atom.casefold()
+            for pref, exp in _SI_WORD_PREFIXES:
+                if atom_low.startswith(pref) and len(atom_low) > len(pref):
+                    stem_canon = _SI_WORD_STEM_CANON.get(atom_low[len(pref):])
+                    if stem_canon and label_key(stem_canon) in self._labels:
+                        stem_u = self._units[self._labels[label_key(stem_canon)]]
+                        if '/' not in stem_u.name and '*' not in stem_u.name:
+                            return stem_u.name, (Fraction(10) ** exp) * self.exact_factor(stem_u)
         return None
 
     def _expand_predeclared_expr(self, name: str) -> tuple[tuple[tuple[str, int], ...], Fraction, bool] | None:
@@ -641,19 +666,23 @@ class UnitRegistry:
         clean = label.strip()
         if not clean or not _OPAQUE_LABEL_RE.fullmatch(clean):
             return None
-        if clean.casefold() in _OPAQUE_STOPWORDS:
+        canon = clean.replace('µ', 'u').replace('μ', 'u')
+        if canon.casefold() in _OPAQUE_STOPWORDS:
             return None
-        esc = re.escape(clean)
+        esc = re.escape(canon)
         num_bound_pat = re.compile(
             r'(?<![0-9.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?\s*' + esc + r'(?![A-Za-z0-9_])'
         )
         decl_pat = re.compile(
             r'(?:\b(?:in|units?\s+(?:of|is|are))\s+' + esc + r'(?![A-Za-z0-9_])|\(\s*' + esc + r'\s*\))'
         )
-        if not any(num_bound_pat.search(src) or decl_pat.search(src) for src in self._source_texts):
+        if not any(
+            num_bound_pat.search(norm_src) or decl_pat.search(norm_src)
+            for norm_src in (s.replace('µ', 'u').replace('μ', 'u') for s in self._source_texts)
+        ):
             return None
-        dim = f'opaque:{label_key(clean)}'
-        self._dynamic_bases.setdefault(dim, clean)
+        dim = f'opaque:{label_key(canon)}'
+        self._dynamic_bases.setdefault(dim, canon)
         return Unit(clean, dim, '1')
 
     def resolve_optional(self, label: str | None) -> Unit | None:
@@ -823,9 +852,9 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
     # Pressure & clinical laboratory/physical rates
     Unit('mmHg', 'pressure_mmhg', '1', ('mm hg',)),
     # A mapping between equivalents and amount needs a substance-specific rule.
-    Unit('mEq/L', 'molar_conc_meq_l'),
-    Unit('mmol/L', 'amount_conc_mmol_l'),
-    Unit('umol/L', 'amount_conc_mmol_l', '0.001', ('µmol/L', 'μmol/L', 'mcmol/L')),
+    Unit('mEq/L', 'molar_conc_meq_l', '1', ('milliequivalent/L', 'milliequivalents/L', 'milliequivalent per liter', 'milliequivalents per liter', 'milliequivalents/liter')),
+    Unit('mmol/L', 'amount_conc_mmol_l', '1', ('mM/L', 'millimole/L', 'millimoles/L', 'millimole per liter', 'millimoles per liter', 'millimoles/liter')),
+    Unit('umol/L', 'amount_conc_mmol_l', '0.001', ('µmol/L', 'μmol/L', 'mcmol/L', 'micromole/L', 'micromoles/L', 'micromole per liter', 'micromoles per liter', 'micromoles/liter')),
     Unit('mg/dL', 'mass_conc_mg_dl', '1', ('mg/100mL', 'mg/100 mL')),
     Unit('g/dL', 'mass_conc_mg_dl', '1000', ()),
     Unit('g/L', 'mass_conc_mg_dl', '100', ()),
@@ -886,6 +915,16 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
     Unit('mcg/day', 'mass_rate_mg_day', '0.001', ('ug/day', 'µg/day', 'μg/day', 'mcg per day', 'µg per day')),
     Unit('g/day', 'mass_rate_mg_day', '1000', ('g per day',)),
     Unit('U/L', 'enzyme_activity_u_l', '1', ('IU/L', 'units/L', 'U/l', 'IU/l')),
+    Unit('uIU/mL', 'enzyme_activity_u_l', '0.001', (
+        'µIU/mL', 'μIU/mL', 'mcIU/mL',
+        'uU/mL', 'µU/mL', 'μU/mL',
+        'mIU/L', 'mU/L',
+        'milli-international units/L', 'milli-international units/liter',
+        'milli international units/L', 'milli international units/liter',
+        'milli-international units per liter', 'milli international units per liter',
+        'micro-international units/mL', 'micro international units/mL',
+        'micro-international units per milliliter', 'micro international units per milliliter',
+    )),
     Unit('MME/day', 'mme_rate', '1', ('MME',)),
 ], compositional=True, override_units=(
     Unit('hours', 'duration_seconds', '3600', ('hour', 'hr', 'hrs')),

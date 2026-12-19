@@ -128,7 +128,10 @@ def bind_objective(bundle, objective, response_kind, previous, unit_fp):
                                       observed={'value':f['value'],'unit':f['unit']},
                                       **{k:f[k] for k in ('semantic_id','concept','event') if k in f}))
             for gap in g.get('missing_premises',[]):
-                prior.append(dict(base,kind='gap',description=gap['description']))
+                gap_entry = dict(base,kind='gap',description=gap['description'])
+                if earlier['response_kind'] == 'abstention':
+                    gap_entry['source_response_kind'] = 'abstention'
+                prior.append(gap_entry)
         for req in vp.get('unmet_inputs',[]) if accepted else []:
             prior.append(dict(turn=turn-1, kind='requirement', subject=req['entity'],
                               predicate=req['concept'], concept=req['concept'], event=req['event'],
@@ -335,6 +338,15 @@ def progress(state, vp, review, registry):
                           and item['conditions']==fact['conditions'] and item['revision']==fact['revision_mode']
                           and a['document_id']==b['document_id'] and a['revision']==b['revision']
                           and (same_property(item,fact) or max(a['start'],b['start']) < min(a['end'],b['end'])))
+        if (not ok and item['kind'] == 'gap'
+                and state['response_kind'] == 'question'
+                and item.get('source_response_kind') == 'abstention'
+                and str(item.get('predicate') or '').startswith('present:')
+                and not vp.get('unmet_inputs')
+                and vp.get('semantic_review') == 'no_objection'
+                and bool(answers) and len(answers) == len(ids)):
+            ok = True
+            detail['discharged_by'] = 'independent_question_derivation'
         checks.append(dict(obligation_id=oid,kind=item['kind'],current_id=ref,
                            category=obligation_class(item['kind']), **detail,
                            status='rechecked' if ok else 'open'))

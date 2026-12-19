@@ -349,6 +349,40 @@ def _extract_typed_v4_quantity_details(
                 continue
             _record_span((Decimal(amt), base_u, span, u_obj.name, Decimal(u_obj.factor)))
 
+        # Pass 1b-prose: spelled-out "<lhs> per <rhs>" compositional units (e.g. "milligrams per deciliter")
+        prose_per_pat = re.compile(
+            r"(?<![0-9.,])(?P<num>[-+]?\d+(?:,\d{3})*(?:\.\d+)?)\s+"
+            r"(?P<lhs>[A-Za-zµμ°][A-Za-z0-9µμ°.-]{0,23}[A-Za-z0-9µμ°]|[A-Za-zµμ°])\s+per\s+"
+            r"(?P<rhs1>[A-Za-zµμ°][A-Za-z0-9µμ°.-]{0,23}[A-Za-z0-9µμ°]|[A-Za-zµμ°])"
+            r"(?:\s+(?P<rhs2>[A-Za-z0-9µμ°][A-Za-z0-9µμ°.-]{0,18}[A-Za-z0-9µμ°]|[A-Za-z0-9µμ°]))?",
+            re.IGNORECASE,
+        )
+        for m in prose_per_pat.finditer(text):
+            lhs = m.group("lhs")
+            rhs1 = m.group("rhs1")
+            rhs2 = m.group("rhs2")
+            candidates: list[tuple[str, int]] = []
+            if rhs2:
+                candidates.append((f"{lhs} per {rhs1} {rhs2}", m.end("rhs2")))
+            candidates.append((f"{lhs} per {rhs1}", m.end("rhs1")))
+            chosen_u = None
+            chosen_end = 0
+            for cand, end_pos in candidates:
+                u_opt = units.resolve_optional(cand)
+                if u_opt is not None and not u_opt.dimension.startswith("opaque:"):
+                    chosen_u = u_opt
+                    chosen_end = end_pos
+                    break
+            if chosen_u is None:
+                continue
+            span = (m.start(), chosen_end)
+            num_tok = m.group("num").replace(",", "")
+            try:
+                amt, base_u = units.to_base(num_tok, chosen_u.name, "fidelity")
+            except (UnmappedProposal, ValueError, InvalidOperation):
+                continue
+            _record_span((Decimal(amt), base_u, span, chosen_u.name, Decimal(chosen_u.factor)))
+
     # Pass 1c: European comma percentages (e.g. '5,80 %' or '5,80 percent')
     pct_pat = re.compile(
         r"(?<![0-9.,])(?P<num>[-+]?(?:\d{1,3}(?:\.\d{3})*|\d+),\d{1,2})\s*"

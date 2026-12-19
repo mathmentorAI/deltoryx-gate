@@ -29,7 +29,7 @@ REPAIR_GUIDANCE={
     'ENTITY_VALUE_CLAUSE_MISMATCH':'Check which entity owns this value in the cited source.',
     'EXPLICIT_UNIT_DROPPED':'Keep the explicit unit. For conversions use unit_conversion on the original quantity with parameters.target_unit, never a bare multiplier.',
     'TRUNCATED_QUANTITY_REFERENCE':'Include the entire quantity and its unit in the reference.',
-    'UNIT_MISMATCH_WITH_EVIDENCE':'Keep the cited unit and convert explicitly using unit_conversion.',
+    'UNIT_MISMATCH_WITH_EVIDENCE':'Keep the cited unit and convert explicitly using unit_conversion; if the source contains a typo/unregistered unit spelling, use kind="interpreted" with the intended registered unit.',
     'VALUE_NOT_IN_EVIDENCE':'A literal premise value must match the cited span (verbatim value/date/weekday, or an equivalent declared unit conversion or compound measurement such as "5 ft 3 in" -> 63 in). Never copy a derived or claimed target answer into a literal premise; extract the atomic source inputs and compute the target with plan steps. If the source uses a non-verbatim synonym (e.g. \'woman\' vs \'female\'), either use the exact source wording or set kind=\'interpreted\'. Use kind=interpreted only for an uncomputable model reading.',
     'MISSING_SOURCE_REFERENCE':'Every premise must cite its source. Supply BOTH line_start and line_end as actual 1-based DOCUMENT line numbers (1 and 1 for a one-line source), or for non-diff_presence premises supply a nonempty quote copied exactly from the source. With a line range omit quote. diff_presence requires a line range. If the evidence cannot be located, remove the unreferenced premise and declare the missing evidence in missing_premises; do not change the frozen task.',
     'SOURCE_REVISION_MISMATCH':'Copy the source revision string exactly as given, or omit the revision field.',
@@ -120,10 +120,11 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
         checks.extend(gr.checks_passed)
         fixed=premise_fidelity(value)=='literal'
     elif kind=='interpreted' and not isinstance(value,bool):
-        # Changing the label to interpreted cannot bypass explicit source units.
+        # Changing the label to interpreted cannot bypass explicit registered source units.
         gr=verify_premise_grounding({**raw,'quote':ref.quote,'revision':doc.revision,'_reference_start':ref.start+len(ref.quote)-len(ref.quote.lstrip())},docs,unit_registry=registry)
         conflicts=[dict(code=d.code,message=d.message,detail=d.detail) for d in gr.defects
-                   if d.code in ('EXPLICIT_UNIT_DROPPED','UNIT_MISMATCH_WITH_EVIDENCE','TRUNCATED_QUANTITY_REFERENCE')]
+                   if d.code in ('EXPLICIT_UNIT_DROPPED','TRUNCATED_QUANTITY_REFERENCE')
+                   or (d.code=='UNIT_MISMATCH_WITH_EVIDENCE' and not (d.detail or {}).get('opaque_source_unit'))]
         if conflicts:raise PremiseBindingError(conflicts)
         if unit and gr.grounded:
             unit=gr.normalized_unit
@@ -131,7 +132,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     if not subject:
         subject=doc.document_id
     if not predicate:raise ValueError('MISSING_PREMISE_SUBJECT_OR_PREDICATE')
-    if unit is not None:registry.lookup(str(unit))
+    if unit is not None:unit=registry.lookup(str(unit)).name
     conditions=raw.get('conditions',[]);scope=raw.get('scope',{})
     if not isinstance(conditions,list) or not isinstance(scope,dict):raise ValueError('INVALID_PREMISE_SCOPE_OR_CONDITIONS')
     if kind in ('diff_presence','quote'):

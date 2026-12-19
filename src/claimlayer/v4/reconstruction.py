@@ -805,6 +805,33 @@ def parse_proposed_operations(
     return ops, defects
 
 
+def _has_bare_mul_const(expr: Mapping[str, Any], target: Fraction) -> bool:
+    """Return True if a unitless constant == target multiplies along the multiplicative spine."""
+    if not isinstance(expr, Mapping):
+        return False
+    if "const" in expr:
+        if expr.get("unit") is not None:
+            return False
+        raw = expr.get("const")
+        if isinstance(raw, bool) or raw is None:
+            return False
+        try:
+            return _num(raw) == target
+        except ExpressionError:
+            return False
+    if "let" in expr and isinstance(expr.get("in"), Mapping):
+        return _has_bare_mul_const(expr["in"], target)
+    op = expr.get("op")
+    args = expr.get("args") or ()
+    if op == "mul":
+        return any(_has_bare_mul_const(a, target) for a in args)
+    if op == "div" and args:
+        return _has_bare_mul_const(args[0], target)
+    if op == "neg" and args:
+        return _has_bare_mul_const(args[0], target)
+    return False
+
+
 def _make_executor(op: ProposedOperation):
     def _exec(premises: Sequence[ClaimNode], parameters: Mapping[str, Any], profile: Any) -> OperationOutput:
         if op.expression is None:
@@ -897,6 +924,23 @@ def _make_executor(op: ProposedOperation):
                 return OperationOutput(ok=False, error_code=f'PROPOSED_EXPRESSION_UNIT_MISMATCH:{op.name}',
                                        error_kind='formal_error',details={'detail':str(exc)})
             else:
+                if (
+                    unit == "percent"
+                    and factor == 100
+                    and _has_bare_mul_const(op.expression, Fraction(100))
+                ):
+                    return OperationOutput(
+                        ok=False,
+                        error_code=f"PROPOSED_EXPRESSION_UNIT_MISMATCH:{op.name}",
+                        error_kind="formal_error",
+                        details={
+                            "detail": (
+                                "Expression multiplies a dimensionless ratio by bare 100 while "
+                                "output_unit='percent' already scales ratios by 100 (100x double-scaling). "
+                                "Omit the bare '* 100' when output_unit='percent', or write '* qty(100, \"percent\")'."
+                            )
+                        },
+                    )
                 value = rational(_num(value)*factor)
                 inferred, compound, product_factor = unit, False, str(factor)
         if (compound and (not unit or op.output_unit == "inherit")) or (

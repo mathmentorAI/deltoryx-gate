@@ -407,6 +407,7 @@ class ClaimVerifier:
                                     findings=selector_findings(proposal['selectors'],trial,bundle.payload['sources'])
                                     trial['selector_review']=proposal['selectors']
                                 if not findings:
+                                    trial['semantic_review']='no_objection'
                                     trial['unmet_inputs']=unmet_inputs(proposal['unmet_inputs'],bundle.payload['sources'])
                                     certify(trial,plan.payload,profile.effective_unit_registry())
                                     trial['repair_checks']=list(pending)

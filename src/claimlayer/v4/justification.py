@@ -1174,7 +1174,33 @@ def generate_mandatory_obligations(
     if sem["is_age_or_duration"]:
         t_params = dict(sem["temporal_params"])
         t_params["mandatory_check"] = "temporal_precision"
-        if not any(label_key(st.operation).replace(" ", "_") in _TEMPORAL_OPS for st in inc_steps):
+        matched_temporal = next(
+            (st for st in inc_steps if label_key(st.operation).replace(" ", "_") in {"temporal_duration", "duration", "temporal_age", "age"}),
+            None,
+        )
+        if matched_temporal is not None:
+            op_norm = label_key(matched_temporal.operation).replace(" ", "_")
+            t_params.setdefault("temporal_op", op_norm)
+            if len(matched_temporal.premises) >= 2 and all(pid in graph.claims for pid in matched_temporal.premises[:2]):
+                p0 = graph.claims[matched_temporal.premises[0]]
+                p1 = graph.claims[matched_temporal.premises[1]]
+                s_val = matched_temporal.parameters.get("start_date") or (p0.value if isinstance(p0.value, str) else p0.valid_from)
+                e_val = matched_temporal.parameters.get("end_date") or (p1.value if isinstance(p1.value, str) else p1.valid_from)
+                if s_val and e_val:
+                    t_params.pop("birth_date", None)
+                    t_params.pop("reference_date", None)
+                    t_params["start_date"] = s_val
+                    t_params["end_date"] = e_val
+                else:
+                    if s_val:
+                        t_params.setdefault("start_date", s_val)
+                    if e_val:
+                        t_params.setdefault("end_date", e_val)
+            for uk in ("duration_unit", "unit"):
+                if matched_temporal.parameters.get(uk):
+                    t_params.setdefault("duration_unit", matched_temporal.parameters[uk])
+                    break
+        elif not any(label_key(st.operation).replace(" ", "_") in _TEMPORAL_OPS for st in inc_steps):
             t_params.setdefault("temporal_op", "age")
         obligations.append(
             VerificationObligation(

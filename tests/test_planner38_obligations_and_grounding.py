@@ -2024,7 +2024,7 @@ def test_planner39_prompt_includes_cases_and_selector_guidance() -> None:
     from claimlayer.v4 import DERIVATION_PLANNER_PROMPT_VERSION
     from claimlayer.v4.plan_synthesis import DERIVATION_PLANNER_PROMPT
 
-    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-49"
+    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-50"
     assert "cases(c1,v1" in DERIVATION_PLANNER_PROMPT
     assert "step.applicability" in DERIVATION_PLANNER_PROMPT
     assert "valence" in DERIVATION_PLANNER_PROMPT

@@ -580,7 +580,13 @@ def signature(goal, facts, plan, registry):
                 steps.append(digest([op,sources,args[0][1],unit]))
         else:
             # Congruence only, including date_offset and other non-arithmetic nodes.
-            opaque = digest([op,st['operation_version'],raw.get('parameters'),raw.get('rule_id'),
+            opaque_params = raw.get('parameters')
+            if op in ('temporal_duration', 'duration') and isinstance(opaque_params, dict):
+                opaque_params = {
+                    k: v for k, v in opaque_params.items()
+                    if k not in ('unit', 'duration_unit', 'target_unit')
+                } or None
+            opaque = digest([op,st['operation_version'],opaque_params,raw.get('rule_id'),
                              raw.get('rule_version'),unit,
                              [[terms(poly),u] for poly,u in args]])
             value = variable(opaque)

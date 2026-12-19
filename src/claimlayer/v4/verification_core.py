@@ -387,7 +387,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         inherit_goal = (op in proposed and st['conclusion_id']==gp.get('conclusion_id')
                         and not goal.get('conditions') and not goal.get('scope') and goal['revision']=='source'
                         and not any(p.conditions for p in pn))
-        if st.get('output') is None and (inherit_goal or spec.name in {'add','sub','mul','div','unit_conversion','date_offset'}):
+        if st.get('output') is None and (inherit_goal or spec.name in {'add','sub','mul','div','unit_conversion','date_offset','temporal_duration','temporal_age','weekday_shift'}):
             # The model's conclusion edge supplies semantics, never the asserted value.
             if any(p.scope for p in pn) or any(sem[p]!='source' for p in pids):
                 raise ValueError('QUALIFIED_INPUT_REQUIRES_EXPLICIT_OUTPUT')

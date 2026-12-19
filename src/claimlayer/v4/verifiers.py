@@ -1345,7 +1345,7 @@ class TemporalVerifier:
             lo_val = Decimal(_completed_months(s_max, e_min))
             hi_val = Decimal(_completed_months(s_min, e_max))
             metric = "months"
-        elif unit_hint in {"day", "days", "día", "días", "dia", "dias"} and op not in {"age", "temporal_age"}:
+        elif unit_hint in {"day", "days", "calendar_day", "calendar_days", "día", "días", "dia", "dias"} and op not in {"age", "temporal_age"}:
             lo_days = (e_min - s_max).days
             hi_days = (e_max - s_min).days
             lo_val = Decimal(max(0, lo_days))

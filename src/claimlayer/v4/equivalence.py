@@ -579,21 +579,76 @@ def signature(goal, facts, plan, registry):
                 value = times(args[0][0],constant(scale(args[0][1],unit,registry)))
                 steps.append(digest([op,sources,args[0][1],unit]))
         else:
-            # Congruence only, including date_offset and other non-arithmetic nodes.
-            opaque_params = raw.get('parameters')
-            if op in ('temporal_duration', 'duration') and isinstance(opaque_params, dict):
-                opaque_params = {
-                    k: v for k, v in opaque_params.items()
-                    if k not in ('unit', 'duration_unit', 'target_unit')
-                } or None
-            opaque = digest([op,st['operation_version'],opaque_params,raw.get('rule_id'),
-                             raw.get('rule_version'),unit,
-                             [[terms(poly),u] for poly,u in args]])
-            value = variable(opaque)
-            # Preserve the domain of catalog nodes even if algebra cancels them.
-            symbols.add(opaque)
-            step_opaque[cid] = opaque
-            steps.append(digest([opaque,sources]))
+            normalized_builtin = False
+            builtin_op_map = {
+                'add': 'add', 'sum': 'add',
+                'sub': 'sub', 'subtract': 'sub', 'diff': 'sub',
+                'mul': 'mul', 'multiply': 'mul', 'prod': 'mul',
+                'div': 'div', 'divide': 'div', 'ratio': 'div',
+            }
+            details = st.get('details') or {}
+            if not raw.get('parameters') and not details.get('unit_interpreted'):
+                if op == 'identity' and len(args) == 1:
+                    cand_value, inferred = args[0]
+                    try:
+                        if _norm_unit(inferred, registry) == _norm_unit(unit, registry):
+                            value = cand_value
+                            steps.append(digest(['identity', sources, unit]))
+                            normalized_builtin = True
+                    except (ValueError, KeyError, ArithmeticError):
+                        pass
+                elif op in builtin_op_map:
+                    canon_op = builtin_op_map[op]
+                    valid_arity = (
+                        len(args) >= 2 if canon_op in ('add', 'mul') else len(args) == 2
+                    )
+                    if valid_arity:
+                        try:
+                            synth_expr = {'op': canon_op, 'args': [{'input': f'_a{i}'} for i in range(len(args))]}
+                            synth_inputs = {f'_a{i}': arg for i, arg in enumerate(args)}
+                            cand_domain = set()
+                            cand_value, inferred = normalize(synth_expr, synth_inputs, registry, cand_domain, unit)
+                            can_product_scale = (
+                                canon_op in ('mul', 'div')
+                                and (
+                                    inferred == '__compound__'
+                                    or (
+                                        unit is not None
+                                        and inferred is not None
+                                        and _norm_unit(inferred, registry) != _norm_unit(unit, registry)
+                                        and not is_dimensionless_unit(unit, registry)
+                                    )
+                                )
+                            )
+                            if can_product_scale and details.get('product_factor'):
+                                unit_bindings = {f'_a{i}': u for i, (_, u) in enumerate(args)}
+                                factor = product_scale(synth_expr, unit_bindings, unit, registry)
+                                if str(factor) != details['product_factor']:
+                                    raise ValueError('Product scale mismatch')
+                                cand_value, inferred = times(cand_value, constant(factor)), unit
+                            if _norm_unit(inferred, registry) == _norm_unit(unit, registry):
+                                value = cand_value
+                                local_domain.update(cand_domain)
+                                steps.append(digest([canon_op, sources, unit]))
+                                normalized_builtin = True
+                        except (ValueError, KeyError, ArithmeticError):
+                            pass
+            if not normalized_builtin:
+                # Congruence only, including date_offset and other non-arithmetic nodes.
+                opaque_params = raw.get('parameters')
+                if op in ('temporal_duration', 'duration') and isinstance(opaque_params, dict):
+                    opaque_params = {
+                        k: v for k, v in opaque_params.items()
+                        if k not in ('unit', 'duration_unit', 'target_unit')
+                    } or None
+                opaque = digest([op,st['operation_version'],opaque_params,raw.get('rule_id'),
+                                 raw.get('rule_version'),unit,
+                                 [[terms(poly),u] for poly,u in args]])
+                value = variable(opaque)
+                # Preserve the domain of catalog nodes even if algebra cancels them.
+                symbols.add(opaque)
+                step_opaque[cid] = opaque
+                steps.append(digest([opaque,sources]))
         producers[cid] = st,raw.get('selector_source')
         env[st['conclusion_id']] = value,unit
         routes[st['conclusion_id']] = steps[-1]

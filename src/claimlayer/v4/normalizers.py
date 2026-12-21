@@ -197,7 +197,7 @@ def normalize_separator_number(raw: Any) -> str | None:
     if not isinstance(raw, str):
         return None
 
-    s = raw.strip().replace("\u00a0", " ")
+    s = re.sub(r"[\u00a0\u202f\u2009\u2007]", " ", raw.strip())
     if not s:
         return None
     sign = ""

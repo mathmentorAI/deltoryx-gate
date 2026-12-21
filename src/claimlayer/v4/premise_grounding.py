@@ -95,7 +95,10 @@ _EXPLICIT_ANCHOR_EN_RE = re.compile(
 )
 
 _CLAUSE_NUM_RE = re.compile(
-    r"(?<![0-9.,])[-+]?(?:\d{1,3}(?:[.\s]\d{3})+,\d+|\d+(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+|\d+,\d{1,2}|\d+(?:\.\d+)?)(?![0-9.,])"
+    r"(?<![0-9.,])[-+]?(?:\d{1,3}(?:[.\s\u00a0\u202f\u2009\u2007]\d{3})+,\d+|\d{1,3}(?:[\u00a0\u202f\u2009\u2007]\d{3})+(?:\.\d+)?|\d+(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+|\d+,\d{1,2}|\d+(?:\.\d+)?)(?![0-9.,])"
+)
+_ASCII_SPACE_GROUPED_CLAUSE_NUM_RE = re.compile(
+    r"(?<![0-9.,])[-+]?\d{1,3}(?: \d{3})+(?:\.\d+)?(?![0-9.,])"
 )
 
 _LEGAL_SUFFIX_SPLIT_RE = re.compile(r"^(?:S\.?\s*A\.?|S\.?\s*L\.?|Inc\.?|LLC|Ltd\.?)\b", re.IGNORECASE)
@@ -265,6 +268,20 @@ def _extract_clause_numbers(clause_text: str) -> list[tuple[Decimal, str]]:
                 found.append((Decimal(unsigned.replace(".", "")) * sign, raw))
             except InvalidOperation:
                 pass
+    # Also emit ASCII-space 3-digit grouped numbers (e.g. 'platelets of 167 000' -> 167000)
+    seen_vals = {(v, r) for v, r in found}
+    for m in _ASCII_SPACE_GROUPED_CLAUSE_NUM_RE.finditer(clause_text):
+        raw = m.group(0)
+        norm = normalize_separator_number(raw)
+        if norm is None:
+            continue
+        try:
+            entry = (Decimal(norm), raw)
+        except InvalidOperation:
+            continue
+        if entry not in seen_vals:
+            found.append(entry)
+            seen_vals.add(entry)
     # Small cardinal words (e.g. 'dos' -> 2, 'two' -> 2, 'un día' -> 1)
     folded = _fold_accents(clause_text).casefold()
     for m in re.finditer(r"\b[a-z]+\b", folded):

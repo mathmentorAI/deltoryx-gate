@@ -187,8 +187,13 @@ def _spans_overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:
     return a[0] < b[1] and b[0] < a[1]
 
 
+_UNICODE_THOUSANDS_SPACE = "\u00a0\u202f\u2009\u2007"
+_NUM_WITH_THOUSANDS_PAT = r"[-+]?(?:\d{1,3}(?:[,\u00a0\u202f\u2009\u2007]\d{3})+|\d+)(?:\.\d+)?"
+_ASCII_SPACE_GROUPED_NUM_RE = re.compile(
+    r"(?<![0-9.,])[-+]?\d{1,3}(?: \d{3})+(?:\.\d+)?(?![0-9.,])"
+)
 _SEP_NUM_TOKEN_RE = re.compile(
-    r"(?<![0-9.,])[-+]?(?:\d{1,3}(?:[.\s]\d{3})+,\d+|\d+(?:,\d{3})+(?:\.\d+)?|\d+,\d{1,2}|\d+(?:\.\d+)?)(?![0-9.,])"
+    r"(?<![0-9.,])[-+]?(?:\d{1,3}(?:[.\s\u00a0\u202f\u2009\u2007]\d{3})+,\d+|\d{1,3}(?:[\u00a0\u202f\u2009\u2007]\d{3})+(?:\.\d+)?|\d+(?:,\d{3})+(?:\.\d+)?|\d+,\d{1,2}|\d+(?:\.\d+)?)(?![0-9.,])"
 )
 
 
@@ -197,6 +202,7 @@ def _extract_standalone_decimal_spans_untyped(
     occupied_spans: Sequence[tuple[int, int]],
 ) -> list[tuple[Decimal, tuple[int, int]]]:
     out: list[tuple[Decimal, tuple[int, int]]] = []
+    seen_spans: set[tuple[int, int]] = set()
     for m in _SEP_NUM_TOKEN_RE.finditer(text):
         span = (m.start(), m.end())
         if any(_spans_overlap(span, occ) for occ in occupied_spans):
@@ -206,6 +212,21 @@ def _extract_standalone_decimal_spans_untyped(
             continue
         try:
             out.append((Decimal(norm_tok), span))
+            seen_spans.add(span)
+        except InvalidOperation:
+            continue
+    # Also emit ASCII-space 3-digit grouped numbers (e.g. "platelets of 167 000")
+    # as additional standalone candidates without shadowing individual tokens.
+    for m in _ASCII_SPACE_GROUPED_NUM_RE.finditer(text):
+        span = (m.start(), m.end())
+        if span in seen_spans or any(_spans_overlap(span, occ) for occ in occupied_spans):
+            continue
+        norm_tok = normalize_separator_number(m.group(0))
+        if norm_tok is None:
+            continue
+        try:
+            out.append((Decimal(norm_tok), span))
+            seen_spans.add(span)
         except InvalidOperation:
             continue
     return out
@@ -304,13 +325,13 @@ def _extract_typed_v4_quantity_details(
                 esc += r"(?![a-z0-9_])"
             parts.append(esc)
         unit_pat = re.compile(
-            r"(?<![0-9.,])(?P<num>[-+]?\d+(?:,\d{3})*(?:\.\d+)?)(?:\s+|-)?"
+            r"(?<![0-9.,])(?P<num>" + _NUM_WITH_THOUSANDS_PAT + r")(?:\s+|-)?"
             r"(?P<unit>(?:" + "|".join(parts) + r"))",
             re.IGNORECASE,
         )
         for m in unit_pat.finditer(text):
             span = (m.start(), m.end())
-            num_tok = m.group("num").replace(",", "")
+            num_tok = re.sub(r"[,\u00a0\u202f\u2009\u2007]", "", m.group("num"))
             lbl_tok = re.sub(r"\s+", " ", m.group("unit").strip())
             lookup_lbl = lbl_tok if (label_key(lbl_tok) in units._labels or label_key(lbl_tok) in getattr(units, "_dynamic_units", {})) else lbl_tok.replace(" ", "_")
             u_obj = units.resolve_optional(lookup_lbl) if hasattr(units, "resolve_optional") else None
@@ -325,7 +346,7 @@ def _extract_typed_v4_quantity_details(
     # Pass 1b: compositional SI/dimensional units (e.g. m^2, mL/kg/hr, 5 x 10^5/uL)
     if getattr(units, "compositional", False):
         comp_pat = re.compile(
-            r"(?<![0-9.,])(?P<num>[-+]?\d+(?:,\d{3})*(?:\.\d+)?)\s*"
+            r"(?<![0-9.,])(?P<num>" + _NUM_WITH_THOUSANDS_PAT + r")\s*"
             r"(?P<unit>(?:[x×]\s*10\^-?\d{1,2}\s*/\s*)?[A-Za-zµμ°1][A-Za-z0-9µμ°^*/·⋅²³⁴⁻¹⁻²⁻³-]{0,40}[A-Za-z0-9µμ²³⁴¹])"
         )
         for m in comp_pat.finditer(text):
@@ -342,7 +363,7 @@ def _extract_typed_v4_quantity_details(
             u_obj = units.resolve_optional(lbl_tok)
             if u_obj is None:
                 continue
-            num_tok = m.group("num").replace(",", "")
+            num_tok = re.sub(r"[,\u00a0\u202f\u2009\u2007]", "", m.group("num"))
             try:
                 amt, base_u = units.to_base(num_tok, u_obj.name, "fidelity")
             except (UnmappedProposal, ValueError, InvalidOperation):
@@ -351,7 +372,7 @@ def _extract_typed_v4_quantity_details(
 
         # Pass 1b-prose: spelled-out "<lhs> per <rhs>" compositional units (e.g. "milligrams per deciliter")
         prose_per_pat = re.compile(
-            r"(?<![0-9.,])(?P<num>[-+]?\d+(?:,\d{3})*(?:\.\d+)?)\s+"
+            r"(?<![0-9.,])(?P<num>" + _NUM_WITH_THOUSANDS_PAT + r")\s+"
             r"(?P<lhs>[A-Za-zµμ°][A-Za-z0-9µμ°.-]{0,23}[A-Za-z0-9µμ°]|[A-Za-zµμ°])\s+per\s+"
             r"(?P<rhs1>[A-Za-zµμ°][A-Za-z0-9µμ°.-]{0,23}[A-Za-z0-9µμ°]|[A-Za-zµμ°])"
             r"(?:\s+(?P<rhs2>[A-Za-z0-9µμ°][A-Za-z0-9µμ°.-]{0,18}[A-Za-z0-9µμ°]|[A-Za-z0-9µμ°]))?",
@@ -376,7 +397,7 @@ def _extract_typed_v4_quantity_details(
             if chosen_u is None:
                 continue
             span = (m.start(), chosen_end)
-            num_tok = m.group("num").replace(",", "")
+            num_tok = re.sub(r"[,\u00a0\u202f\u2009\u2007]", "", m.group("num"))
             try:
                 amt, base_u = units.to_base(num_tok, chosen_u.name, "fidelity")
             except (UnmappedProposal, ValueError, InvalidOperation):

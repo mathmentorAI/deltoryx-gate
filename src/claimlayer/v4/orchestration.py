@@ -445,7 +445,8 @@ class ClaimVerifier:
                             issues.append(problem('SEMANTIC_REVIEW_CONCERN',finding['description'],
                                 stage='interpretation',detected_by='semantic_review',repair_owner='planning',
                                 field=finding['field'],kind=finding['kind'],
-                                document_id=finding['document_id'],quote=finding['quote'],required_change=finding['description'],**sym_extra))
+                                document_id=finding['document_id'],quote=finding['quote'],
+                                required_change=finding['description'] + ' (If fixing this requires changing declared goals, include top-level reinterpretation=true with complete goals.)',**sym_extra))
                     needs_repair=bool(findings) or findings is None
                     vp['semantic_review']='failed' if findings is None else 'flagged' if findings else 'no_objection'
                     vp['review_findings']=findings

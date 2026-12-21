@@ -235,6 +235,50 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
                 row['proof_verdict']=proof_verdict(row)
                 row['confidence_interval']=goal_confidence_interval(row)
             statuses={r['derivation_status'] for r in results}
+    if statuses=={'valid'} and results and context.payload.get('continuity'):
+        from .equivalence import atom as _op_atom, fixed_scales as _fixed_scales, scale_step as _scale_step
+        registry = profile.effective_unit_registry()
+        rules_by_name = {op['name']: op for op in (plan.payload.get('proposed_operations') or [])}
+        dup_any = False
+        for row in results:
+            op_leaves = (row.get('proof') or {}).get('operand_leaves') or []
+            if len(op_leaves) < 2:
+                continue
+            try:
+                candidates = _fixed_scales(row, records, registry)
+                fixed = {
+                    pid for pid in candidates
+                    if all(_scale_step(s, candidates, records, rules_by_name, registry)
+                           for s in row.get('verified_steps', []) if pid in s.get('premises', []))
+                }
+            except (ValueError, KeyError, ArithmeticError):
+                fixed = set()
+            by_atom: dict[str, list[str]] = {}
+            for pid in op_leaves:
+                if pid not in records or pid in fixed:
+                    continue
+                try:
+                    key = _op_atom(records[pid], registry)
+                except (ValueError, KeyError):
+                    continue
+                by_atom.setdefault(key, []).append(pid)
+            dup_ids = sorted(pid for group in by_atom.values() if len(group) > 1 for pid in group)
+            if dup_ids:
+                dup_issue = bad(
+                    'DUPLICATE_OPERAND_IDENTITY',
+                    'Distinct operand facts in the same goal collide on the same (concept, entity, dimension) identity.',
+                    'planning',
+                    claim_ids=dup_ids,
+                    required_change='Give each distinct item, substance, or component its own specific concept (or entity) so no two distinct operands share the same (concept, entity, dimension), and keep each observation bound to its own exact source span.',
+                )
+                issues.append(dup_issue)
+                row['issues'].append(dup_issue)
+                row['derivation_status'] = 'invalid'
+                row['proof_verdict'] = proof_verdict(row)
+                row['confidence_interval'] = goal_confidence_interval(row)
+                dup_any = True
+        if dup_any:
+            statuses={r['derivation_status'] for r in results}
     ci, empirical_ci, calibrated_prob, cal_status = compute_verification_confidence(
         results,
         claim_coverage=task.payload.get('claim_coverage'),

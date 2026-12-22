@@ -666,3 +666,13 @@ def test_review_payload_exposes_registry_canonicalized_unit_alias() -> None:
     assert by_id["p1"]["unit_provenance"] == "explicit"
     assert "proposed_unit" not in by_id["p2"]
     assert "proposed_unit" in REVIEW_PROMPT and "1:1 aliases" in REVIEW_PROMPT
+
+
+def test_physical_units_percentage_alias_preserves_standard_units() -> None:
+    from decimal import Decimal
+
+    assert PHYSICAL_UNITS.lookup("percentage").name == "percent"
+    assert PHYSICAL_UNITS.to_base(Decimal("11.5"), "percentage", "cmp") == ("11.5", "percent")
+    assert PHYSICAL_UNITS.lookup("percentage points").name == "percentage_point"
+    with pytest.raises(UnmappedProposal):
+        STANDARD_UNITS.lookup("percentage")

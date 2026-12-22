@@ -976,6 +976,7 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
     )),
     Unit('MME/day', 'mme_rate', '1', ('MME',)),
 ], compositional=True, override_units=(
+    Unit('percent', 'ratio', '1', ('%', 'pct', 'per cent', 'percentage')),
     Unit('hours', 'duration_seconds', '3600', ('hour', 'hr', 'hrs')),
 ), exact_factors={
     'mL/hr': Fraction(1, 60),

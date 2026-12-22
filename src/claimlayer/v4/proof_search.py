@@ -60,16 +60,54 @@ def expression_dependencies(expr, inputs):
     return visit(expr, {name: {name} for name in inputs})
 
 
+_EVIDENCE_GAP_OBLIGATION_REASONS = frozenset({
+    "UNVERIFIED_POPULATION_COMPLETENESS",
+    "SUBTOTAL_PRESENTED_AS_TOTAL",
+    "AMBIGUOUS_EVENT_DUPLICATION",
+    "TEMPORAL_PRECISION_INSUFFICIENT_FOR_EXACT_VALUE",
+    "UNJUSTIFIED_TEMPORAL_PRECISION",
+    "APPROXIMATION_HIDES_WIDE_UNCERTAINTY",
+    "COMPARISON_OVERLAPPING_INTERVALS",
+    "ALLEN_RELATION_AMBIGUOUS",
+    "INCOMPLETE_TEMPORAL_INTERVALS",
+    "PREMISE_HAS_UNRESOLVED_CONDITION",
+    "MISSING_OR_UNPARSEABLE_DATES",
+})
+
+
+def _is_evidence_gap_missing_entry(entry) -> bool:
+    if isinstance(entry, str) and entry.strip():
+        return True
+    if not isinstance(entry, dict):
+        return False
+    role = entry.get('role')
+    if role == 'pending_formal_obligations':
+        obs = entry.get('obligations')
+        if not obs:
+            return False
+        for ob in obs:
+            if not isinstance(ob, dict):
+                return False
+            reasons = [str(r) for r in (ob.get('reasons') or ()) if str(r).strip()]
+            if not reasons or not (set(reasons) <= _EVIDENCE_GAP_OBLIGATION_REASONS):
+                return False
+        return True
+    if role == 'formal_obligation':
+        desc = str(entry.get('description') or '').strip()
+        reasons = [r.strip() for r in desc.split(';') if r.strip()]
+        return bool(reasons) and set(reasons) <= _EVIDENCE_GAP_OBLIGATION_REASONS
+    if role in {'derivation', 'unexecuted_model_assertion'}:
+        return False
+    return bool(entry.get('description'))
+
+
 def proof_verdict(row):
     """Separate an open evidence obligation from a failure to construct a proof."""
     status = row['derivation_status']
     if status != 'valid':
         if status == 'incomplete':
             missing = row['missing_premises']
-            if missing and all(isinstance(m, str) and m.strip() or
-                               isinstance(m, dict) and m.get('role') not in {
-                                   'derivation', 'unexecuted_model_assertion', 'pending_formal_obligations',
-                                   'formal_obligation'} and m.get('description') for m in missing):
+            if missing and all(_is_evidence_gap_missing_entry(m) for m in missing):
                 return 'undetermined'
         return 'unverified'
     if row.get('requested_kind') and row['formal_comparison']=='not_evaluated':

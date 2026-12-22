@@ -99,6 +99,24 @@ def _norm_conditions(items: Any) -> list[dict[str, Any]]:
     return [dict(c) if isinstance(c, Mapping) else {'condition': str(c).strip()} for c in (items or ()) if isinstance(c, Mapping) or (isinstance(c, str) and c.strip())]
 
 
+def _collect_expr_ops(expr: Any) -> tuple[str, ...]:
+    """Collect sorted unique primitive operator names present in a proposed expression AST."""
+    ops: set[str] = set()
+    def _walk(node: Any) -> None:
+        if isinstance(node, Mapping):
+            op_name = node.get('op')
+            if isinstance(op_name, str) and op_name:
+                ops.add(op_name)
+            for arg in (node.get('args') or ()):
+                _walk(arg)
+            if isinstance(node.get('let'), Mapping):
+                for val in node['let'].values():
+                    _walk(val)
+                _walk(node.get('in'))
+    _walk(expr)
+    return tuple(sorted(ops))
+
+
 def _signature(node, predicate):
     return (node.subject, predicate, canonical(node.scope), canonical(node.conditions))
 
@@ -529,9 +547,11 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             grade='E'
         grades[cid]=weakest([grade,*[grades[p] for p in pids],*[grades[c['fact_id']] for c in checks]])
         ob=VerificationObligation(f'{sid}::{spec.family}',spec.family,description=f'Check {spec.name}',parameters=params)
+        expr_ops = _collect_expr_ops(proposed[op].expression) if (op in proposed and proposed[op].expression is not None) else ()
         graph_steps.append(InferenceStep(sid,tuple(pids),cid,spec.name,rule_id=st.get('rule_id'),
                                          rule_version=st.get('rule_version'),parameters=params,obligations=(ob,),
-                                         assumptions=nodes[cid].assumptions,rule_sources=tuple(refs)))
+                                         assumptions=nodes[cid].assumptions,rule_sources=tuple(refs),
+                                         expression_ops=expr_ops))
         row['verified_steps'].append(dict(step_id=sid,operation=spec.name,operation_version=spec.version,premises=pids,rule_sources=refs,applicability=checks,
                                           conclusion_id=cid,recomputed_value=out.value,recomputed_unit=out.unit,
                                           details=out.details,output={**output,'revision':sem[cid]},grade=grades[cid],

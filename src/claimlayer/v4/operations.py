@@ -779,8 +779,36 @@ def _exec_mul(
     out_unit: str | None = None
     res = rational(1)
     if len(non_rate_dim_entries) > 1:
-        return OperationOutput(ok=False, error_code="UNDECLARED_COMPOUND_UNIT", error_kind="formal_error",
-                               details={"dimensions": dims})
+        from .quantities import dim_signature, mul_signatures, resolve_signature_unit
+        sigs = [dim_signature(u, reg) for _, u in pairs]
+        combined = mul_signatures(sigs)
+        resolved = resolve_signature_unit(combined, reg, allow_dynamic=False)
+        if resolved is None:
+            return OperationOutput(ok=False, error_code="UNDECLARED_COMPOUND_UNIT", error_kind="formal_error",
+                                   details={"dimensions": dims})
+        # Preserve legacy exact factor=1 requirement on same-dimension products (e.g. ft * in != ft^2).
+        raw_prod = rational(1)
+        for raw_v, _ in pairs:
+            assert raw_v is not None
+            raw_prod = rational(raw_prod * raw_v)
+        out_unit, scale_fac = resolved
+        if scale_fac != 1 and not any(
+            d is not None and (d in ("count", "multiplier", "score_points") or reg.is_rate_or_ratio_dimension(d))
+            for d in dims
+        ):
+            # Allow exact cancellation of distinct dimensions with differing scales (e.g. min * EUR/hour -> EUR)
+            # while still rejecting unscaled same-dimension products (e.g. ft * in -> length^2).
+            raw_dim_set = {d for d in dims if d is not None}
+            if len(raw_dim_set) == 1:
+                return OperationOutput(ok=False, error_code="UNDECLARED_COMPOUND_UNIT", error_kind="formal_error",
+                                       details={"dimensions": dims})
+        res = rational(raw_prod * scale_fac)
+        return OperationOutput(
+            ok=True,
+            value=res,
+            unit=out_unit,
+            details={"computed_exact": str(res), "dimensions": dims},
+        )
     if len(non_rate_dim_entries) == 1:
         _, _, single_u = non_rate_dim_entries[0]
         assert single_u is not None
@@ -844,8 +872,19 @@ def _exec_div(
         res = n_val / d_val
         return OperationOutput(ok=True, value=res, unit=reg.lookup(n_unit).name, details={"computed_exact": str(res)})
     if ddim is not None:
-        return OperationOutput(ok=False, error_code="UNDECLARED_COMPOUND_UNIT", error_kind="formal_error",
-                               details={"dimensions": [ndim, ddim]})
+        from .quantities import dim_signature, div_signatures, resolve_signature_unit
+        n_sig = dim_signature(n_unit, reg)
+        d_sig = dim_signature(d_unit, reg)
+        q_sig = div_signatures(n_sig, d_sig)
+        resolved = resolve_signature_unit(
+            q_sig, reg, preferred=parameters.get("target_unit"), allow_dynamic=False
+        )
+        if resolved is None:
+            return OperationOutput(ok=False, error_code="UNDECLARED_COMPOUND_UNIT", error_kind="formal_error",
+                                   details={"dimensions": [ndim, ddim]})
+        out_unit, scale_fac = resolved
+        res = rational((n_val / d_val) * scale_fac)
+        return OperationOutput(ok=True, value=res, unit=out_unit, details={"computed_exact": str(res)})
     res = n_val / d_val
     return OperationOutput(ok=True, value=res, unit=None, details={"computed_exact": str(res)})
 

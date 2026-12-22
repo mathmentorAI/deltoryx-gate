@@ -278,6 +278,22 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
             disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
         else:
             disposition='ESCALATE';escalation_category='insufficient_evidence';reasons.append('INSUFFICIENT_EVIDENCE_IN_CORPUS')
+            for g in goals:
+                for mp in (g.get('missing_premises') or ()):
+                    if not isinstance(mp, Mapping):
+                        continue
+                    if mp.get('role') == 'pending_formal_obligations':
+                        for ob in (mp.get('obligations') or ()):
+                            if isinstance(ob, Mapping):
+                                for code in (ob.get('reasons') or ()):
+                                    cs = str(code)
+                                    if cs and cs not in reasons:
+                                        reasons.append(cs)
+                    elif mp.get('role') == 'formal_obligation':
+                        for code in str(mp.get('description') or '').split(';'):
+                            cs = code.strip()
+                            if cs and cs not in reasons:
+                                reasons.append(cs)
     elif vp['derivation_status']!='valid':
         disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
     elif vp.get('unmet_inputs') and state and state['response_kind'] in ('answer','question'):

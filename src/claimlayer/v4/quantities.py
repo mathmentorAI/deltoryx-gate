@@ -1,8 +1,36 @@
 """Registry-scoped exact comparisons and evidence for measurement availability."""
+from __future__ import annotations
+from collections import Counter
+from dataclasses import dataclass
 from decimal import InvalidOperation
 from fractions import Fraction
 
 from .precision import display, rational
+
+
+_UNITLESS_DIMS = ('multiplier', 'score_points', 'count')
+_SCALED_UNITLESS_DIMS = ('ratio', 'multiplier', 'score_points', 'count')
+
+
+@dataclass(frozen=True)
+class DimSignature:
+    """Canonical dimensional signature with exact rational scale factor to atomic base units.
+
+    `exponents` is a sorted tuple of `(dimension, exponent)` pairs with non-zero exponents.
+    Empty `exponents` denotes a dimensionless quantity (e.g. scalar, count, multiplier, or ratio).
+    """
+
+    exponents: tuple[tuple[str, int], ...]
+    factor: Fraction
+    unit_hint: str | None = None
+
+    @property
+    def is_dimensionless(self) -> bool:
+        return not self.exponents
+
+    @property
+    def is_linear(self) -> bool:
+        return len(self.exponents) == 1 and self.exponents[0][1] == 1
 
 
 def _reg_factor(unit, registry):
@@ -228,39 +256,177 @@ def _exact_product_index(registry) -> dict[tuple[tuple[tuple[str, int], ...], Fr
     return index
 
 
+def dim_signature(unit_name: str | DimSignature | None, registry) -> DimSignature:
+    """Return the canonical `DimSignature` for a unit name, existing signature, or None."""
+    if isinstance(unit_name, DimSignature):
+        return unit_name
+    if not unit_name:
+        return DimSignature((), rational(1), None)
+    if registry is None:
+        raise ValueError(f'Cannot resolve unit {unit_name!r} without a unit registry')
+    if unit_name == '__compound__':
+        raise ValueError('Unresolved compound unit')
+    u = registry.lookup(unit_name)
+    if u.dimension == 'ratio':
+        return DimSignature((), rational(_reg_factor(u, registry) / rational(100)), None)
+    if u.dimension in _UNITLESS_DIMS:
+        return DimSignature((), _reg_factor(u, registry), u.name)
+    sig, fac = product_signature(u.name, registry)
+    return DimSignature(sig, fac, u.name)
+
+
+def mul_signatures(sigs) -> DimSignature:
+    """Multiply canonical `DimSignature` objects, summing exponents and multiplying exact factors."""
+    powers: Counter[str] = Counter()
+    factor = rational(1)
+    non_dim_hints: list[str] = []
+    dimless_hints: list[str] = []
+    for s in sigs:
+        powers.update(dict(s.exponents))
+        factor = rational(factor * s.factor)
+        if s.exponents:
+            if s.unit_hint:
+                non_dim_hints.append(s.unit_hint)
+        elif s.unit_hint:
+            dimless_hints.append(s.unit_hint)
+    exps = tuple(sorted((k, v) for k, v in powers.items() if v))
+    hint = None
+    if exps and len(non_dim_hints) == 1:
+        hint = non_dim_hints[0]
+    elif not exps and not non_dim_hints and len(dimless_hints) == 1:
+        hint = dimless_hints[0]
+    return DimSignature(exps, factor, hint)
+
+
+def div_signatures(num: DimSignature, den: DimSignature) -> DimSignature:
+    """Divide two canonical `DimSignature` objects, subtracting exponents and dividing exact factors."""
+    powers: Counter[str] = Counter(dict(num.exponents))
+    powers.subtract(dict(den.exponents))
+    factor = rational(num.factor / den.factor)
+    exps = tuple(sorted((k, v) for k, v in powers.items() if v))
+    hint = num.unit_hint if (den.is_dimensionless and exps) else None
+    return DimSignature(exps, factor, hint)
+
+
+def _format_canonical_sig_expr(exps: tuple[tuple[str, int], ...], registry) -> str | None:
+    try:
+        num_terms = [
+            registry.base(d) if e == 1 else f'{registry.base(d)}^{e}'
+            for d, e in exps if e > 0
+        ]
+        den_terms = [
+            registry.base(d) if e == -1 else f'{registry.base(d)}^{-e}'
+            for d, e in exps if e < 0
+        ]
+    except ValueError:
+        return None
+    num_str = '*'.join(num_terms) if num_terms else '1'
+    if not den_terms:
+        return num_str if num_terms else None
+    den_str = den_terms[0] if len(den_terms) == 1 else '(' + '*'.join(den_terms) + ')'
+    return f'{num_str}/{den_str}'
+
+
+def resolve_signature_unit(
+    sig: DimSignature,
+    registry,
+    *,
+    preferred: str | None = None,
+    allow_dynamic: bool = True,
+) -> tuple[str | None, Fraction] | None:
+    """Resolve a `DimSignature` to `(unit_name_or_None, scale_factor)` if uniquely representable.
+
+    Returns `None` when the compound signature has no declared or (when `allow_dynamic=True`)
+    compositional unit representation, allowing callers to retain `sig` for further cancellation.
+    """
+    if registry is None:
+        return (None, sig.factor) if sig.is_dimensionless else None
+    if sig.is_dimensionless:
+        if preferred is not None and preferred != 'inherit':
+            try:
+                pref_u = registry.lookup(preferred)
+            except (ValueError, LookupError):
+                pref_u = None
+            if pref_u is not None and (is_dimensionless_unit(pref_u.name, registry) or pref_u.dimension == 'ratio'):
+                pref_sig = dim_signature(pref_u.name, registry)
+                return pref_u.name, rational(sig.factor / pref_sig.factor)
+        return None, sig.factor
+    if preferred is not None and preferred != 'inherit':
+        try:
+            pref_u = registry.lookup(preferred)
+            pref_sig = dim_signature(pref_u.name, registry)
+        except (ValueError, LookupError, InvalidOperation):
+            pref_u = None
+            pref_sig = None
+        if pref_u is not None and pref_sig is not None and pref_sig.exponents == sig.exponents:
+            return pref_u.name, rational(sig.factor / pref_sig.factor)
+    matched = _exact_product_index(registry).get((sig.exponents, sig.factor))
+    if matched is not None:
+        return matched, rational(1)
+    if sig.is_linear:
+        dim = sig.exponents[0][0]
+        if sig.unit_hint:
+            try:
+                h_u = registry.lookup(sig.unit_hint)
+            except (ValueError, LookupError):
+                h_u = None
+            if h_u is not None and h_u.dimension == dim:
+                return h_u.name, rational(sig.factor / _reg_factor(h_u, registry))
+        try:
+            b_name = registry.base(dim)
+            b_u = registry.lookup(b_name)
+        except (ValueError, LookupError):
+            b_u = None
+        if b_u is not None:
+            return b_u.name, rational(sig.factor / _reg_factor(b_u, registry))
+    if allow_dynamic and getattr(registry, 'compositional', False):
+        expr = _format_canonical_sig_expr(sig.exponents, registry)
+        if expr is not None:
+            u_comp = registry.resolve_optional(expr)
+            if u_comp is not None:
+                comp_sig = dim_signature(u_comp.name, registry)
+                if comp_sig.exponents == sig.exponents:
+                    return u_comp.name, rational(sig.factor / comp_sig.factor)
+    return None
+
+
 def resolve_exact_product_unit(unit_names, registry) -> str | None:
-    """Resolve an unscaled product of concrete registered units to a unique matching unit."""
+    """Resolve an unscaled product of concrete registered units (including dimensionless units) to a unique match."""
     if registry is None or len(unit_names) < 2:
         return None
-    from collections import Counter
-    powers, factor = Counter(), rational(1)
+    sigs: list[DimSignature] = []
     for name in unit_names:
         if not name or name == '__compound__':
             return None
         try:
             u_obj = registry.lookup(name)
-            if u_obj.dimension in ('ratio', 'multiplier', 'score_points', 'count'):
+            if u_obj.dimension == 'ratio':
                 return None
-            sig, u_fac = product_signature(u_obj.name, registry)
+            sigs.append(dim_signature(u_obj.name, registry))
         except (LookupError, ValueError, InvalidOperation):
             return None
-        if not sig:
-            return None
-        powers.update(dict(sig))
-        factor = rational(factor * u_fac)
-    canon = tuple(sorted((k, v) for k, v in powers.items() if v))
-    if not canon:
-        return None
-    matched = _exact_product_index(registry).get((canon, factor))
+    combined = mul_signatures(sigs)
+    if combined.is_dimensionless:
+        return combined.unit_hint if combined.unit_hint and combined.factor == dim_signature(combined.unit_hint, registry).factor else None
+    matched = _exact_product_index(registry).get((combined.exponents, combined.factor))
     if matched is not None:
         return matched
+    if combined.is_linear and combined.unit_hint:
+        try:
+            h_u = registry.lookup(combined.unit_hint)
+            if h_u.dimension == combined.exponents[0][0] and combined.factor == _reg_factor(h_u, registry):
+                return h_u.name
+        except (LookupError, ValueError, InvalidOperation):
+            pass
     if getattr(registry, 'compositional', False):
-        expr = '*'.join(f'({n})' if ('/' in n or '*' in n) else n for n in unit_names)
-        u_comp = registry.resolve_optional(expr)
-        if u_comp is not None:
-            if u_comp.dimension.startswith('dim:') and _reg_factor(u_comp, registry) == 1:
-                return registry.base(u_comp.dimension)
-            return u_comp.name
+        non_dim_names = [n for n in unit_names if not is_dimensionless_unit(n, registry)]
+        if len(non_dim_names) >= 2:
+            expr = '*'.join(f'({n})' if ('/' in n or '*' in n) else n for n in non_dim_names)
+            u_comp = registry.resolve_optional(expr)
+            if u_comp is not None:
+                if u_comp.dimension.startswith('dim:') and _reg_factor(u_comp, registry) == 1:
+                    return registry.base(u_comp.dimension)
+                return u_comp.name
     return None
 
 

@@ -496,7 +496,10 @@ def _find_matching_clauses_for_value(
 
             equivalent = [
                 (src, mag) for mag, base, _, src, _ in typed_details
-                if unit_registry.lookup(base).dimension == target_dim
+                if (
+                    unit_registry.lookup(base).dimension == target_dim
+                    or (src != "__compound__" and unit_registry.lookup(src).dimension == target_dim)
+                )
                 and base_quantities_equivalent(
                     abs(mag), target_base_val, raw_target_dec=abs_target,
                     target_unit_factor=Decimal(u_obj.factor), same_unit=(src == u_obj.name),
@@ -568,6 +571,45 @@ def _find_matching_clauses_for_value(
                             provenance.append("inferred")
                         matched_clauses.append(cl)
                         continue
+                # General compositional rate check: e.g. '50 EUR per seat' / '50 EUR/seat' or '25 mg per dose'
+                if getattr(unit_registry, "compositional", False) and "/" in u_obj.name:
+                    num_part, den_part = u_obj.name.split("/", 1)
+                    num_u = unit_registry.resolve_optional(num_part.strip())
+                    den_raw = den_part.strip()
+                    if num_u is not None and den_raw and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,23}", den_raw):
+                        den_stem = den_raw[:-1] if (len(den_raw) >= 4 and den_raw.endswith("s") and not den_raw.endswith(("ss", "us", "is"))) else den_raw
+                        den_pat = re.compile(
+                            r"(?:\bper\s+|/\s*)" + re.escape(den_stem) + r"s?(?![A-Za-z0-9_])",
+                            re.IGNORECASE,
+                        )
+                        num_fac_frac = unit_registry.exact_factor(num_u) if hasattr(unit_registry, "exact_factor") else None
+                        num_fac = (
+                            Decimal(num_fac_frac.numerator) / Decimal(num_fac_frac.denominator)
+                            if num_fac_frac is not None else Decimal(num_u.factor)
+                        )
+                        num_target_base = abs_target * num_fac
+                        comp_rate_eq = [
+                            (src, mag, span_idx) for mag, base, span_idx, src, _ in typed_details
+                            if unit_registry.lookup(base).dimension == num_u.dimension
+                            and base_quantities_equivalent(
+                                abs(mag), num_target_base, raw_target_dec=abs_target,
+                                target_unit_factor=num_fac, same_unit=(src == num_u.name),
+                            )
+                            and den_pat.match(cl[span_idx[1]:].lstrip())
+                        ]
+                        if comp_rate_eq:
+                            comp_ok = [
+                                src for src, mag, _ in comp_rate_eq
+                                if mag == 0 or (mag < 0) == (num_dec < 0)
+                                or (mag > 0 and num_dec < 0 and _negative_direction(direction))
+                            ]
+                            if not comp_ok:
+                                sign_mismatch_seen = True
+                                continue
+                            if provenance is not None:
+                                provenance.append("explicit" if num_u.name in comp_ok else "converted")
+                            matched_clauses.append(cl)
+                            continue
                 unit_mismatch_seen = True
                 if bound and all(unit_registry.lookup(src).dimension.startswith("opaque:") for _, _, _, src, _ in bound):
                     opaque_unit_mismatch_seen = True

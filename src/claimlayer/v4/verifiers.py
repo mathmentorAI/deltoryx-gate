@@ -395,21 +395,57 @@ class ArithmeticVerifier:
                 )
         elif op in {"mul", "prod", "rate_spread_impact", "annual_interest_diff", "interest_impact", "coupon_impact"}:
             expected_base = Decimal(1)
-            non_rate_dim_operands = [d for d in dims if d is not None and not registry.is_rate_or_ratio_dimension(d)]
+            non_rate_dim_operands = [
+                d for d in dims
+                if d is not None
+                and not registry.is_rate_or_ratio_dimension(d)
+                and d not in {"count", "multiplier", "score_points"}
+            ]
             if len(non_rate_dim_operands) == 1:
                 expected_dim = non_rate_dim_operands[0]
-                # Multiply single dimensional quantity (base-scaled) by unitless scalars or rate/spread factors.
+                # Multiply single dimensional quantity (base-scaled) by unitless scalars, counts, or rate/spread factors.
                 for (raw_v, raw_u), dim in zip(pairs, dims):
                     assert raw_v is not None
                     if registry.is_rate_or_ratio_dimension(dim) and raw_u:
                         factor_u = registry.rate_factor_to_unitless(raw_u)
                         assert factor_u is not None
                         expected_base *= raw_v * factor_u
+                    elif dim in {"count", "multiplier", "score_points"}:
+                        expected_base *= raw_v
                     elif dim is not None:
                         conv_v, _, _ = _convert_to_base_decimal(raw_v, raw_u, registry)
                         expected_base *= conv_v
                     else:
                         expected_base *= raw_v
+            elif len(non_rate_dim_operands) > 1:
+                from .quantities import dim_signature, mul_signatures, resolve_signature_unit
+                from .precision import rational as _rat
+                sigs = [dim_signature(raw_u, registry) for _, raw_u in pairs]
+                combined = mul_signatures(sigs)
+                resolved_prod = resolve_signature_unit(combined, registry, allow_dynamic=False)
+                if resolved_prod is not None:
+                    out_u_name, scale_fac = resolved_prod
+                    raw_prod = Decimal(1)
+                    for raw_v, _ in pairs:
+                        assert raw_v is not None
+                        raw_prod *= raw_v
+                    scaled = raw_prod * (Decimal(scale_fac.numerator) / Decimal(scale_fac.denominator))
+                    if out_u_name is not None:
+                        out_u_obj = registry.lookup(out_u_name)
+                        expected_dim = out_u_obj.dimension
+                        expected_base = scaled * Decimal(out_u_obj.factor)
+                    else:
+                        expected_dim = None
+                        expected_base = scaled
+                else:
+                    for (raw_v, raw_u), dim in zip(pairs, dims):
+                        assert raw_v is not None
+                        if registry.is_rate_or_ratio_dimension(dim) and raw_u:
+                            factor_u = registry.rate_factor_to_unitless(raw_u)
+                            assert factor_u is not None
+                            expected_base *= raw_v * factor_u
+                        else:
+                            expected_base *= raw_v
             elif not any(d is not None for d in dims):
                 for raw_v, _ in pairs:
                     assert raw_v is not None
@@ -458,9 +494,25 @@ class ArithmeticVerifier:
                     if u_obj.dimension == "ratio":
                         # To express fraction in UnitRegistry 'ratio' base (percent), scale by 100
                         expected_base = expected_base * Decimal(100)
-            elif dims[0] is not None and dims[1] is None:
+            elif dims[0] is not None and (dims[1] is None or dims[1] in {"count", "multiplier", "score_points"}):
                 expected_base = converted_vals[0] / den_raw
                 expected_dim = dims[0]
+            elif dims[0] is not None and dims[1] is not None:
+                from .quantities import dim_signature, div_signatures, resolve_signature_unit
+                q_sig = div_signatures(dim_signature(num_u, registry), dim_signature(den_u, registry))
+                resolved_q = resolve_signature_unit(q_sig, registry, preferred=conc_unit, allow_dynamic=False)
+                if resolved_q is not None:
+                    out_u_name, scale_fac = resolved_q
+                    scaled = (num_raw / den_raw) * (Decimal(scale_fac.numerator) / Decimal(scale_fac.denominator))
+                    if out_u_name is not None:
+                        out_u_obj = registry.lookup(out_u_name)
+                        expected_dim = out_u_obj.dimension
+                        expected_base = scaled * Decimal(out_u_obj.factor)
+                    else:
+                        expected_dim = None
+                        expected_base = scaled
+                else:
+                    expected_base = num_raw / den_raw
             else:
                 expected_base = num_raw / den_raw
         elif op in {"pct", "percentage_of"}:
@@ -1821,6 +1873,21 @@ class AggregationVerifier:
 
     def verify(self, obligation: VerificationObligation, context: VerifierContext) -> VerifierResult:
         params = {**context.step.parameters, **obligation.parameters}
+        if (
+            params.get("mandatory_check") == "aggregation_completeness"
+            and context.step.expression_ops
+            and any(eo not in {"add"} for eo in context.step.expression_ops)
+        ):
+            return VerifierResult(
+                obligation_id=obligation.obligation_id,
+                step_id=context.step.step_id,
+                family=self.family,
+                status="not_applicable",
+                guarantee_kind=self.guarantee_kind,
+                reasons=("NOT_A_POPULATION_AGGREGATION",),
+                verifier_id=self.verifier_id,
+                verifier_version=self.version,
+            )
         op = str(params.get("aggregation_op") or params.get("op") or context.step.operation).lower().strip()
         if op == "aggregation":
             op = str(params.get("sub_op", "sum")).lower().strip()

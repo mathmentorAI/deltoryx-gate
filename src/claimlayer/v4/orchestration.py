@@ -455,10 +455,33 @@ class ClaimVerifier:
                     verification=VerificationReceipt.create(vp,producer=verification.producer,
                                                             parents=[bundle,task,premises,plan])
                 if needs_repair and not _repair_feedback(issues):
-                    issues.append(problem('UNRESOLVED_PROOF_OBLIGATION','A proof obligation is still open',
+                    open_obs = [g['missing_premises'] for g in vp['goals']]
+                    ob_summaries = []
+                    for mp_list in open_obs:
+                        for mp in (mp_list or ()):
+                            if not isinstance(mp, dict):
+                                continue
+                            if mp.get('role') == 'pending_formal_obligations':
+                                for ob in (mp.get('obligations') or ()):
+                                    if isinstance(ob, dict):
+                                        oid = ob.get('obligation_id') or ob.get('family') or 'obligation'
+                                        rs = ', '.join(str(r) for r in (ob.get('reasons') or ()))
+                                        ob_summaries.append(f"{oid} ({ob.get('family')}): {rs}" if rs else f"{oid} ({ob.get('family')})")
+                    detail_msg = (
+                        f"Open proof obligation(s): {'; '.join(ob_summaries)}"
+                        if ob_summaries
+                        else 'A proof obligation is still open'
+                    )
+                    req_change = (
+                        f"Resolve or document the open obligation(s): {'; '.join(ob_summaries)}. "
+                        "If source completeness or evidence is missing, name it explicitly in missing_premises."
+                        if ob_summaries
+                        else 'Supply an executable derivation or name the missing source evidence explicitly.'
+                    )
+                    issues.append(problem('UNRESOLVED_PROOF_OBLIGATION',detail_msg,
                         stage='verification',detected_by='orchestration',repair_owner='planning',
-                        open_obligations=[g['missing_premises'] for g in vp['goals']],
-                        required_change='Supply an executable derivation or name the missing source evidence explicitly.'))
+                        open_obligations=open_obs,
+                        required_change=req_change))
                 if needs_repair:
                     fingerprint=canonical([(i.get('code'),i.get('field'),i.get('step_id'),i.get('claim_id'))
                                            for i in _repair_feedback(issues)])

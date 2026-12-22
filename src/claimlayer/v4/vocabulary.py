@@ -593,6 +593,22 @@ class UnitRegistry:
                     out_terms.append(pname if local_exp == 1 else f'{pname}^{local_exp}')
                     continue
                 base_res = self._resolve_atom_base(atom_tok)
+                if (
+                    base_res is None
+                    and sign == -1
+                    and len(slash_parts) >= 2
+                    and self._compositional
+                    and self._source_texts
+                    and atom_tok.isalpha()
+                    and len(atom_tok) >= 2
+                ):
+                    opaque_den = self._lookup_source_opaque_unit(atom_tok)
+                    if opaque_den is not None:
+                        self._dynamic_units.setdefault(label_key(opaque_den.name), opaque_den)
+                        self._exact_factors.setdefault(opaque_den.name, Fraction(1))
+                        powers[opaque_den.dimension] += sign * local_exp
+                        out_terms.append(opaque_den.name if local_exp == 1 else f'{opaque_den.name}^{local_exp}')
+                        continue
                 if base_res is None:
                     return None
                 comp_name, comp_fac = base_res
@@ -669,6 +685,7 @@ class UnitRegistry:
         canon = clean.replace('µ', 'u').replace('μ', 'u')
         if canon.casefold() in _OPAQUE_STOPWORDS:
             return None
+        norm_sources = [s.replace('µ', 'u').replace('μ', 'u') for s in self._source_texts]
         esc = re.escape(canon)
         num_bound_pat = re.compile(
             r'(?<![0-9.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?\s*' + esc + r'(?![A-Za-z0-9_])'
@@ -676,14 +693,44 @@ class UnitRegistry:
         decl_pat = re.compile(
             r'(?:\b(?:in|units?\s+(?:of|is|are))\s+' + esc + r'(?![A-Za-z0-9_])|\(\s*' + esc + r'\s*\))'
         )
-        if not any(
-            num_bound_pat.search(norm_src) or decl_pat.search(norm_src)
-            for norm_src in (s.replace('µ', 'u').replace('μ', 'u') for s in self._source_texts)
-        ):
-            return None
-        dim = f'opaque:{label_key(canon)}'
-        self._dynamic_bases.setdefault(dim, canon)
-        return Unit(clean, dim, '1')
+        if any(num_bound_pat.search(norm_src) or decl_pat.search(norm_src) for norm_src in norm_sources):
+            dim = f'opaque:{label_key(canon)}'
+            if (
+                canon.isalpha()
+                and len(canon) >= 4
+                and canon.endswith('s')
+                and not canon.endswith(('ss', 'us', 'is'))
+            ):
+                stem = canon[:-1]
+                stem_esc = re.escape(stem)
+                if any(
+                    re.search(r'(?:\bper\s+' + stem_esc + r'|/\s*' + stem_esc + r')(?![A-Za-z0-9_])', ns, re.IGNORECASE)
+                    for ns in norm_sources
+                ):
+                    dim = f'opaque:{label_key(stem)}'
+            self._dynamic_bases.setdefault(dim, canon)
+            return Unit(clean, dim, '1')
+        # Minimal regular singular/plural + explicit 'per <unit>' / '/<unit>' anchoring for source nouns
+        if canon.isalpha() and len(canon) >= 2 and not canon.endswith(('ss', 'us', 'is')):
+            stem = canon[:-1] if (len(canon) >= 4 and canon.endswith('s')) else canon
+            stem_esc = re.escape(stem)
+            plural_num_pat = re.compile(
+                r'(?<![0-9.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?\s*' + stem_esc + r's?(?![A-Za-z0-9_])',
+                re.IGNORECASE,
+            )
+            per_pat = re.compile(
+                r'(?:\bper\s+' + stem_esc + r's?|/\s*' + stem_esc + r's?)(?![A-Za-z0-9_])',
+                re.IGNORECASE,
+            )
+            if any(plural_num_pat.search(ns) or per_pat.search(ns) for ns in norm_sources):
+                # Avoid matching when the exact surface word is only a common non-unit token unless
+                # paired with a number or 'per' rate phrase AND it doesn't collide with an existing registered unit.
+                if label_key(stem) in self._labels:
+                    return None
+                dim = f'opaque:{label_key(stem)}'
+                self._dynamic_bases.setdefault(dim, stem)
+                return Unit(clean, dim, '1')
+        return None
 
     def resolve_optional(self, label: str | None) -> Unit | None:
         if not isinstance(label, str) or not label.strip():

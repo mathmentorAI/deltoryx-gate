@@ -16,7 +16,22 @@ from .branch_proof import NEGATED, _unit_scale_factor, branch_dependencies, redu
 from .proof_search import expression_dependencies
 from .semantic_identity import guard_signature
 from .operations import resolve_affine_conversion
-from .quantities import scale, cited_ratio, cited_ratios, additive_scales, product_scale, quantity_key, is_dimensionless_unit, resolve_exact_product_unit, resolve_exact_quotient_unit
+from .quantities import (
+    DimSignature,
+    additive_scales,
+    cited_ratio,
+    cited_ratios,
+    dim_signature,
+    div_signatures,
+    is_dimensionless_unit,
+    mul_signatures,
+    product_scale,
+    quantity_key,
+    resolve_exact_product_unit,
+    resolve_exact_quotient_unit,
+    resolve_signature_unit,
+    scale,
+)
 
 
 def constant(n):
@@ -201,7 +216,25 @@ def normalize(node, env, registry, domain, output_unit=None):
     pairs = [normalize(x,env,registry,domain) for x in node['args']]
     polys, units = zip(*pairs)
     if op in ('add','sub','neg'):
-        if len(set(units))!=1 or (op!='neg' and output_unit and output_unit!=units[0]):
+        if op != 'neg' and any(isinstance(u, DimSignature) for u in units):
+            sigs = [dim_signature(u, registry) for u in units]
+            if len({s.exponents for s in sigs}) != 1:
+                raise ValueError('Incompatible compound additive dimensions')
+            base_sig = sigs[0]
+            resolved_base = resolve_signature_unit(
+                base_sig, registry, preferred=output_unit,
+                allow_dynamic=getattr(registry, 'compositional', False),
+            )
+            if resolved_base is not None:
+                target_u, _ = resolved_base
+                target_sig = dim_signature(target_u, registry) if target_u is not None else DimSignature((), rational(1))
+                polys = [times(poly, constant(rational(s.factor / target_sig.factor))) for poly, s in zip(polys, sigs, strict=True)]
+                units = (target_u,)
+            else:
+                raise ValueError('Unresolved additive units')
+        elif len(set(units))!=1 or (op!='neg' and output_unit and output_unit!=units[0]):
+            if any(isinstance(u, DimSignature) for u in units):
+                return times(constant(-1), polys[-1]), units[0]
             target, factors = additive_scales(units,registry,output_unit)
             polys = [times(poly,constant(f)) for poly,f in zip(polys,factors,strict=True)]
             units = (target,)
@@ -215,34 +248,59 @@ def normalize(node, env, registry, domain, output_unit=None):
         if len(pairs)==2 and (units[1] or 'const' not in node['args'][1]):
             raise ValueError('Rounding precision must be constant')
         places = node['args'][1]['const'] if len(pairs)==2 else 0
-        return variable(digest(['round_half_up',terms(polys[0]),units[0],places])),units[0]
+        return variable(digest(['round_half_up',terms(polys[0]),'__compound__' if isinstance(units[0], DimSignature) else units[0],places])),units[0]
     if op=='mul':
         typed = [u for u in units if u]
-        if len(typed) == 1:
+        if not typed:
+            return reduce(times,polys), None
+        if len(typed) == 1 and not isinstance(typed[0], DimSignature):
             return reduce(times,polys), typed[0]
-        if len(typed) > 1 and '__compound__' not in typed and registry is not None:
-            exact_u = resolve_exact_product_unit(typed, registry)
-            if exact_u is not None:
-                return reduce(times,polys), exact_u
-        return reduce(times,polys), ('__compound__' if typed else None)
+        if '__compound__' not in typed and registry is not None:
+            sigs = [dim_signature(u, registry) for u in units]
+            combined = mul_signatures(sigs)
+            if combined.is_dimensionless:
+                return times(reduce(times, polys), constant(combined.factor)), None
+            resolved_u = resolve_signature_unit(
+                combined, registry,
+                allow_dynamic=getattr(registry, 'compositional', False),
+            )
+            if resolved_u is not None:
+                out_u, scale_fac = resolved_u
+                return times(reduce(times, polys), constant(scale_fac)), out_u
+            return reduce(times, polys), combined
+        return reduce(times,polys), '__compound__'
     if op=='div':
         a,b = units
         value = times(polys[0],inverse(polys[1],domain))
         if not b:
             return value,a
-        if not a or '__compound__' in units:
+        if '__compound__' in units:
             return value,'__compound__'
-        dim_a = registry.lookup(a).dimension
-        dim_b = registry.lookup(b).dimension
-        if dim_a == dim_b:
-            return times(value,constant(scale(a,b,registry))),None
-        if getattr(registry, 'compositional', False):
-            q_u = resolve_exact_quotient_unit(a, b, registry)
-            if q_u is not None:
-                return value, q_u
+        if registry is not None:
+            if a and b and not isinstance(a, DimSignature) and not isinstance(b, DimSignature):
+                dim_a = registry.lookup(a).dimension
+                dim_b = registry.lookup(b).dimension
+                if dim_a == dim_b:
+                    return times(value,constant(scale(a,b,registry))),None
+            q_sig = div_signatures(dim_signature(a, registry), dim_signature(b, registry))
+            if q_sig.is_dimensionless:
+                return times(value, constant(q_sig.factor)), None
+            resolved_u = resolve_signature_unit(
+                q_sig, registry,
+                allow_dynamic=getattr(registry, 'compositional', False),
+            )
+            if resolved_u is not None:
+                out_u, scale_fac = resolved_u
+                return times(value, constant(scale_fac)), out_u
+            return value, q_sig
         return value,'__compound__'
     if op in ('sqrt','ln','log10','exp','pow'):
-        if any(u is not None and not is_dimensionless_unit(u, registry) for u in units):
+        if any(
+            u is not None
+            and not (isinstance(u, DimSignature) and u.is_dimensionless)
+            and (isinstance(u, DimSignature) or not is_dimensionless_unit(u, registry))
+            for u in units
+        ):
             raise ValueError('Dimensional operand in nonlinear primitive')
         if op=='sqrt':
             return variable(digest(['pow',terms(polys[0]),terms(constant(Fraction(1,2)))])),None
@@ -270,6 +328,8 @@ def normalize(node, env, registry, domain, output_unit=None):
 
 
 def _norm_unit(u, registry):
+    if isinstance(u, DimSignature):
+        return None if u.is_dimensionless else '__compound__'
     if u is None or is_dimensionless_unit(u, registry):
         return None
     return registry.lookup(u).name if registry else u
@@ -518,6 +578,13 @@ def signature(goal, facts, plan, registry):
             value, inferred = normalize(selected,inputs,registry,local_domain,preferred)
             can_product_scale = (
                 inferred == '__compound__'
+                or isinstance(inferred, DimSignature)
+                or (
+                    unit is not None
+                    and inferred is None
+                    and registry.lookup(unit).dimension == 'ratio'
+                    and expr.get('op') in ('mul', 'div')
+                )
                 or (
                     unit is not None
                     and inferred is not None
@@ -612,6 +679,12 @@ def signature(goal, facts, plan, registry):
                                 canon_op in ('mul', 'div')
                                 and (
                                     inferred == '__compound__'
+                                    or isinstance(inferred, DimSignature)
+                                    or (
+                                        unit is not None
+                                        and inferred is None
+                                        and registry.lookup(unit).dimension == 'ratio'
+                                    )
                                     or (
                                         unit is not None
                                         and inferred is not None

@@ -447,6 +447,7 @@ class InferenceStep:
     critical: bool = True
     parameters: dict[str, Any] = field(default_factory=dict)
     rule_sources: tuple[str, ...] = ()
+    expression_ops: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.step_id, str) or not self.step_id.strip():
@@ -459,6 +460,7 @@ class InferenceStep:
         prem_tuple = tuple(str(p) for p in self.premises)
         assump_tuple = tuple(str(a) for a in (self.assumptions or ()))
         rule_tuple = tuple(str(r) for r in (self.rule_sources or ()))
+        expr_ops_tuple = tuple(str(op) for op in (self.expression_ops or ()))
         clean_params = dict(self.parameters or {})
         canonical(clean_params)
 
@@ -486,6 +488,7 @@ class InferenceStep:
         object.__setattr__(self, "critical", bool(self.critical))
         object.__setattr__(self, "parameters", clean_params)
         object.__setattr__(self, "rule_sources", rule_tuple)
+        object.__setattr__(self, "expression_ops", expr_ops_tuple)
 
     def canonical_payload(self) -> dict[str, Any]:
         payload = {
@@ -502,6 +505,8 @@ class InferenceStep:
         }
         if self.rule_sources:
             payload["rule_sources"] = list(self.rule_sources)
+        if self.expression_ops:
+            payload["expression_ops"] = list(self.expression_ops)
         return payload
 
     def step_digest(self) -> str:
@@ -526,6 +531,7 @@ class InferenceStep:
             critical=bool(data.get("critical", True)),
             parameters=dict(data.get("parameters") or {}),
             rule_sources=tuple(data.get("rule_sources") or ()),
+            expression_ops=tuple(data.get("expression_ops") or ()),
         )
 
 
@@ -833,6 +839,16 @@ _AGGREGATION_OPS = frozenset({
     "min",
     "max",
 })
+_NON_AGG_SCALAR_OPS = frozenset({
+    "mul", "multiply", "prod", "div", "divide", "ratio",
+    "sub", "subtract", "diff", "pct", "percentage_of",
+    "linear_combination", "unit_conversion", "round",
+    "rate_spread_impact", "annual_interest_diff", "interest_impact", "coupon_impact",
+})
+_NON_ADDITIVE_EXPR_OPS = frozenset({
+    "mul", "div", "sub", "neg", "pow", "sqrt", "ln", "log10", "exp",
+    "if", "eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not", "min", "max",
+})
 _AGE_DURATION_TEXT_RE = re.compile(
     r"\b(how old|age|edad|cu[aá]ntos a[nñ]os|a[nñ]os tiene|tiene.*\d+\s*a[nñ]os|"
     r"born|naci[oó]|birthday|cumplea[nñ]os|duration|duraci[oó]n|cu[aá]nto tiempo)\b",
@@ -955,7 +971,11 @@ def infer_conclusion_semantic_domain(
             or has_temporal_pred
             or has_temporal_params
             or (has_date_premises and (has_duration_unit or has_temporal_question))
-            or (has_temporal_question and (isinstance(conc.value, (int, float)) or isinstance(conc.value, Mapping) or has_date_premises))
+            or (
+                has_temporal_question
+                and not conc_has_non_temporal_unit
+                and (isinstance(conc.value, (int, float)) or isinstance(conc.value, Mapping) or has_date_premises)
+            )
         )
     )
 
@@ -972,7 +992,7 @@ def infer_conclusion_semantic_domain(
     )
     is_quantity = bool(has_quantity_units or has_quantity_spec or has_rounding_params)
 
-    # Aggregation discovery (inspect conclusion's incoming steps & context, never unrelated upstream ops)
+    # Aggregation discovery: distinguish genuine population aggregations from scalar equations
     is_comparison_conc = any(
         label_key(st.operation).replace(" ", "_") in {"lt", "le", "gt", "ge", "eq", "ne", "between"}
         for st in inc_steps
@@ -983,8 +1003,33 @@ def infer_conclusion_semantic_domain(
         or "population_complete" in st.parameters
         for st in inc_steps
     )
+    has_non_agg_scalar_step = any(
+        label_key(st.operation).replace(" ", "_") in _NON_AGG_SCALAR_OPS
+        or any(eo in _NON_ADDITIVE_EXPR_OPS for eo in st.expression_ops)
+        for st in inc_steps
+    )
+    has_pure_additive_step = any(
+        label_key(st.operation).replace(" ", "_") in {"add", "sum"}
+        or (bool(st.expression_ops) and set(st.expression_ops) <= {"add"})
+        for st in inc_steps
+    )
     direct_premises = [graph.claims[pid] for st in inc_steps for pid in st.premises if pid in graph.claims]
     has_event_premises = any(n.event_id is not None for n in direct_premises)
+    eff_reg = domain_profile.effective_unit_registry() if (domain_profile is not None and hasattr(domain_profile, "effective_unit_registry")) else None
+    premises_dimensionally_homogeneous = False
+    if len(direct_premises) >= 2 and all(
+        not isinstance(n.value, bool) and isinstance(n.value, (int, float))
+        for n in direct_premises
+    ):
+        from .quantities import dim_signature
+        try:
+            if eff_reg is not None:
+                dim_keys = {dim_signature(n.unit, eff_reg).exponents for n in direct_premises}
+            else:
+                dim_keys = {n.unit for n in direct_premises}
+            premises_dimensionally_homogeneous = len(dim_keys) == 1
+        except (ValueError, LookupError):
+            premises_dimensionally_homogeneous = False
     has_agg_pred = conc_pred_key in _AGGREGATION_PREDICATES or "total" in conc_pred_key or "subtotal" in conc_pred_key
     has_nl_agg_context = bool(
         (q_text or c_text)
@@ -995,8 +1040,16 @@ def infer_conclusion_semantic_domain(
         and not (is_age_or_duration and not has_agg_op and not has_event_premises)
         and (
             has_agg_op
-            or (has_nl_agg_context and (len(anc_nodes) >= 2 or has_agg_pred))
-            or (has_agg_pred and (len(direct_premises) >= 3 or has_event_premises))
+            or has_event_premises
+            or (
+                has_pure_additive_step
+                and not has_non_agg_scalar_step
+                and premises_dimensionally_homogeneous
+                and (
+                    (has_agg_pred and len(direct_premises) >= 3)
+                    or (has_nl_agg_context and (len(anc_nodes) >= 2 or has_agg_pred))
+                )
+            )
         )
     )
 

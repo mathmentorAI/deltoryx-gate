@@ -22,11 +22,16 @@ from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 import math
 from .quantities import (
+    DimSignature,
     additive_scales,
+    dim_signature,
+    div_signatures,
     is_dimensionless_unit,
+    mul_signatures,
     product_scale,
     resolve_exact_product_unit,
     resolve_exact_quotient_unit,
+    resolve_signature_unit,
 )
 from .precision import rational, display, node_value, round_half_up
 import re
@@ -334,30 +339,67 @@ def evaluate_expression(
         units_list = [p[1] for p in pairs]
 
         if op in ("eq", "ne", "lt", "le", "gt", "ge"):
-            both_dimensionless = (
-                unit_registry is not None
-                and is_dimensionless_unit(units_list[0], unit_registry)
-                and is_dimensionless_unit(units_list[1], unit_registry)
-            )
-            ph_vs_unitless = (
-                unit_registry is not None
-                and ((units_list[0] is None) != (units_list[1] is None))
-                and any(
-                    u is not None
-                    and _lookup_unit_opt(u, unit_registry) is not None
-                    and _lookup_unit_opt(u, unit_registry).dimension == "acidity_ph"
-                    for u in units_list
+            u0_raw, u1_raw = units_list[0], units_list[1]
+            if isinstance(u0_raw, DimSignature) or isinstance(u1_raw, DimSignature):
+                if unit_registry is None:
+                    raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {op} cannot compare compound units without registry")
+                s0 = dim_signature(u0_raw, unit_registry)
+                s1 = dim_signature(u1_raw, unit_registry)
+                if s0.exponents != s1.exponents:
+                    raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: incompatible compound units in '{op}'")
+                vals[0] = rational(_num(vals[0]) * s0.factor)
+                vals[1] = rational(_num(vals[1]) * s1.factor)
+                units_list = [None, None]
+            else:
+                both_dimensionless = (
+                    unit_registry is not None
+                    and is_dimensionless_unit(u0_raw, unit_registry)
+                    and is_dimensionless_unit(u1_raw, unit_registry)
                 )
-            )
-            if ((units_list[0] is None) != (units_list[1] is None)) and not (both_dimensionless or ph_vs_unitless):
-                raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {op} operands {args!r} have units {units_list!r}"[:700])
+                ph_vs_unitless = (
+                    unit_registry is not None
+                    and ((u0_raw is None) != (u1_raw is None))
+                    and any(
+                        u is not None
+                        and _lookup_unit_opt(u, unit_registry) is not None
+                        and _lookup_unit_opt(u, unit_registry).dimension == "acidity_ph"
+                        for u in units_list
+                    )
+                )
+                if ((u0_raw is None) != (u1_raw is None)) and not (both_dimensionless or ph_vs_unitless):
+                    raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {op} operands {args!r} have units {units_list!r}"[:700])
         if op in ("add", "sub", "min", "max"):
-            out_u: str | None = None
+            out_u: str | DimSignature | None = None
             if "__compound__" in units_list:
                 raise ExpressionError(
                     f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: cannot apply '{op}' to unresolved compound units {units_list!r}"[:700]
                 )
-            if unit_registry is not None:
+            if any(isinstance(u, DimSignature) for u in units_list):
+                if unit_registry is None:
+                    raise ExpressionError(
+                        f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: cannot apply '{op}' to compound units without registry"
+                    )
+                sigs = [dim_signature(u, unit_registry) for u in units_list]
+                exp_set = {s.exponents for s in sigs}
+                if len(exp_set) != 1:
+                    raise ExpressionError(
+                        f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: incompatible compound dimensions in '{op}'"[:700]
+                    )
+                preferred = output_unit if node is expr and output_unit != 'inherit' else None
+                base_sig = sigs[0]
+                resolved_base = resolve_signature_unit(
+                    base_sig, unit_registry, preferred=preferred,
+                    allow_dynamic=getattr(unit_registry, "compositional", False),
+                )
+                if resolved_base is not None:
+                    out_u, base_scale = resolved_base
+                    target_sig = dim_signature(out_u, unit_registry) if out_u is not None else DimSignature((), rational(1))
+                    vals = [rational(_num(v) * rational(s.factor / target_sig.factor)) for v, s in zip(vals, sigs, strict=True)]
+                else:
+                    raise ExpressionError(
+                        f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: cannot apply '{op}' to unresolved compound units {units_list!r}"[:700]
+                    )
+            elif unit_registry is not None:
                 resolved = [_lookup_unit_opt(u, unit_registry) for u in units_list if u is not None]
                 if resolved:
                     if all(is_dimensionless_unit(u, unit_registry) for u in units_list):
@@ -402,7 +444,7 @@ def evaluate_expression(
             chosen = (min if op=="min" else max)(numbers)
             if decisions is not None:
                 decisions.append(dict(node=digest(node),operation=op,selected=numbers.index(chosen),
-                                      operands=list(map(str,numbers)),unit=out_u))
+                                      operands=list(map(str,numbers)),unit=out_u if not isinstance(out_u, DimSignature) else "__compound__"))
             return chosen, out_u
 
         if op == "mul":
@@ -410,13 +452,24 @@ def evaluate_expression(
             for v in vals:
                 r = rational(r * _num(v))
             typed = [u for u in units_list if u is not None]
-            if len(typed) == 1:
+            if not typed:
+                return r, None
+            if len(typed) == 1 and not isinstance(typed[0], DimSignature):
                 return r, typed[0]
-            if len(typed) > 1 and "__compound__" not in typed and unit_registry is not None:
-                exact_u = resolve_exact_product_unit(typed, unit_registry)
-                if exact_u is not None:
-                    return r, exact_u
-            return r, ("__compound__" if typed else None)
+            if "__compound__" not in typed and unit_registry is not None:
+                sigs = [dim_signature(u, unit_registry) for u in units_list]
+                combined = mul_signatures(sigs)
+                if combined.is_dimensionless:
+                    return rational(r * combined.factor), None
+                resolved_u = resolve_signature_unit(
+                    combined, unit_registry,
+                    allow_dynamic=getattr(unit_registry, "compositional", False),
+                )
+                if resolved_u is not None:
+                    out_u, scale_fac = resolved_u
+                    return rational(r * scale_fac), out_u
+                return r, combined
+            return r, "__compound__"
 
         if op == "div":
             d = _num(vals[1])
@@ -425,18 +478,44 @@ def evaluate_expression(
             if "__compound__" in units_list:
                 return _num(vals[0]) / d, "__compound__"
             if unit_registry is not None and units_list[0] is not None and units_list[1] is not None:
-                u0 = _lookup_unit_opt(units_list[0], unit_registry)
-                u1 = _lookup_unit_opt(units_list[1], unit_registry)
-                assert u0 is not None and u1 is not None
-                if u0.dimension == u1.dimension:
-                    num_b = _num(vals[0]) * rational(unit_registry.exact_factor(u0))
-                    den_b = d * rational(unit_registry.exact_factor(u1))
-                    return num_b / den_b, None
-                if getattr(unit_registry, "compositional", False):
-                    q_u = resolve_exact_quotient_unit(u0.name, u1.name, unit_registry)
-                    if q_u is not None:
-                        return _num(vals[0]) / d, q_u
-            return _num(vals[0]) / d, units_list[0] if units_list[1] is None else "__compound__"
+                if not isinstance(units_list[0], DimSignature) and not isinstance(units_list[1], DimSignature):
+                    u0 = _lookup_unit_opt(units_list[0], unit_registry)
+                    u1 = _lookup_unit_opt(units_list[1], unit_registry)
+                    assert u0 is not None and u1 is not None
+                    if u0.dimension == u1.dimension:
+                        num_b = _num(vals[0]) * rational(unit_registry.exact_factor(u0))
+                        den_b = d * rational(unit_registry.exact_factor(u1))
+                        return num_b / den_b, None
+                q_sig = div_signatures(
+                    dim_signature(units_list[0], unit_registry),
+                    dim_signature(units_list[1], unit_registry),
+                )
+                if q_sig.is_dimensionless:
+                    return rational((_num(vals[0]) / d) * q_sig.factor), None
+                resolved_u = resolve_signature_unit(
+                    q_sig, unit_registry,
+                    allow_dynamic=getattr(unit_registry, "compositional", False),
+                )
+                if resolved_u is not None:
+                    out_u, scale_fac = resolved_u
+                    return rational((_num(vals[0]) / d) * scale_fac), out_u
+                return _num(vals[0]) / d, q_sig
+            if units_list[1] is None:
+                return _num(vals[0]) / d, units_list[0]
+            if unit_registry is not None:
+                q_sig = div_signatures(
+                    dim_signature(units_list[0], unit_registry),
+                    dim_signature(units_list[1], unit_registry),
+                )
+                resolved_u = resolve_signature_unit(
+                    q_sig, unit_registry,
+                    allow_dynamic=getattr(unit_registry, "compositional", False),
+                )
+                if resolved_u is not None:
+                    out_u, scale_fac = resolved_u
+                    return rational((_num(vals[0]) / d) * scale_fac), out_u
+                return _num(vals[0]) / d, q_sig
+            return _num(vals[0]) / d, "__compound__"
 
         if op == "neg":
             return -_num(vals[0]), units_list[0]
@@ -502,7 +581,12 @@ def evaluate_expression(
         if op == "ceil":
             return math.ceil(_num(vals[0])), units_list[0]
         if op in ("sqrt", "ln", "log10", "exp", "pow"):
-            if any(u is not None and not is_dimensionless_unit(u, unit_registry) for u in units_list):
+            if any(
+                u is not None
+                and not (isinstance(u, DimSignature) and u.is_dimensionless)
+                and (isinstance(u, DimSignature) or not is_dimensionless_unit(u, unit_registry))
+                for u in units_list
+            ):
                 raise ExpressionError(
                     f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {op} requires dimensionless operands"
                 )
@@ -569,6 +653,8 @@ def evaluate_expression(
         raise ExpressionError(f"primitive not allowed: {op!r}")
 
     result, result_unit = ev(expr, env, dict(units_env or {}))
+    if isinstance(result_unit, DimSignature):
+        result_unit = "__compound__"
     value = result if exact else _out(result)
     return (value, result_unit) if return_unit else value
 
@@ -907,6 +993,13 @@ def _make_executor(op: ProposedOperation):
         product_factor = None
         can_product_scale = (
             compound
+            or (
+                unit is not None
+                and unit != "inherit"
+                and inferred is None
+                and reg.lookup(unit).dimension == "ratio"
+                and op.expression.get("op") in ("mul", "div")
+            )
             or (
                 unit is not None
                 and inferred is not None

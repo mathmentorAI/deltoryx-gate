@@ -694,24 +694,52 @@ To evaluate `gate-layers-planner-51` across a second completely disjoint 20-calc
 
 ---
 
-## 9. Interactive MCP Live Evaluation (`MedCalc-Bench-Verified`, Blocks 01–22, 440 Cases)
+## 8. Interactive MCP Live Evaluation (`MedCalc-Bench-Verified`, Blocks 01–22, 440 Cases)
 
 Interactive live LLM evaluation of **Deltoryx Gate 4.0.0** via the local stdio MCP server (`integrations/mcp/server.py`, `gate-layers-planner-51`, `unit_profile="auto"`, `max_retries=2`, `structured_output=true`, `enforce_capacity=true`) across **22 stratified 20-case blocks (`440` cases)** of `MedCalc-Bench-Verified` (dataset SHA-256 `9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d`). Each case ran in a fresh isolated subagent session with blinded inputs (no ground truth or reference limits supplied). Raw clinical notes, evaluation scripts, and per-case JSON receipts remain local outside Git, so third parties cannot rerun these exact sessions from this repository alone.
 
-> **Disclosure on `block_06` (re-evaluated after engine/MCP fixes):** Three initially escalated cases in `block_06` (`verified_778`, `verified_980`, `verified_140`) were inspected to diagnose general engine/MCP defects (default compositional units, full-sentence citation guidance, and `null`/conditional hints) and then re-run (`18/20` initial -> `20/20` after fixes). Accordingly, `block_06` is reported separately from the **420 strictly unseen cases** in `block_01`–`block_05` and `block_07`–`block_22`.
+> **Disclosure on `block_06` (re-evaluated after engine/MCP fixes):** Three initially escalated cases in `block_06` (`verified_778`, `verified_980`, `verified_140`) were inspected to diagnose general engine/MCP defects (default compositional units, full-sentence citation guidance, and `null`/conditional hints) and then re-run after each fix: `17/20` initially on `cab161f` (3 escalations), then `18/20` (`653209b`), `19/20` (`9971f6f`) and `20/20` (`88d79bf`). Accordingly, `block_06` is reported separately from the **420 held-out cases not used for engine tuning** in `block_01`–`block_05` and `block_07`–`block_22`. Operational restarts among those 420 cases are disclosed below.
 
 ### Summary by Host and Planner Model
 
-| Host / Planner Model | Blocks | Total Cases | Unseen Cases | Benchmark `PASS` (All) | `INFORM` Accuracy | `ESCALATE` | Benchmark `FAIL` (`INFORM`) | Avg Rounds / Case |
+| Host / Planner Model | Blocks | Total Cases | Held-out Cases | Benchmark `PASS` (All) | `INFORM` Accuracy | `ESCALATE` | Benchmark `FAIL` (`INFORM`) | Avg Rounds / Case |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Antigravity / `flash`** *(excluding `block_06`)* | `block_01`–`05`, `07`–`13`, `15`–`17`, `20`, `22` | `340` | `340` | `308 / 340` (`90.6%`) | `308 / 325` (`94.8%`) | `15` (`11` epistemic, `4` formal) | `17` (`13` Grade `E`, `4` Grade `C`) | `2.39` |
 | **Antigravity / `flash`** *(`block_06`, re-run after fixes)* | `block_06` | `20` | `0` *(3 dev cases)* | `20 / 20` (`100.0%`) | `20 / 20` (`100.0%`) | `0` | `0` | `2.90` |
 | **Codex / `gpt-6-luna` (`low`)** | `block_14` | `20` | `20` | `10 / 20` (`50.0%`) | `10 / 11` (`90.9%`) | `9` (`7` formal, `2` incomplete plan) | `1` (Grade `C` unitless coeff.) | `3.25` |
 | **Codex / `gpt-6.2-sol` (`medium`)** | `block_18` | `20` | `20` | `12 / 20` (`60.0%`) | `12 / 16` (`75.0%`) | `4` (`3` formal, `1` epistemic) | `4` (`3` Grade `E`, `1` Grade `C`) | `2.65` |
 | **Codex / `gpt-6.2-sol` (`high`)** | `block_19`, `block_21` | `40` | `40` | `36 / 40` (`90.0%`) | `36 / 36` (`100.0%`) | `4` | `0` | `2.45` |
-| **Total (Blocks 01–22)** | **`22` blocks** | **`440`** | **`420` unseen** | **`386 / 440` (`87.7%`)** | **`386 / 408` (`94.6%`)** | **`32`** | **`22`** | **`2.45`** |
+| **Total (Blocks 01–22)** | **`22` blocks** | **`440`** | **`420` held-out** | **`386 / 440` (`87.7%`)** | **`386 / 408` (`94.6%`)** | **`32`** | **`22`** | **`2.45`** |
+
+### Engine Revisions
+
+Commit IDs `cab161f`, `653209b`, `9971f6f` and `88d79bf` are internal revisions made before this repository's public history. The three engine fixes contained in `88d79bf` were ported to this repository in `f8ba362`; `bf3b1d4` (`block_22`) contains that same engine code.
+
+| Engine revision | Blocks | Cases |
+| :--- | :--- | :---: |
+| `cab161f` | `block_01`–`block_05` | `100` |
+| Mixed (`17` × `cab161f`, `1` × `653209b`, `1` × `9971f6f`, `1` × `88d79bf`) | `block_06` | `20` |
+| `88d79bf` | `block_07`–`block_21` | `300` |
+| `bf3b1d4` | `block_22` | `20` |
+
+Held-out `antigravity/flash` results by engine revision (`340` cases, excluding `block_06`):
+
+| Engine revision | Benchmark `PASS` | `INFORM` Accuracy | `ESCALATE` |
+| :--- | :---: | :---: | :---: |
+| `cab161f` | `96 / 100` (`96.0%`) | `96 / 98` (`98.0%`) | `2` |
+| `88d79bf` | `195 / 220` (`88.6%`) | `195 / 207` (`94.2%`) | `13` |
+| `bf3b1d4` | `17 / 20` (`85.0%`) | `17 / 20` (`85.0%`) | `0` |
+
+Each revision ran on different cases, so these differences do not measure the effect of the engine changes.
+
+### Restarts and Re-runs Among Held-out Cases
+
+- **`block_02`:** `verified_20` was re-run with the complete protocol after the MCP input limit was raised from `24000` to `64000` characters; the first attempt had received a truncated protocol.
+- **`block_14`:** five sessions were restarted before scoring: altered source text (`435`, `1010`, `226`), a read issue before verification (`125`) and a mistyped request ID (`109`).
+- **`block_22`:** a first attempt stopped at `8/20` on a provider quota limit (HTTP `429`). The full block was then run on `bf3b1d4` without inspecting reference answers.
+- Individual calls were also retried after HTTP `429` responses, for example `verified_458` in `block_07`.
 
 ### Key Observations (Failures and Escalations Included)
-- **Model sensitivity vs. Gate protection:** Under the same Deltoryx Gate kernel and MCP configuration, overall benchmark pass rate varied strongly with the planner model (`50.0%` on `gpt-6-luna low`, `60.0%` on `gpt-6.2-sol medium`, `90.0%` on `gpt-6.2-sol high`, and `90.6%` on unseen `antigravity/flash`), while `INFORM` accuracy remained high (`90.9%`–`100.0%` across models except `75.0%` on `block_18`) because Gate withheld `32` incomplete or formally defective plans via `ESCALATE`.
+- **Model sensitivity vs. Gate protection:** Overall benchmark pass rate varied strongly with the planner model (`50.0%` on `gpt-6-luna low`, `60.0%` on `gpt-6.2-sol medium`, `90.0%` on `gpt-6.2-sol high`, and `90.6%` on held-out `antigravity/flash`). Cases differ between models, and `flash` also ran on three engine revisions (see above), so these rates are not a controlled model comparison. `INFORM` accuracy remained high (`90.9%`–`100.0%` across models except `75.0%` on `block_18`) because Gate withheld `32` incomplete or formally defective plans via `ESCALATE`.
 - **Remaining `INFORM` misses (`22 / 440`):** `16` occurred on clinical judgment/interpretation premises that Gate explicitly downgraded to **Grade `E`** (indicating reliance on unverified model interpretation), and `6` occurred in **Grade `C`** when the planner omitted a protocol branch (e.g., dialysis clamping in MELD Na), subtracted a weight-loss value in BSA, or left a conversion coefficient dimensionless — confirming that Gate verifies arithmetic and dimensional consistency of the submitted formula rather than certifying semantic completeness against natural-language rubrics.
 - **Executed Gate derivations:** Across the 440 audited receipts, no independent arithmetic or verification discrepancy was identified in the expressions executed by Deltoryx Gate. Full per-case logs (IDs, dispositions, grades, and outcomes, without clinical notes or reference answers) are tracked in [projects/medcalc-bench-verified/README.md](../projects/medcalc-bench-verified/README.md) and [projects/medcalc-bench-verified/results/results.jsonl](../projects/medcalc-bench-verified/results/results.jsonl).

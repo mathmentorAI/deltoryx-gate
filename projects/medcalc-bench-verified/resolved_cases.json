@@ -2,6 +2,7 @@
   "benchmark": "MedCalc-Bench-Verified",
   "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
   "total_benchmark_rows": 1100,
+  "scope": "Historical baseline only: 176 rows resolved before the Deltoryx Gate MCP blocks, plus the Batch 7 MCP pilot. Row counts below refer to that baseline. Current progress is in blocks/index.json and results/results.jsonl.",
   "resolved_rows_count": 176,
   "remaining_rows_count": 924,
   "generated_at_utc": "2026-12-23T17:11:57.018727+00:00",

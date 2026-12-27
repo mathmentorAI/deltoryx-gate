@@ -1,8 +1,8 @@
 # MedCalc-Bench-Verified — Casos resueltos con Deltoryx Gate
 
 - **Benchmark:** MedCalc-Bench-Verified (`1,100` filas, `55` calculadoras clínicas, SHA-256 `9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d`)
-- **Casos únicos resueltos:** `576 / 1,100` (`52.4%`)
-- **Casos pendientes:** `524` en `27` bloques
+- **Casos únicos resueltos:** `616 / 1,100` (`56.0%`)
+- **Casos pendientes:** `484` en `25` bloques (`block_23`–`block_47`)
 - **Resumen histórico (176 filas iniciales):** Arm A `37/176`, Arm B `83/176`, Arm C `127/176`
 
 > Por política del benchmark, este archivo solo registra identificadores de fila, calculadora y veredictos de Gate. No incluye notas clínicas, peticiones crudas, recibos ni respuestas de referencia.
@@ -20,7 +20,7 @@
 | `batch7_294` | `294` | Fibrosis-4 (FIB-4) Index for Liver Fibrosis | `codex` | `gpt-6.3-astra` | `batch7_294-be4962ac57db5b2c5d3aff0f6485f7a1` | `ESCALATE` | `review_required` | `undetermined` | `—` | `—` | 4 |
 | `batch7_315` | `315` | Centor Score (Modified/McIsaac) for Strep Pharyngitis | `codex` | `gpt-6.3-astra` | `batch7_315-b8c97b14602d30ae279ac8e9abf489aa` | `INFORM` | `refuted` | `contradicted` | `A` | `True` | 2 |
 
-## 2. Registro completo de los 176 casos únicos resueltos en MedCalc-Bench-Verified
+## 2. Registro histórico de los 176 casos resueltos antes de Deltoryx Gate MCP
 
 | Fila | Caso | Calculadora | Último run | Prompt | Arm A | Arm B | Arm C | Estado Arm C | Grado |
 | :---: | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :--- | :---: |

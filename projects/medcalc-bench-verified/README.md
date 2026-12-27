@@ -15,7 +15,7 @@ Seguimiento centralizado del benchmark **MedCalc-Bench-Verified** (`1,100` casos
 | **Casos pendientes** | `484 / 1,100` (`44.0%`) |
 | **Bloques completados / pendientes** | `22` completados (`block_01`–`block_22`) · `25` pendientes (`block_23`–`block_47`) |
 
-### Resumen agregado de los 176 casos resueltos (última ejecución por fila)
+### Resumen agregado de los 176 casos históricos, previos a Deltoryx Gate MCP (última ejecución por fila)
 
 | Brazo | Aciertos | Tasa |
 | :--- | :---: | :---: |
@@ -52,7 +52,7 @@ Seguimiento centralizado del benchmark **MedCalc-Bench-Verified** (`1,100` casos
   - **Validación en vivo de `LIMIT=64000`:** `verified_253` (RCRI), `verified_658` (SIRS) y `verified_958` (SOFA) ejecutados con protocolos completos de 26–27k caracteres -> `3 / 3 PASS`
   - **Eficiencia:** `51` rondas de `deltoryx_plan` en total (`2.55` rondas/caso), `11` reparaciones en total (`13 / 20` casos en 0 reparaciones).
 - **`block_06` (20 casos, 20 calculadoras distintas incluyendo APACHE II, Wells DVT/PE, CHA2DS2-VASc, CURB-65, Caprini, Centor y CCI — Antigravity / `flash`, modo bajo consumo de tokens; *bloque con 3 casos usados para mejorar el motor y re-ejecutados tras el parche*):**
-  - **Resultado inicial / tras mejoras:** `18 / 20` inicial (`3` escalaciones inspeccionadas para diagnosticar y mejorar el motor/MCP: `verified_778` unidades por defecto, `verified_980` citas completas y `verified_140` prevalidación de `null` + `choose/cases`); tras re-ejecutar esos 3 casos con las mejoras, **`20 / 20` (`100.0%`)** — por ello `block_06` se separa explícitamente de los bloques inéditos (`block_01`–`block_05`, `block_07`–`block_21`).
+  - **Resultado inicial / tras mejoras:** `17 / 20` inicial sobre `cab161f` (`3` escalaciones: `verified_778`, `verified_980` y `verified_140`), inspeccionadas para diagnosticar y mejorar el motor/MCP (unidades por defecto, citas completas y prevalidación de `null` + `choose/cases`, respectivamente). Tras re-ejecutar cada caso con su mejora: `18 / 20` (`verified_778`, `653209b`), `19 / 20` (`9971f6f`) y **`20 / 20` (`100.0%`)** (`88d79bf`) — por ello `block_06` se separa explícitamente de los bloques inéditos (`block_01`–`block_05`, `block_07`–`block_22`).
   - **Eficiencia:** `58` rondas de `deltoryx_plan` en total (`2.90` rondas/caso), `18` reparaciones en total (`8 / 20` casos en 0 reparaciones).
 - **`block_07` (20 casos, 20 calculadoras distintas incluyendo Child-Pugh, Cockcroft-Gault, Framingham, FIB-4, FENa, GBS, HAS-BLED, HEART, MDRD y MELD Na — Antigravity / `flash`, snapshot `4d2bb1d-88d79bf`):**
   - **Precisión del sistema (`flash + Gate`) frente a límites oficiales:** **`16 / 20` (`80.0%`)** global — **`16 / 18` (`88.9%`)** en veredictos `INFORM`
@@ -216,22 +216,22 @@ Twenty independent sessions ran with up to five active at once. Each received th
 projects/medcalc-bench-verified/
 ├── README.md              # Este resumen y tablero de progreso
 ├── PROTOCOL.md            # Guía operativa para que cualquier IA tome un bloque y lo documente
-├── resolved_cases.md      # Tabla legible de los 176 casos resueltos + 8 ejecuciones MCP
-├── resolved_cases.json    # Registro estructurado de los 176 casos resueltos
+├── resolved_cases.md      # Tabla legible: 176 casos históricos, piloto Batch 7 y bloques MCP completados
+├── resolved_cases.json    # Solo la base histórica (176 casos previos a MCP + piloto Batch 7); no se actualiza
 ├── blocks/
-│   ├── index.json         # Índice maestro de los 47 bloques pendientes (estado y filas)
-│   ├── block_01.json      # 20 casos pendientes (estratificados por calculadora)
+│   ├── index.json         # Índice maestro de los 47 bloques (estado, filas y contadores)
+│   ├── block_01.json      # 20 casos (estratificados por calculadora) y su estado
 │   ├── ...
-│   └── block_47.json      # Últimos 4 casos pendientes
+│   └── block_47.json      # Últimos 4 casos
 └── results/
-    ├── results.jsonl      # Log append-only de resultados nuevos con Deltoryx Gate MCP
+    ├── results.jsonl      # Log append-only de resultados con Deltoryx Gate MCP (fuente de los contadores)
     └── schema.json        # Esquema JSON obligatorio para cada línea de results.jsonl
 ```
 
 ## Cómo tomar un bloque (para cualquier IA)
 
 1. Lee [PROTOCOL.md](PROTOCOL.md) antes de empezar.
-2. Abre [blocks/index.json](blocks/index.json) y elige un bloque con `"status": "pending"` (por ejemplo, `block_01`).
+2. Abre [blocks/index.json](blocks/index.json) y elige un bloque con `"status": "pending"`.
 3. Marca el bloque como `"in_progress"` (indicando host/modelo en `assigned_to`) en `blocks/index.json` y `blocks/block_XX.json`.
 4. Ejecuta los 20 casos del bloque con **Deltoryx Gate MCP** siguiendo el modo de bajo consumo de tokens (un subagente o sesión limpia por caso, modelo rápido/económico como planificador por defecto y reglas de unidades en la primera propuesta).
 5. Añade una línea por caso en [results/results.jsonl](results/results.jsonl) cumpliendo [results/schema.json](results/schema.json).
@@ -241,4 +241,5 @@ projects/medcalc-bench-verified/
 
 - Evaluación controlada por revisión en `MedCalc-Bench v1.2`: [docs/medcalc-bench-evaluation.md](../../docs/medcalc-bench-evaluation.md)
 - Documentación y modo ahorro de tokens de Deltoryx Gate MCP: [integrations/mcp/README.md](../../integrations/mcp/README.md)
+- Comprobación de los contadores: `python scripts/check_medcalc_tracker.py` (también se ejecuta en `tests/`)
 - Skill de ejecución por lotes en Antigravity: [skills/deltoryx-batch/SKILL.md](../../skills/deltoryx-batch/SKILL.md)

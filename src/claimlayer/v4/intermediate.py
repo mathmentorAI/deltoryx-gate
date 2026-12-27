@@ -69,8 +69,9 @@ def formula_tree(text, *, allow_quantity=False, allow_scalar=False, step_name=No
         root = ast.parse(text, mode='eval').body
     except SyntaxError as exc:
         detail = f' ({exc.msg})' if exc.msg else ''
+        if_hint = 'Do not use if(cond, a, b) (if is a keyword); use choose(cond, a, b) or cases(cond, a, b). ' if re.search(r'\bif\s*\(', text) else ''
         fail(
-            f'{prefix}Invalid formula syntax{detail}. '
+            f'{prefix}Invalid formula syntax{detail}. {if_hint}'
             'Use named inputs, arithmetic, qty(number,"unit"), and/or/not, '
             'or flat cases(cond1, val1, cond2, val2, ..., default) instead of deeply nested choose(...).'
         )

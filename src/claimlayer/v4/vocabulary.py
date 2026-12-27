@@ -983,9 +983,11 @@ PHYSICAL_UNITS = STANDARD_UNITS.extend([
 })
 
 # Named, explicit unit profiles. Callers select one by name; nothing mutates STANDARD_UNITS.
+SPANISH_PHYSICAL_UNITS = PHYSICAL_UNITS.with_aliases(SPANISH_UNIT_ALIASES)
+
 UNIT_PROFILES: dict[str, UnitRegistry] = {
     'standard': STANDARD_UNITS,
-    'es': SPANISH_UNITS,
+    'es': SPANISH_PHYSICAL_UNITS,
     'physical': PHYSICAL_UNITS,
 }
 

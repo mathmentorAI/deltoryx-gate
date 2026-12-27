@@ -697,6 +697,9 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                 extra=dict(step_id=c.step_id,obligation_id=c.obligation_id)
                 if isinstance(c.evidence,Mapping) and c.evidence:
                     extra['evidence']=dict(c.evidence)
+                if 'TRUNCATED_CLAUSE_CONTEXT' in c.reasons:
+                    extra['field']='evidence.quote'
+                    extra['required_change']='Expand evidence.quote for this premise to the full enclosing sentence in the source document (from sentence start to terminal punctuation) so no leading/trailing condition or negation is dropped.'
                 bad('FORMAL_OBLIGATION_REFUTED',';'.join(c.reasons),**extra)
             row['derivation_status']='invalid';return
         if unknown:

@@ -203,12 +203,16 @@ def detect_text_language(*texts: str) -> str:
     return "und"
 
 def resolve_unit_profile(unit_profile: str, claim: str, source_texts: Sequence[str]) -> tuple[str, UnitRegistry]:
-    """Map 'auto' | 'standard' | 'es' | 'physical' to a named registry from UNIT_PROFILES."""
+    """Map 'auto' | 'standard' | 'es' | 'physical' to a named registry from UNIT_PROFILES.
+
+    'auto' always enables compositional + source-grounded units ('physical', or 'es' with
+    Spanish aliases on top of the compositional physical registry).
+    """
     if unit_profile not in UNIT_PROFILE_CHOICES:
         raise ValueError(f"unit_profile must be one of {UNIT_PROFILE_CHOICES}, got {unit_profile!r}")
     name = unit_profile
     if name == "auto":
-        name = "es" if detect_text_language(claim, *source_texts) == "es" else "standard"
+        name = "es" if detect_text_language(claim, *source_texts) == "es" else "physical"
     return name, UNIT_PROFILES[name]
 
 def _resolve_derivation_profile(

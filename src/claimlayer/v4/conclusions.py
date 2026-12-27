@@ -117,6 +117,35 @@ def offer_conclusion(previous, context, verification, decision, registry, *, sup
     if bridges:
         certificate['selector_alignments'] = bridges
         certificate['grade'] = weakest([certificate['grade'],'E'])
+    if certificate['grade'] == 'E':
+        reasons = []
+        seen_keys = set()
+        for receipt in (previous.verification, verification):
+            g0 = (receipt.payload.get('goals') or [{}])[0]
+            for item in ((g0.get('reliability') or {}).get('grade_e_reasons') or ()):
+                key = canonical(item)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    reasons.append(item)
+        if any('corroboration' in d for p in paths for d in p['decisions']):
+            reasons.append({
+                'code': 'corroboration',
+                'review_priority': 'medium',
+                'concept': 'branch_corroboration',
+                'interpreted_value': True,
+                'document_id': None,
+                'quote': '',
+            })
+        if bridges:
+            reasons.append({
+                'code': 'selector_alignment',
+                'review_priority': 'medium',
+                'concept': 'selector_alignment',
+                'interpreted_value': len(bridges),
+                'document_id': None,
+                'quote': '',
+            })
+        certificate['grade_e_reasons'] = reasons
     return dict(certificate, digest=digest(certificate)), 'offered'
 
 

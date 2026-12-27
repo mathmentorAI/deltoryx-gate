@@ -1173,3 +1173,147 @@ def compute_reliability(
         "policy": policy.describe(),
         "pass_allowed_by_grade": grade_at_least(grade, policy.pass_min_grade),
     }
+
+
+# ---------------------------------------------------------------------------
+# Grade E structured reason classification (read-only over verified receipts)
+# ---------------------------------------------------------------------------
+
+GRADE_E_REASON_CODES: tuple[str, ...] = (
+    "unit_shared",
+    "unit_inferred",
+    "unit_converted",
+    "unit_explicit_interpreted",
+    "interpreted_number",
+    "interpreted_boolean",
+    "interpreted_category",
+    "selector_alignment",
+    "compound_unit_interpreted",
+    "source_equality_check",
+    "corroboration",
+    "undetermined",
+)
+
+
+def _classify_grade_e_premise(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
+    kind = str(record.get("kind") or "")
+    value = record.get("value")
+    unit = record.get("unit")
+    concept = str(record.get("concept") or record.get("predicate") or "")
+    up = record.get("unit_provenance")
+    u_origin = str(up.get("origin") or "") if isinstance(up, Mapping) else str(up or "")
+    checks = set(record.get("checks_passed") or ())
+    ev = record.get("evidence") if isinstance(record.get("evidence"), Mapping) else {}
+    quote = str(ev.get("quote") or "")
+    doc_id = ev.get("document_id")
+
+    code: str
+    priority: str
+    yes_no_basis: str | None = None
+
+    if kind == "literal":
+        if u_origin == "shared" or "shared_unit_span_bound" in checks:
+            code, priority = "unit_shared", "low"
+        elif u_origin == "inferred" or "unit_inferred" in checks:
+            code, priority = "unit_inferred", "medium"
+        else:
+            code, priority = "undetermined", "medium"
+    elif kind == "interpreted":
+        if isinstance(value, bool):
+            code, priority = "interpreted_boolean", "high"
+            yes_no_basis = "not_mentioned" if record.get("diff_presence") == "absent" else "undetermined"
+        elif isinstance(value, (int, float, Decimal)):
+            if u_origin == "inferred" or "unit_inferred" in checks:
+                code, priority = "unit_inferred", "medium"
+            elif u_origin == "converted" or "unit_converted" in checks:
+                code, priority = "unit_converted", "medium"
+            elif u_origin == "explicit" or "unit_explicit" in checks:
+                code = "unit_explicit_interpreted"
+                priority = "low" if "value_correspondence" in checks else "medium"
+            else:
+                code, priority = "interpreted_number", "medium"
+        elif isinstance(value, str):
+            code, priority = "interpreted_category", "high"
+        else:
+            code, priority = "undetermined", "medium"
+    else:
+        code, priority = "undetermined", "medium"
+
+    entry: dict[str, Any] = {
+        "premise_id": premise_id,
+        "code": code,
+        "review_priority": priority,
+        "concept": concept,
+        "interpreted_value": value,
+        "document_id": doc_id,
+        "quote": quote,
+    }
+    if unit is not None:
+        entry["interpreted_unit"] = unit
+    if yes_no_basis is not None:
+        entry["yes_no_basis"] = yes_no_basis
+    return entry
+
+
+def classify_grade_e_reasons(
+    *,
+    conclusion_id: str,
+    records: Mapping[str, Mapping[str, Any]],
+    verified_steps: Sequence[Mapping[str, Any]],
+    extra_reasons: Sequence[Mapping[str, Any]] = (),
+) -> list[dict[str, Any]]:
+    """Return structured reasons explaining why a Grade-E derivation fell to E.
+
+    Traverses only the ancestors of ``conclusion_id`` (premises, applicability
+    facts, and steps) and classifies each Grade-E dependency without altering
+    values, dispositions, or grades.
+    """
+    by_conc = {str(s["conclusion_id"]): s for s in verified_steps if s.get("conclusion_id") is not None}
+    seen_nodes: set[str] = set()
+    reasons: list[dict[str, Any]] = []
+
+    def visit(node_id: str) -> None:
+        if node_id in seen_nodes:
+            return
+        seen_nodes.add(node_id)
+        if node_id in records:
+            rec = records[node_id]
+            if rec.get("grade") == "E":
+                reasons.append(_classify_grade_e_premise(node_id, rec))
+            return
+        st = by_conc.get(node_id)
+        if st is None:
+            return
+        details = st.get("details") if isinstance(st.get("details"), Mapping) else {}
+        if details.get("unit_interpreted"):
+            reasons.append({
+                "step_id": str(st.get("step_id") or ""),
+                "code": "compound_unit_interpreted",
+                "review_priority": "medium",
+                "concept": str(st.get("operation") or ""),
+                "interpreted_value": st.get("recomputed_value"),
+                "interpreted_unit": st.get("recomputed_unit"),
+                "document_id": None,
+                "quote": "",
+            })
+        if st.get("operation") == "is_present" and details.get("source_equality") is True:
+            reasons.append({
+                "step_id": str(st.get("step_id") or ""),
+                "code": "source_equality_check",
+                "review_priority": "medium",
+                "concept": str(st.get("operation") or ""),
+                "interpreted_value": st.get("recomputed_value"),
+                "document_id": None,
+                "quote": "",
+            })
+        for pid in st.get("premises") or ():
+            visit(str(pid))
+        for chk in st.get("applicability") or ():
+            fid = chk.get("fact_id") if isinstance(chk, Mapping) else None
+            if fid is not None:
+                visit(str(fid))
+
+    visit(str(conclusion_id))
+    for item in extra_reasons:
+        reasons.append(dict(item))
+    return reasons

@@ -19,7 +19,7 @@ from .operations import DEFAULT_OPERATION_CATALOG, OperationCatalog
 from .justification import ClaimNode, InferenceStep, JustificationGraph, VerificationObligation
 from .evaluation import evaluate_response, VerificationBudget
 from .verifiers import DEFAULT_VERIFIER_REGISTRY, VerifierRegistry, VerifierResult
-from .reconstruction import parse_proposed_operations, proposed_operation_specs, step_grade, weakest
+from .reconstruction import classify_grade_e_reasons, parse_proposed_operations, proposed_operation_specs, step_grade, weakest
 from .confidence import compute_verification_confidence, goal_confidence_interval
 
 from .proof_search import backward_slice, proof_verdict
@@ -704,8 +704,13 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             row['derivation_status']='invalid';return
         if unknown:
             row['missing_premises'].extend(dict(role='formal_obligation',description=';'.join(c.reasons)) for c in unknown)
-    row['reliability']=dict(grade=grades[cid],meaning='Weakest execution/source dependency; not semantic correctness',
-                             semantic_mapping_responsibility='model')
+    reliability = dict(grade=grades[cid],meaning='Weakest execution/source dependency; not semantic correctness',
+                       semantic_mapping_responsibility='model')
+    if grades[cid] == 'E':
+        reliability['grade_e_reasons'] = classify_grade_e_reasons(
+            conclusion_id=cid, records=records, verified_steps=row['verified_steps'],
+        )
+    row['reliability'] = reliability
     if row['missing_premises']:
         row.update(derivation_status='incomplete',formal_comparison='undetermined');return
     if row.get('requested_kind') and goal['value'] is None:

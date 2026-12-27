@@ -105,6 +105,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     subject=str(raw.get('entity') or raw.get('subject') or '')
     predicate=str(raw.get('predicate') or '')
     value=raw.get('value');unit=raw.get('unit');fixed=False
+    reclassified_by_gate=None
     if kind=='diff_presence':
         defects,presence=verify_diff_presence(raw,doc.text,dmap,find_revision_pair(d.text for d in docs.values()))
         if defects:raise PremiseBindingError(defects)
@@ -121,12 +122,23 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
         fixed=premise_fidelity(value)=='literal'
     elif kind=='interpreted' and not isinstance(value,bool):
         # Changing the label to interpreted cannot bypass explicit registered source units.
-        gr=verify_premise_grounding({**raw,'quote':ref.quote,'revision':doc.revision,'_reference_start':ref.start+len(ref.quote)-len(ref.quote.lstrip())},docs,unit_registry=registry)
+        gr=verify_premise_grounding({**raw,'quote':ref.quote,'revision':doc.revision,'_reference_start':ref.start+len(ref.quote)-len(ref.quote.lstrip())},docs,unit_registry=registry,diff_files=(binding.get('files') if isinstance(binding,Mapping) else None))
         conflicts=[dict(code=d.code,message=d.message,detail=d.detail) for d in gr.defects
                    if d.code in ('EXPLICIT_UNIT_DROPPED','TRUNCATED_QUANTITY_REFERENCE')
                    or (d.code=='UNIT_MISMATCH_WITH_EVIDENCE' and not (d.detail or {}).get('opaque_source_unit'))]
         if conflicts:raise PremiseBindingError(conflicts)
-        if unit and gr.grounded:
+        if (
+            isinstance(value, (int, float, Decimal))
+            and gr.grounded
+            and 'unit_explicit' in gr.checks_passed
+            and premise_fidelity(gr.normalized_value) == 'literal'
+        ):
+            value,unit=gr.normalized_value,gr.normalized_unit
+            checks.extend(gr.checks_passed)
+            checks.append('reclassified_interpreted_as_literal')
+            fixed=True
+            reclassified_by_gate='interpreted_to_literal'
+        elif unit and gr.grounded:
             unit=gr.normalized_unit
             checks.extend(c for c in gr.checks_passed if c in ('unit_explicit','unit_converted','unit_inferred'))
     if not subject:
@@ -154,14 +166,18 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     if group is not None and (not isinstance(group,str) or not group.strip() or len(group)>128):
         raise ValueError('INVALID_MEASUREMENT_GROUP')
     identity = property_identity(raw) if kind in ('literal','interpreted') else {}
-    return dict(concept=identity.get('concept'),semantic_id=identity.get('semantic_id'),measurement_group=group,semantic_transformation=transformation, shared_unit_span=shared, value_provenance='interpreted' if not fixed else 'converted' if origin=='converted' else 'literal',
-                unit_provenance=origin,claim_id=pid,kind=kind,entity=subject,predicate=predicate,value=value,unit=unit,
-                polarity=raw.get('polarity',1),conditions=conditions,scope=scope,
-                revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=asdict(ref),
-                checks_passed=list(dict.fromkeys(checks)),value_fixed_by_source=fixed,
-                semantic_origin='source_procedure' if kind in ('quote','diff_presence') else 'model',
-                grade='A' if fixed and origin not in ('inferred','shared') else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
-                event=raw.get('event',''),direction=raw.get('direction'),anchor_reference=raw.get('anchor_reference'))
+    result = dict(concept=identity.get('concept'),semantic_id=identity.get('semantic_id'),measurement_group=group,semantic_transformation=transformation, shared_unit_span=shared, value_provenance='interpreted' if not fixed else 'converted' if origin=='converted' else 'literal',
+                  unit_provenance=origin,claim_id=pid,kind=kind,entity=subject,predicate=predicate,value=value,unit=unit,
+                  polarity=raw.get('polarity',1),conditions=conditions,scope=scope,
+                  revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=asdict(ref),
+                  checks_passed=list(dict.fromkeys(checks)),value_fixed_by_source=fixed,
+                  semantic_origin='source_procedure' if kind in ('quote','diff_presence') else 'model',
+                  grade='A' if fixed and origin not in ('inferred','shared') else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
+                  event=raw.get('event',''),direction=raw.get('direction'),anchor_reference=raw.get('anchor_reference'))
+    if reclassified_by_gate is not None:
+        result['model_declared_kind'] = kind
+        result['reclassified_by_gate'] = reclassified_by_gate
+    return result
 
 
 def build_premises(raw: Any, context: ContextBundle, task: TaskSpec, profile: Any,

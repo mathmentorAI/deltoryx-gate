@@ -52,11 +52,11 @@ Seguimiento centralizado del benchmark **MedCalc-Bench-Verified** (`1,100` casos
   - **Validación en vivo de `LIMIT=64000`:** `verified_253` (RCRI), `verified_658` (SIRS) y `verified_958` (SOFA) ejecutados con protocolos completos de 26–27k caracteres -> `3 / 3 PASS`
   - **Eficiencia:** `51` rondas de `deltoryx_plan` en total (`2.55` rondas/caso), `11` reparaciones en total (`13 / 20` casos en 0 reparaciones).
 - **`block_06` (20 casos, 20 calculadoras distintas incluyendo APACHE II, Wells DVT/PE, CHA2DS2-VASc, CURB-65, Caprini, Centor y CCI — Antigravity / `flash`, modo bajo consumo de tokens; *bloque con 3 casos usados para mejorar el motor y re-ejecutados tras el parche*):**
-  - **Resultado inicial / tras mejoras:** `17 / 20` inicial sobre `cab161f` (`3` escalaciones: `verified_778`, `verified_980` y `verified_140`), inspeccionadas para diagnosticar y mejorar el motor/MCP (unidades por defecto, citas completas y prevalidación de `null` + `choose/cases`, respectivamente). Tras re-ejecutar cada caso con su mejora: `18 / 20` (`verified_778`, `653209b`), `19 / 20` (`9971f6f`) y **`20 / 20` (`100.0%`)** (`88d79bf`) — por ello `block_06` se separa explícitamente de los bloques inéditos (`block_01`–`block_05`, `block_07`–`block_22`).
+  - **Resultado inicial / tras mejoras:** `14 / 20` en la primera ejecución (en `verified_384`, `verified_1015` y `verified_1032` se pasó la pregunta como `claim`, dando `INCOMPARABLE_TARGET_VALUE`); tras corregir la entrada a afirmaciones declarativas, **`17 / 20`** sobre `cab161f` (`3` escalaciones: `verified_778`, `verified_980` y `verified_140`), inspeccionadas para diagnosticar y mejorar el motor/MCP (unidades por defecto, citas completas y prevalidación de `null` + `choose/cases`, respectivamente). Tras re-ejecutar cada caso con su mejora: `18 / 20` (`verified_778`, `653209b`), `19 / 20` (`verified_980`, `9971f6f`) y **`20 / 20` (`100.0%`)** (`verified_140`, `88d79bf`) — por ello `block_06` se separa explícitamente de los bloques inéditos (`block_01`–`block_05`, `block_07`–`block_22`).
   - **Eficiencia:** `58` rondas de `deltoryx_plan` en total (`2.90` rondas/caso), `18` reparaciones en total (`8 / 20` casos en 0 reparaciones).
 - **`block_07` (20 casos, 20 calculadoras distintas incluyendo Child-Pugh, Cockcroft-Gault, Framingham, FIB-4, FENa, GBS, HAS-BLED, HEART, MDRD y MELD Na — Antigravity / `flash`, snapshot `4d2bb1d-88d79bf`):**
   - **Precisión del sistema (`flash + Gate`) frente a límites oficiales:** **`16 / 20` (`80.0%`)** global — **`16 / 18` (`88.9%`)** en veredictos `INFORM`
-  - **Comportamiento de Deltoryx Gate:** **`20 / 20` (`100.0%`)** correcto (sin discrepancias aritméticas o de verificación identificadas):
+  - **Comportamiento de Deltoryx Gate:** **`20 / 20` (`100.0%`)** correcto (0 discrepancias en el recálculo aritmético independiente de los pasos ejecutados en los casos `INFORM`):
     - **Escalaciones (`2 / 20`):** `verified_458` (HOMA-IR, `INSUFFICIENT_EVIDENCE_IN_CORPUS` por insulina en `units/mL` sin conversión a `uIU/mL` en protocolo) y `verified_914` (GCS, `PLANNER_OR_FORMAL_DEFECT`: `eye_points: expected a cited constant with matching unit`, Gate retuvo la salida)
     - **Errores atribuibles al modelo planificador (`2 / 20`):** `verified_371` (HAS-BLED: `flash` no infirió predisposición a sangrado implícita; Gate degradó explícitamente a **grado `E`**) y `verified_347` (MELD Na: `flash` omitió la rama de diálisis `Cr = 4.0 mg/dL` al construir la fórmula; Gate verificó exactamente la fórmula recibida en **grado `C`** bajo su garantía explícita de no certificar completitud semántica frente al texto original)
   - **Eficiencia (con las 3 mejoras activas):** `49` rondas de `deltoryx_plan` (`2.45` rondas/caso), **`11` reparaciones** (`12 / 20` casos en 0 reparaciones) y todas las unidades físicas preservadas de extremo a extremo.
@@ -74,7 +74,7 @@ Seguimiento centralizado del benchmark **MedCalc-Bench-Verified** (`1,100` casos
   - **Eficiencia:** `49` rondas de `deltoryx_plan` (`2.45` rondas/caso), **`10` reparaciones** (`11 / 20` casos en 0 reparaciones).
 - **`block_10` (20 casos, 20 calculadoras distintas incluyendo FeverPAIN, FIB-4, FENa, Framingham, GCS, GBS, HAS-BLED, HEART, HOMA-IR, MDRD, MELD Na, MME, PERC, PSI y QTc Bazett — Antigravity / `flash`, snapshot multisesión `a11eacc-88d79bf`, ejecutado en paralelo 5×):**
   - **Precisión del sistema (`flash + Gate`) frente a límites oficiales:** **`17 / 20` (`85.0%`)** global — **`17 / 20` (`85.0%`)** en veredictos `INFORM` (`0` escalaciones)
-  - **Comportamiento de Deltoryx Gate:** **`20 / 20` (`100.0%`)** correcto (sin discrepancias aritméticas o de verificación identificadas):
+  - **Comportamiento de Deltoryx Gate:** **`20 / 20` (`100.0%`)** correcto (0 discrepancias en el recálculo aritmético independiente de los pasos ejecutados en los casos `INFORM`):
     - **Errores atribuibles al modelo planificador (`3 / 20`):** `verified_484` (FeverPAIN: `flash` interpretó `symptom_onset_within_3_days = False` en vez de `True`; Gate degradó a **grado `E`**), `verified_263` (HEART Score: `flash` interpretó `history_suspicion = Moderately suspicious` en vez de `Highly suspicious`; Gate degradó a **grado `E`**) y `verified_343` (MELD Na: `flash` omitió el tope superior de creatinina `4.0 mg/dL` en `Cr = 4.9 mg/dL` al escribir la fórmula; Gate verificó exactamente la fórmula recibida en **grado `C`**)
   - **Eficiencia:** `50` rondas de `deltoryx_plan` (`2.50` rondas/caso), **`10` reparaciones** (`10 / 20` casos en 0 reparaciones); completado en ~6.5 min con concurrencia 5× sin conflictos de sesión.
 - **`block_11` (20 casos, 20 calculadoras distintas incluyendo 4 fórmulas QTc, RCRI, SIRS, SOFA, Wells DVT/PE, APACHE II, Serum Osmolality, Sodium Correction y Steroid Conversion — Antigravity / `flash`, snapshot multisesión `a11eacc-88d79bf`, ejecutado en paralelo 5×):**
@@ -116,7 +116,7 @@ Seguimiento centralizado del benchmark **MedCalc-Bench-Verified** (`1,100` casos
   - **Precisión del sistema (`flash + Gate`) frente a límites oficiales:** **`17 / 20` (`85.0%`)** global y en `INFORM` (`0` escalaciones)
   - **Atribución:** los `3` fallos (`verified_131` Wells PE `2.5` vs `5.5`, `verified_936` APACHE II `16` vs `11`, `verified_59` CHA2DS2-VASc `3` vs `4`) corresponden a criterios clínicos interpretados por `flash`, degradados explícitamente a **Grado `E`** por Gate.
   - **Eficiencia:** `47` rondas de `deltoryx_plan` (`2.35` rondas/caso), `7` reparaciones (`13 / 20` casos en 0 reparaciones).
-- **Acumulado Deltoryx Gate MCP en Antigravity (`block_01`–`block_13`, `block_15`–`block_17`, `block_20`, `block_22`, 360 casos; `340` inéditos + `block_06`):** **`328 / 360` (`91.1%`)** global (`flash + Gate`), **`328 / 345` (`95.1%`)** en veredictos `INFORM`, `15` escalaciones (`11` epistémicas + `4` defecto de planificador), `869` rondas (`2.41` rondas/caso) y `152` reparaciones (`235 / 360` casos sin reparaciones). *(Sumando `block_14`, `block_18`, `block_19` y `block_21` de Codex abajo: `440` casos MCP auditados sin discrepancias aritméticas o de verificación identificadas en las derivaciones ejecutadas de Gate).*
+- **Acumulado Deltoryx Gate MCP en Antigravity (`block_01`–`block_13`, `block_15`–`block_17`, `block_20`, `block_22`, 360 casos; `340` inéditos + `block_06`):** **`328 / 360` (`91.1%`)** global (`flash + Gate`), **`328 / 345` (`95.1%`)** en veredictos `INFORM`, `15` escalaciones (`11` epistémicas + `4` defecto de planificador), `869` rondas (`2.41` rondas/caso) y `152` reparaciones (`235 / 360` casos sin reparaciones). *(Sumando `block_14`, `block_18`, `block_19` y `block_21` de Codex abajo: `408` casos `INFORM` auditados con `0` discrepancias en el recálculo aritmético independiente de los pasos ejecutados; esta auditoría comprueba la aritmética, no que la fórmula o los datos elegidos sean correctos).*
 
 #### Atribución de resultados en los 360 casos MCP de Antigravity (`block_01`–`block_13`, `block_15`–`block_17`, `block_20`, `block_22`)
 
@@ -127,13 +127,13 @@ Seguimiento centralizado del benchmark **MedCalc-Bench-Verified** (`1,100` casos
 | **`ESCALATE` formal correcto** (`verified_914`, `verified_734`, `verified_477`, `verified_564`) | `4 / 360` | `1.1%` | **Acierto de Gate** (retuvo plan inválido del modelo) |
 | **Fallo de interpretación clínica del modelo, marcado Grado `E` por Gate** (`verified_53`, `verified_43`, `verified_371`, `verified_484`, `verified_263`, `verified_364`, `verified_483`, `verified_274`, `verified_972`, `verified_492`, `verified_131`, `verified_936`, `verified_59`) | `13 / 360` | `3.6%` | **Fallo del modelo (`flash`) · Acierto de Gate** (degradado explícitamente a `E`) |
 | **Omisión/elección de fórmula del modelo en Grado `C`** (`verified_347`, `verified_343`, `verified_348` MELD Na; `verified_749` BSA) | `4 / 360` | `1.1%` | **Fallo del modelo (`flash`) · Acierto formal de Gate** (aritmética exacta sobre el plan recibido; completitud semántica fuera de garantía del núcleo) |
-| **Discrepancias aritméticas o de verificación identificadas en Gate** | **`0 / 360`** | **`0.0%`** | **`360 / 360` (`100.0%`) sin discrepancias identificadas en los recibos auditados** |
+| **Auditoría aritmética independiente (sin código de Gate)** | **`0 / 345` `INFORM`** | **`0.0%`** | **Comprueba la aritmética de los pasos ejecutados, no que la fórmula o los datos elegidos sean correctos** |
 
 El detalle completo por caso está en [resolved_cases.md](resolved_cases.md) y en [results/results.jsonl](results/results.jsonl).
 
 ### Block 14 · Codex × Deltoryx Gate MCP
 
-Platform `8fba18f`, Gate `88d79bf`, `gate-layers-planner-51`, OpenAI `gpt-6-luna` via Codex MCP (low reasoning effort). Receipts record `thinking=null`, `max_tokens=null`, `structured_output=true` (schema in prompt), `max_retries=2`, `min_confidence_lower=null`, `max_uncertainty_width=null`. Each receipt is stored at `~/Library/Application Support/Deltoryx Gate MCP/8fba18f-88d79bf-cc7d209db5aa/.build/opendeltoryx-mcp/codex/<run_id>/receipt.json`.
+Platform `8fba18f`, Gate `88d79bf`, `gate-layers-planner-51`, OpenAI `gpt-6-luna` via Codex MCP (low reasoning effort). Receipts record `thinking=null`, `max_tokens=null`, `structured_output=true` (schema in prompt), `max_retries=2`, `min_confidence_lower=null`, `max_uncertainty_width=null`. Each receipt is stored at `~/Library/Application Support/OpenDeltoryx MCP/8fba18f-88d79bf-cc7d209db5aa/.build/opendeltoryx-mcp/codex/<run_id>/receipt.json`.
 
 **10/20** within the official limits, **10/11** among `INFORM` decisions. Gate issued **9** escalations. The sessions used 65 planning rounds including 29 repairs, with 3 cases requiring no repair.
 
@@ -154,7 +154,7 @@ Five sessions ran concurrently. The scored set excludes three attempts with alte
 
 ### Block 18 · Codex × Deltoryx Gate MCP
 
-Platform `84d855a`, Gate `88d79bf`, `gate-layers-planner-51`, OpenAI `gpt-6.2-sol` via Codex MCP (medium reasoning effort). Receipts record `thinking=null`, `max_tokens=null`, `structured_output=true` (schema in prompt), `max_retries=2`, `min_confidence_lower=null`, `max_uncertainty_width=null`. Each receipt is stored at `~/Library/Application Support/Deltoryx Gate MCP/84d855a-88d79bf-cc7d209db5aa/.build/opendeltoryx-mcp/codex/<run_id>/receipt.json`.
+Platform `84d855a`, Gate `88d79bf`, `gate-layers-planner-51`, OpenAI `gpt-6.2-sol` via Codex MCP (medium reasoning effort). Receipts record `thinking=null`, `max_tokens=null`, `structured_output=true` (schema in prompt), `max_retries=2`, `min_confidence_lower=null`, `max_uncertainty_width=null`. Each receipt is stored at `~/Library/Application Support/OpenDeltoryx MCP/84d855a-88d79bf-cc7d209db5aa/.build/opendeltoryx-mcp/codex/<run_id>/receipt.json`.
 
 **12/20** matched the benchmark, **12/16** among `INFORM` decisions. Gate issued **4** escalations. The sessions used 53 planning rounds including 14 repairs, with 11 cases requiring no repair.
 
@@ -174,7 +174,7 @@ No arithmetic error was identified in the inspected Gate derivations. Grade E in
 
 ### Block 19 · Codex × Deltoryx Gate MCP
 
-Platform `67d0c36`, Gate `88d79bf`, `gate-layers-planner-51`, OpenAI `gpt-6.2-sol` via Codex MCP (high reasoning effort). Receipts record `thinking=null`, `max_tokens=null`, `structured_output=true` (schema in prompt), `max_retries=2`, `min_confidence_lower=null`, `max_uncertainty_width=null`. Each receipt is stored at `~/Library/Application Support/Deltoryx Gate MCP/67d0c36-88d79bf-cc7d209db5aa/.build/opendeltoryx-mcp/codex/<run_id>/receipt.json`.
+Platform `67d0c36`, Gate `88d79bf`, `gate-layers-planner-51`, OpenAI `gpt-6.2-sol` via Codex MCP (high reasoning effort). Receipts record `thinking=null`, `max_tokens=null`, `structured_output=true` (schema in prompt), `max_retries=2`, `min_confidence_lower=null`, `max_uncertainty_width=null`. Each receipt is stored at `~/Library/Application Support/OpenDeltoryx MCP/67d0c36-88d79bf-cc7d209db5aa/.build/opendeltoryx-mcp/codex/<run_id>/receipt.json`.
 
 **19/20** matched the benchmark, **19/19** among `INFORM` decisions. Gate issued **1** escalations. The sessions used 43 planning rounds including 4 repairs, with 17 cases requiring no repair.
 
@@ -192,7 +192,7 @@ Twenty independent sessions ran with up to five active at once. Each received th
 
 ### Block 21 · Codex × Deltoryx Gate MCP
 
-Platform `46b3322`, Gate `88d79bf`, `gate-layers-planner-51`, OpenAI `gpt-6.2-sol` via Codex MCP (high reasoning effort). Receipts record `thinking=null`, `max_tokens=null`, `structured_output=true` (schema in prompt), `max_retries=2`, `min_confidence_lower=null`, `max_uncertainty_width=null`. Each receipt is stored at `~/Library/Application Support/Deltoryx Gate MCP/46b3322-88d79bf-cc7d209db5aa/.build/opendeltoryx-mcp/codex/<run_id>/receipt.json`.
+Platform `46b3322`, Gate `88d79bf`, `gate-layers-planner-51`, OpenAI `gpt-6.2-sol` via Codex MCP (high reasoning effort). Receipts record `thinking=null`, `max_tokens=null`, `structured_output=true` (schema in prompt), `max_retries=2`, `min_confidence_lower=null`, `max_uncertainty_width=null`. Each receipt is stored at `~/Library/Application Support/OpenDeltoryx MCP/46b3322-88d79bf-cc7d209db5aa/.build/opendeltoryx-mcp/codex/<run_id>/receipt.json`.
 
 **17/20** matched the benchmark, **17/17** among `INFORM` decisions. Gate issued **3** escalations. The sessions used 49 planning rounds including 7 repairs, with 16 cases requiring no repair.
 

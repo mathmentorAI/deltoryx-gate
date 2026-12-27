@@ -19,13 +19,18 @@ Esta guía permite que cualquier agente de IA (Antigravity, Claude, Codex, etc.)
 Para evitar que el contexto crezca cuadráticamente entre casos:
 
 1. **Una sesión o subagente limpio por caso:** no encadenes los 20 casos en una misma conversación larga. El coordinador solo despacha un caso a la vez (o en pequeños lotes) a un subagente limpio y recoge el resumen de una línea.
-2. **Modelo planificador económico por defecto:** usa un modelo rápido/barato (p. ej. `flash`) para los turnos mecánicos de `deltoryx_plan`. Solo si un caso acumula más de 2 reparaciones fallidas, repítelo con un modelo más capaz.
-3. **Evitar rondas de reparación innecesarias:**
+2. **Modelo planificador económico por defecto:** usa un modelo rápido/barato (p. ej. `flash`) para los turnos mecánicos de `deltoryx_plan`, congelado para todo el bloque.
+3. **Regla estricta de puntuación y repeticiones:**
+   - **Cuenta siempre la primera ejecución completa con entrada válida.**
+   - **Un `ESCALATE` es un resultado final**; no se repite un caso con el mismo ni con otro modelo para intentar mejorarlo.
+   - **Solo se permite repetir un caso ante un fallo técnico o de entrada demostrable** (p. ej. protocolo truncado/alterado, `claim` mal formado, error HTTP `429` o sesión abortada sin veredicto) **detectado antes de puntuar** frente a la referencia.
+   - **Toda repetición debe registrarse con su motivo demostrable y conservar ambos recibos** en disco.
+4. **Evitar rondas de reparación innecesarias:**
    - No inventes unidades compuestas fuera de la lista `units` del payload (ej. evita `qty(x, 'mg/mcg')`; adimensionaliza primero con `(dose / qty(1, 'mcg')) * freq * qty(0.13, 'mg')`).
    - Si el texto clínico usa una grafía de unidad no registrada (`K/mm3`, `/mm3`, `µg`, `℃`), extráela desde la primera propuesta con `kind: "interpreted"` y su unidad registrada (`10^3/uL`, `1/uL`, `mcg`, `degC`).
    - Copia `goal.unit` literalmente de la afirmación; si es incompatible con la dimensión calculada, no la sustituyas en silencio.
    - Usa `cases(...)` dentro de la fórmula para tablas por tramos y reutiliza `@cN` de `concept_registry` y los campos de `request.unchanged` en reparaciones.
-4. **Flujo MCP por caso:**
+5. **Flujo MCP por caso:**
    - Inicia la verificación con `deltoryx_verify(...)` (o la herramienta local de MedCalc si está habilitada en tu entorno privado).
    - Responde cada petición viva (`proposal`, `repair`, `review`) con `deltoryx_plan(session, id, proposal, model=...)` indicando el identificador real del modelo activo si se conoce.
    - Finaliza siempre con `deltoryx_report(session, language="es")` antes de pasar al siguiente caso.

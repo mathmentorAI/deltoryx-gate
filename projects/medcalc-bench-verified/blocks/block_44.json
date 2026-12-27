@@ -1,0 +1,151 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_44",
+  "status": "pending",
+  "assigned_to": null,
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "252",
+      "case_id": "verified_252",
+      "calculator_name": "Revised Cardiac Risk Index for Pre-Operative Risk",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "656",
+      "case_id": "verified_656",
+      "calculator_name": "SIRS Criteria",
+      "category": "diagnosis",
+      "status": "pending"
+    },
+    {
+      "row_number": "952",
+      "case_id": "verified_952",
+      "calculator_name": "Sequential Organ Failure Assessment (SOFA) Score",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "426",
+      "case_id": "verified_426",
+      "calculator_name": "Serum Osmolality",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "389",
+      "case_id": "verified_389",
+      "calculator_name": "Sodium Correction for Hyperglycemia",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "1006",
+      "case_id": "verified_1006",
+      "calculator_name": "Steroid Conversion Calculator",
+      "category": "dosage",
+      "status": "pending"
+    },
+    {
+      "row_number": "1038",
+      "case_id": "verified_1038",
+      "calculator_name": "Target weight",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "233",
+      "case_id": "verified_233",
+      "calculator_name": "Wells' Criteria for DVT",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "126",
+      "case_id": "verified_126",
+      "calculator_name": "Wells' Criteria for Pulmonary Embolism",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "926",
+      "case_id": "verified_926",
+      "calculator_name": "APACHE II Score",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "764",
+      "case_id": "verified_764",
+      "calculator_name": "Adjusted Body Weight",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "826",
+      "case_id": "verified_826",
+      "calculator_name": "Albumin Corrected Anion Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "859",
+      "case_id": "verified_859",
+      "calculator_name": "Albumin Corrected Delta Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "874",
+      "case_id": "verified_874",
+      "calculator_name": "Albumin Corrected Delta Ratio",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "533",
+      "case_id": "verified_533",
+      "calculator_name": "Anion Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "82",
+      "case_id": "verified_82",
+      "calculator_name": "Body Mass Index (BMI)",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "747",
+      "case_id": "verified_747",
+      "calculator_name": "Body Surface Area Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "60",
+      "case_id": "verified_60",
+      "calculator_name": "CHA2DS2-VASc Score for Atrial Fibrillation Stroke Risk",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "29",
+      "case_id": "verified_29",
+      "calculator_name": "CKD-EPI Equations for Glomerular Filtration Rate",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "551",
+      "case_id": "verified_551",
+      "calculator_name": "CURB-65 Score for Pneumonia Severity",
+      "category": "risk",
+      "status": "pending"
+    }
+  ]
+}

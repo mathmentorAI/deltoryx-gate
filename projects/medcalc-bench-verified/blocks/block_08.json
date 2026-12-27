@@ -1,0 +1,179 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_08",
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "325",
+      "case_id": "verified_325",
+      "calculator_name": "Maintenance Fluids Calculations",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "75",
+      "case_id": "verified_75",
+      "calculator_name": "Mean Arterial Pressure (MAP)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1055",
+      "case_id": "verified_1055",
+      "calculator_name": "Morphine Milligram Equivalents (MME) Calculator",
+      "category": "dosage",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "623",
+      "case_id": "verified_623",
+      "calculator_name": "PERC Rule for Pulmonary Embolism",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "900",
+      "case_id": "verified_900",
+      "calculator_name": "PSI Score: Pneumonia Severity Index for CAP",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "192",
+      "case_id": "verified_192",
+      "calculator_name": "QTc Bazett Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "696",
+      "case_id": "verified_696",
+      "calculator_name": "QTc Framingham Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "669",
+      "case_id": "verified_669",
+      "calculator_name": "QTc Fridericia Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "716",
+      "case_id": "verified_716",
+      "calculator_name": "QTc Hodges Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "734",
+      "case_id": "verified_734",
+      "calculator_name": "QTc Rautaharju Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "260",
+      "case_id": "verified_260",
+      "calculator_name": "Revised Cardiac Risk Index for Pre-Operative Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "649",
+      "case_id": "verified_649",
+      "calculator_name": "SIRS Criteria",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "949",
+      "case_id": "verified_949",
+      "calculator_name": "Sequential Organ Failure Assessment (SOFA) Score",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "433",
+      "case_id": "verified_433",
+      "calculator_name": "Serum Osmolality",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "395",
+      "case_id": "verified_395",
+      "calculator_name": "Sodium Correction for Hyperglycemia",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "1014",
+      "case_id": "verified_1014",
+      "calculator_name": "Steroid Conversion Calculator",
+      "category": "dosage",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1026",
+      "case_id": "verified_1026",
+      "calculator_name": "Target weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "225",
+      "case_id": "verified_225",
+      "calculator_name": "Wells' Criteria for DVT",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "139",
+      "case_id": "verified_139",
+      "calculator_name": "Wells' Criteria for Pulmonary Embolism",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "924",
+      "case_id": "verified_924",
+      "calculator_name": "APACHE II Score",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    }
+  ],
+  "completed_at_utc": "2026-12-26T18:47:56.732626+00:00",
+  "summary": {
+    "passed": 17,
+    "escalated": 3,
+    "total": 20,
+    "total_plan_rounds": 47,
+    "total_repairs": 8
+  }
+}

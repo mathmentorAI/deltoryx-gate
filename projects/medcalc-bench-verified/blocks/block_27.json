@@ -1,0 +1,151 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_27",
+  "status": "pending",
+  "assigned_to": null,
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "340",
+      "case_id": "verified_340",
+      "calculator_name": "Maintenance Fluids Calculations",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "63",
+      "case_id": "verified_63",
+      "calculator_name": "Mean Arterial Pressure (MAP)",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "1059",
+      "case_id": "verified_1059",
+      "calculator_name": "Morphine Milligram Equivalents (MME) Calculator",
+      "category": "dosage",
+      "status": "pending"
+    },
+    {
+      "row_number": "635",
+      "case_id": "verified_635",
+      "calculator_name": "PERC Rule for Pulmonary Embolism",
+      "category": "diagnosis",
+      "status": "pending"
+    },
+    {
+      "row_number": "897",
+      "case_id": "verified_897",
+      "calculator_name": "PSI Score: Pneumonia Severity Index for CAP",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "199",
+      "case_id": "verified_199",
+      "calculator_name": "QTc Bazett Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "684",
+      "case_id": "verified_684",
+      "calculator_name": "QTc Framingham Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "665",
+      "case_id": "verified_665",
+      "calculator_name": "QTc Fridericia Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "719",
+      "case_id": "verified_719",
+      "calculator_name": "QTc Hodges Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "739",
+      "case_id": "verified_739",
+      "calculator_name": "QTc Rautaharju Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "249",
+      "case_id": "verified_249",
+      "calculator_name": "Revised Cardiac Risk Index for Pre-Operative Risk",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "646",
+      "case_id": "verified_646",
+      "calculator_name": "SIRS Criteria",
+      "category": "diagnosis",
+      "status": "pending"
+    },
+    {
+      "row_number": "953",
+      "case_id": "verified_953",
+      "calculator_name": "Sequential Organ Failure Assessment (SOFA) Score",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "425",
+      "case_id": "verified_425",
+      "calculator_name": "Serum Osmolality",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "386",
+      "case_id": "verified_386",
+      "calculator_name": "Sodium Correction for Hyperglycemia",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "1009",
+      "case_id": "verified_1009",
+      "calculator_name": "Steroid Conversion Calculator",
+      "category": "dosage",
+      "status": "pending"
+    },
+    {
+      "row_number": "1029",
+      "case_id": "verified_1029",
+      "calculator_name": "Target weight",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "232",
+      "case_id": "verified_232",
+      "calculator_name": "Wells' Criteria for DVT",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "130",
+      "case_id": "verified_130",
+      "calculator_name": "Wells' Criteria for Pulmonary Embolism",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "938",
+      "case_id": "verified_938",
+      "calculator_name": "APACHE II Score",
+      "category": "risk",
+      "status": "pending"
+    }
+  ]
+}

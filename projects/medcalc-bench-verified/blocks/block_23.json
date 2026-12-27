@@ -1,0 +1,151 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_23",
+  "status": "pending",
+  "assigned_to": null,
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "112",
+      "case_id": "verified_112",
+      "calculator_name": "Calcium Correction for Hypoalbuminemia",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "978",
+      "case_id": "verified_978",
+      "calculator_name": "Caprini Score for Venous Thromboembolism (2005)",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "310",
+      "case_id": "verified_310",
+      "calculator_name": "Centor Score (Modified/McIsaac) for Strep Pharyngitis",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "474",
+      "case_id": "verified_474",
+      "calculator_name": "Charlson Comorbidity Index (CCI)",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "209",
+      "case_id": "verified_209",
+      "calculator_name": "Child-Pugh Score for Cirrhosis Mortality",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "19",
+      "case_id": "verified_19",
+      "calculator_name": "Creatinine Clearance (Cockcroft-Gault Equation)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "794",
+      "case_id": "verified_794",
+      "calculator_name": "Delta Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "810",
+      "case_id": "verified_810",
+      "calculator_name": "Delta Ratio",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "1066",
+      "case_id": "verified_1066",
+      "calculator_name": "Estimated Date of Conception",
+      "category": "date",
+      "status": "pending"
+    },
+    {
+      "row_number": "996",
+      "case_id": "verified_996",
+      "calculator_name": "Estimated Due Date",
+      "category": "date",
+      "status": "pending"
+    },
+    {
+      "row_number": "1091",
+      "case_id": "verified_1091",
+      "calculator_name": "Estimated Gestational Age",
+      "category": "date",
+      "status": "pending"
+    },
+    {
+      "row_number": "498",
+      "case_id": "verified_498",
+      "calculator_name": "FeverPAIN Score for Strep Pharyngitis",
+      "category": "diagnosis",
+      "status": "pending"
+    },
+    {
+      "row_number": "296",
+      "case_id": "verified_296",
+      "calculator_name": "Fibrosis-4 (FIB-4) Index for Liver Fibrosis",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "580",
+      "case_id": "verified_580",
+      "calculator_name": "Fractional Excretion of Sodium (FENa)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "613",
+      "case_id": "verified_613",
+      "calculator_name": "Framingham Risk Score for Hard Coronary Heart Disease",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "508",
+      "case_id": "verified_508",
+      "calculator_name": "Free Water Deficit",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "919",
+      "case_id": "verified_919",
+      "calculator_name": "Glasgow Coma Score (GCS)",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "420",
+      "case_id": "verified_420",
+      "calculator_name": "Glasgow-Blatchford Bleeding Score (GBS)",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "377",
+      "case_id": "verified_377",
+      "calculator_name": "HAS-BLED Score for Major Bleeding Risk",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "280",
+      "case_id": "verified_280",
+      "calculator_name": "HEART Score for Major Cardiac Events",
+      "category": "risk",
+      "status": "pending"
+    }
+  ]
+}

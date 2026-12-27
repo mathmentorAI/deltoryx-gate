@@ -1,0 +1,179 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_09",
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "774",
+      "case_id": "verified_774",
+      "calculator_name": "Adjusted Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "825",
+      "case_id": "verified_825",
+      "calculator_name": "Albumin Corrected Anion Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "848",
+      "case_id": "verified_848",
+      "calculator_name": "Albumin Corrected Delta Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "877",
+      "case_id": "verified_877",
+      "calculator_name": "Albumin Corrected Delta Ratio",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "525",
+      "case_id": "verified_525",
+      "calculator_name": "Anion Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "96",
+      "case_id": "verified_96",
+      "calculator_name": "Body Mass Index (BMI)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "746",
+      "case_id": "verified_746",
+      "calculator_name": "Body Surface Area Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "54",
+      "case_id": "verified_54",
+      "calculator_name": "CHA2DS2-VASc Score for Atrial Fibrillation Stroke Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "37",
+      "case_id": "verified_37",
+      "calculator_name": "CKD-EPI Equations for Glomerular Filtration Rate",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "545",
+      "case_id": "verified_545",
+      "calculator_name": "CURB-65 Score for Pneumonia Severity",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "111",
+      "case_id": "verified_111",
+      "calculator_name": "Calcium Correction for Hypoalbuminemia",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "979",
+      "case_id": "verified_979",
+      "calculator_name": "Caprini Score for Venous Thromboembolism (2005)",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "303",
+      "case_id": "verified_303",
+      "calculator_name": "Centor Score (Modified/McIsaac) for Strep Pharyngitis",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "477",
+      "case_id": "verified_477",
+      "calculator_name": "Charlson Comorbidity Index (CCI)",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "211",
+      "case_id": "verified_211",
+      "calculator_name": "Child-Pugh Score for Cirrhosis Mortality",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "15",
+      "case_id": "verified_15",
+      "calculator_name": "Creatinine Clearance (Cockcroft-Gault Equation)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "800",
+      "case_id": "verified_800",
+      "calculator_name": "Delta Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "815",
+      "case_id": "verified_815",
+      "calculator_name": "Delta Ratio",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1077",
+      "case_id": "verified_1077",
+      "calculator_name": "Estimated Date of Conception",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "990",
+      "case_id": "verified_990",
+      "calculator_name": "Estimated Due Date",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    }
+  ],
+  "completed_at_utc": "2026-12-26T20:28:43.628093+00:00",
+  "summary": {
+    "passed": 18,
+    "escalated": 2,
+    "total": 20,
+    "total_plan_rounds": 49,
+    "total_repairs": 10
+  }
+}

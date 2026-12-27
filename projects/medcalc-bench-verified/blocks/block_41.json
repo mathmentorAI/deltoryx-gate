@@ -1,0 +1,151 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_41",
+  "status": "pending",
+  "assigned_to": null,
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "196",
+      "case_id": "verified_196",
+      "calculator_name": "QTc Bazett Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "695",
+      "case_id": "verified_695",
+      "calculator_name": "QTc Framingham Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "679",
+      "case_id": "verified_679",
+      "calculator_name": "QTc Fridericia Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "703",
+      "case_id": "verified_703",
+      "calculator_name": "QTc Hodges Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "727",
+      "case_id": "verified_727",
+      "calculator_name": "QTc Rautaharju Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "243",
+      "case_id": "verified_243",
+      "calculator_name": "Revised Cardiac Risk Index for Pre-Operative Risk",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "660",
+      "case_id": "verified_660",
+      "calculator_name": "SIRS Criteria",
+      "category": "diagnosis",
+      "status": "pending"
+    },
+    {
+      "row_number": "957",
+      "case_id": "verified_957",
+      "calculator_name": "Sequential Organ Failure Assessment (SOFA) Score",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "430",
+      "case_id": "verified_430",
+      "calculator_name": "Serum Osmolality",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "390",
+      "case_id": "verified_390",
+      "calculator_name": "Sodium Correction for Hyperglycemia",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "1019",
+      "case_id": "verified_1019",
+      "calculator_name": "Steroid Conversion Calculator",
+      "category": "dosage",
+      "status": "pending"
+    },
+    {
+      "row_number": "1024",
+      "case_id": "verified_1024",
+      "calculator_name": "Target weight",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "229",
+      "case_id": "verified_229",
+      "calculator_name": "Wells' Criteria for DVT",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "123",
+      "case_id": "verified_123",
+      "calculator_name": "Wells' Criteria for Pulmonary Embolism",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "937",
+      "case_id": "verified_937",
+      "calculator_name": "APACHE II Score",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "765",
+      "case_id": "verified_765",
+      "calculator_name": "Adjusted Body Weight",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "833",
+      "case_id": "verified_833",
+      "calculator_name": "Albumin Corrected Anion Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "850",
+      "case_id": "verified_850",
+      "calculator_name": "Albumin Corrected Delta Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "870",
+      "case_id": "verified_870",
+      "calculator_name": "Albumin Corrected Delta Ratio",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "535",
+      "case_id": "verified_535",
+      "calculator_name": "Anion Gap",
+      "category": "lab test",
+      "status": "pending"
+    }
+  ]
+}

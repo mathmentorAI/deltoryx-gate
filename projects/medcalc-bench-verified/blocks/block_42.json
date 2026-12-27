@@ -1,0 +1,151 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_42",
+  "status": "pending",
+  "assigned_to": null,
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "89",
+      "case_id": "verified_89",
+      "calculator_name": "Body Mass Index (BMI)",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "744",
+      "case_id": "verified_744",
+      "calculator_name": "Body Surface Area Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "49",
+      "case_id": "verified_49",
+      "calculator_name": "CHA2DS2-VASc Score for Atrial Fibrillation Stroke Risk",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "36",
+      "case_id": "verified_36",
+      "calculator_name": "CKD-EPI Equations for Glomerular Filtration Rate",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "559",
+      "case_id": "verified_559",
+      "calculator_name": "CURB-65 Score for Pneumonia Severity",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "117",
+      "case_id": "verified_117",
+      "calculator_name": "Calcium Correction for Hypoalbuminemia",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "963",
+      "case_id": "verified_963",
+      "calculator_name": "Caprini Score for Venous Thromboembolism (2005)",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "311",
+      "case_id": "verified_311",
+      "calculator_name": "Centor Score (Modified/McIsaac) for Strep Pharyngitis",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "466",
+      "case_id": "verified_466",
+      "calculator_name": "Charlson Comorbidity Index (CCI)",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "220",
+      "case_id": "verified_220",
+      "calculator_name": "Child-Pugh Score for Cirrhosis Mortality",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "13",
+      "case_id": "verified_13",
+      "calculator_name": "Creatinine Clearance (Cockcroft-Gault Equation)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "797",
+      "case_id": "verified_797",
+      "calculator_name": "Delta Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "804",
+      "case_id": "verified_804",
+      "calculator_name": "Delta Ratio",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "1065",
+      "case_id": "verified_1065",
+      "calculator_name": "Estimated Date of Conception",
+      "category": "date",
+      "status": "pending"
+    },
+    {
+      "row_number": "992",
+      "case_id": "verified_992",
+      "calculator_name": "Estimated Due Date",
+      "category": "date",
+      "status": "pending"
+    },
+    {
+      "row_number": "1099",
+      "case_id": "verified_1099",
+      "calculator_name": "Estimated Gestational Age",
+      "category": "date",
+      "status": "pending"
+    },
+    {
+      "row_number": "485",
+      "case_id": "verified_485",
+      "calculator_name": "FeverPAIN Score for Strep Pharyngitis",
+      "category": "diagnosis",
+      "status": "pending"
+    },
+    {
+      "row_number": "299",
+      "case_id": "verified_299",
+      "calculator_name": "Fibrosis-4 (FIB-4) Index for Liver Fibrosis",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "567",
+      "case_id": "verified_567",
+      "calculator_name": "Fractional Excretion of Sodium (FENa)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "607",
+      "case_id": "verified_607",
+      "calculator_name": "Framingham Risk Score for Hard Coronary Heart Disease",
+      "category": "lab test",
+      "status": "pending"
+    }
+  ]
+}

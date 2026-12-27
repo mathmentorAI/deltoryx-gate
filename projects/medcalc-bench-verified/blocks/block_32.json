@@ -1,0 +1,151 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_32",
+  "status": "pending",
+  "assigned_to": null,
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "503",
+      "case_id": "verified_503",
+      "calculator_name": "Free Water Deficit",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "913",
+      "case_id": "verified_913",
+      "calculator_name": "Glasgow Coma Score (GCS)",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "414",
+      "case_id": "verified_414",
+      "calculator_name": "Glasgow-Blatchford Bleeding Score (GBS)",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "374",
+      "case_id": "verified_374",
+      "calculator_name": "HAS-BLED Score for Major Bleeding Risk",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "267",
+      "case_id": "verified_267",
+      "calculator_name": "HEART Score for Major Cardiac Events",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "450",
+      "case_id": "verified_450",
+      "calculator_name": "HOMA-IR (Homeostatic Model Assessment for Insulin Resistance)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "176",
+      "case_id": "verified_176",
+      "calculator_name": "Ideal Body Weight",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "597",
+      "case_id": "verified_597",
+      "calculator_name": "LDL Calculated",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "143",
+      "case_id": "verified_143",
+      "calculator_name": "MDRD GFR Equation",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "356",
+      "case_id": "verified_356",
+      "calculator_name": "MELD Na (UNOS/OPTN)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "323",
+      "case_id": "verified_323",
+      "calculator_name": "Maintenance Fluids Calculations",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "78",
+      "case_id": "verified_78",
+      "calculator_name": "Mean Arterial Pressure (MAP)",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "1043",
+      "case_id": "verified_1043",
+      "calculator_name": "Morphine Milligram Equivalents (MME) Calculator",
+      "category": "dosage",
+      "status": "pending"
+    },
+    {
+      "row_number": "626",
+      "case_id": "verified_626",
+      "calculator_name": "PERC Rule for Pulmonary Embolism",
+      "category": "diagnosis",
+      "status": "pending"
+    },
+    {
+      "row_number": "891",
+      "case_id": "verified_891",
+      "calculator_name": "PSI Score: Pneumonia Severity Index for CAP",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "189",
+      "case_id": "verified_189",
+      "calculator_name": "QTc Bazett Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "688",
+      "case_id": "verified_688",
+      "calculator_name": "QTc Framingham Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "675",
+      "case_id": "verified_675",
+      "calculator_name": "QTc Fridericia Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "717",
+      "case_id": "verified_717",
+      "calculator_name": "QTc Hodges Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "725",
+      "case_id": "verified_725",
+      "calculator_name": "QTc Rautaharju Calculator",
+      "category": "physical",
+      "status": "pending"
+    }
+  ]
+}

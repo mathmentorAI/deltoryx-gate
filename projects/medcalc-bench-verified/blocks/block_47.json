@@ -1,0 +1,39 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_47",
+  "status": "pending",
+  "assigned_to": null,
+  "count": 4,
+  "distinct_calculators": 4,
+  "cases": [
+    {
+      "row_number": "1018",
+      "case_id": "verified_1018",
+      "calculator_name": "Steroid Conversion Calculator",
+      "category": "dosage",
+      "status": "pending"
+    },
+    {
+      "row_number": "1037",
+      "case_id": "verified_1037",
+      "calculator_name": "Target weight",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "223",
+      "case_id": "verified_223",
+      "calculator_name": "Wells' Criteria for DVT",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "138",
+      "case_id": "verified_138",
+      "calculator_name": "Wells' Criteria for Pulmonary Embolism",
+      "category": "risk",
+      "status": "pending"
+    }
+  ]
+}

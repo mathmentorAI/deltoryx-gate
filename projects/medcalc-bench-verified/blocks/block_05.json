@@ -1,0 +1,179 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_05",
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "90",
+      "case_id": "verified_90",
+      "calculator_name": "Body Mass Index (BMI)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "456",
+      "case_id": "verified_456",
+      "calculator_name": "HOMA-IR (Homeostatic Model Assessment for Insulin Resistance)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "178",
+      "case_id": "verified_178",
+      "calculator_name": "Ideal Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "590",
+      "case_id": "verified_590",
+      "calculator_name": "LDL Calculated",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "147",
+      "case_id": "verified_147",
+      "calculator_name": "MDRD GFR Equation",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "349",
+      "case_id": "verified_349",
+      "calculator_name": "MELD Na (UNOS/OPTN)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "339",
+      "case_id": "verified_339",
+      "calculator_name": "Maintenance Fluids Calculations",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "61",
+      "case_id": "verified_61",
+      "calculator_name": "Mean Arterial Pressure (MAP)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1051",
+      "case_id": "verified_1051",
+      "calculator_name": "Morphine Milligram Equivalents (MME) Calculator",
+      "category": "dosage",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "634",
+      "case_id": "verified_634",
+      "calculator_name": "PERC Rule for Pulmonary Embolism",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "890",
+      "case_id": "verified_890",
+      "calculator_name": "PSI Score: Pneumonia Severity Index for CAP",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "195",
+      "case_id": "verified_195",
+      "calculator_name": "QTc Bazett Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "686",
+      "case_id": "verified_686",
+      "calculator_name": "QTc Framingham Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "672",
+      "case_id": "verified_672",
+      "calculator_name": "QTc Fridericia Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "707",
+      "case_id": "verified_707",
+      "calculator_name": "QTc Hodges Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "723",
+      "case_id": "verified_723",
+      "calculator_name": "QTc Rautaharju Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "253",
+      "case_id": "verified_253",
+      "calculator_name": "Revised Cardiac Risk Index for Pre-Operative Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "658",
+      "case_id": "verified_658",
+      "calculator_name": "SIRS Criteria",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "958",
+      "case_id": "verified_958",
+      "calculator_name": "Sequential Organ Failure Assessment (SOFA) Score",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "423",
+      "case_id": "verified_423",
+      "calculator_name": "Serum Osmolality",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    }
+  ],
+  "completed_at_utc": "2026-12-24T08:43:11.518599+00:00",
+  "summary": {
+    "passed": 19,
+    "escalated": 1,
+    "total": 20,
+    "total_plan_rounds": 51,
+    "total_repairs": 11
+  }
+}

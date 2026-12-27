@@ -1,0 +1,151 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_28",
+  "status": "pending",
+  "assigned_to": null,
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "775",
+      "case_id": "verified_775",
+      "calculator_name": "Adjusted Body Weight",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "831",
+      "case_id": "verified_831",
+      "calculator_name": "Albumin Corrected Anion Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "849",
+      "case_id": "verified_849",
+      "calculator_name": "Albumin Corrected Delta Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "879",
+      "case_id": "verified_879",
+      "calculator_name": "Albumin Corrected Delta Ratio",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "524",
+      "case_id": "verified_524",
+      "calculator_name": "Anion Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "95",
+      "case_id": "verified_95",
+      "calculator_name": "Body Mass Index (BMI)",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "754",
+      "case_id": "verified_754",
+      "calculator_name": "Body Surface Area Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "46",
+      "case_id": "verified_46",
+      "calculator_name": "CHA2DS2-VASc Score for Atrial Fibrillation Stroke Risk",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "26",
+      "case_id": "verified_26",
+      "calculator_name": "CKD-EPI Equations for Glomerular Filtration Rate",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "556",
+      "case_id": "verified_556",
+      "calculator_name": "CURB-65 Score for Pneumonia Severity",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "110",
+      "case_id": "verified_110",
+      "calculator_name": "Calcium Correction for Hypoalbuminemia",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "968",
+      "case_id": "verified_968",
+      "calculator_name": "Caprini Score for Venous Thromboembolism (2005)",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "318",
+      "case_id": "verified_318",
+      "calculator_name": "Centor Score (Modified/McIsaac) for Strep Pharyngitis",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "469",
+      "case_id": "verified_469",
+      "calculator_name": "Charlson Comorbidity Index (CCI)",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "218",
+      "case_id": "verified_218",
+      "calculator_name": "Child-Pugh Score for Cirrhosis Mortality",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "11",
+      "case_id": "verified_11",
+      "calculator_name": "Creatinine Clearance (Cockcroft-Gault Equation)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "791",
+      "case_id": "verified_791",
+      "calculator_name": "Delta Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "819",
+      "case_id": "verified_819",
+      "calculator_name": "Delta Ratio",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "1069",
+      "case_id": "verified_1069",
+      "calculator_name": "Estimated Date of Conception",
+      "category": "date",
+      "status": "pending"
+    },
+    {
+      "row_number": "988",
+      "case_id": "verified_988",
+      "calculator_name": "Estimated Due Date",
+      "category": "date",
+      "status": "pending"
+    }
+  ]
+}

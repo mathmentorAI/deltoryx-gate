@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MedCalc-Bench-Verified OpenDeltoryx Result Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "case_id",
+    "row_number",
+    "block_id",
+    "calculator_name",
+    "host",
+    "model",
+    "run_id",
+    "platform_commit",
+    "gate_commit",
+    "disposition",
+    "resolution",
+    "comparison",
+    "grade",
+    "gate_value",
+    "gate_unit",
+    "plan_rounds",
+    "recorded_at_utc"
+  ],
+  "properties": {
+    "case_id": {
+      "type": "string"
+    },
+    "row_number": {
+      "type": "string"
+    },
+    "block_id": {
+      "type": "string"
+    },
+    "calculator_name": {
+      "type": "string"
+    },
+    "host": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "platform_commit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "gate_commit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "disposition": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "resolution": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "comparison": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "grade": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "gate_value": {
+      "type": [
+        "number",
+        "string",
+        "boolean",
+        "null"
+      ]
+    },
+    "gate_unit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "plan_rounds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "repairs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "recorded_at_utc": {
+      "type": "string"
+    },
+    "reference_match": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    }
+  }
+}

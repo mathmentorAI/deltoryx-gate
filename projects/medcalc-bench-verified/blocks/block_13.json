@@ -1,0 +1,182 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_13",
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "411",
+      "case_id": "verified_411",
+      "calculator_name": "Glasgow-Blatchford Bleeding Score (GBS)",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "364",
+      "case_id": "verified_364",
+      "calculator_name": "HAS-BLED Score for Major Bleeding Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": false
+    },
+    {
+      "row_number": "278",
+      "case_id": "verified_278",
+      "calculator_name": "HEART Score for Major Cardiac Events",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "457",
+      "case_id": "verified_457",
+      "calculator_name": "HOMA-IR (Homeostatic Model Assessment for Insulin Resistance)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "175",
+      "case_id": "verified_175",
+      "calculator_name": "Ideal Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "600",
+      "case_id": "verified_600",
+      "calculator_name": "LDL Calculated",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "157",
+      "case_id": "verified_157",
+      "calculator_name": "MDRD GFR Equation",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "348",
+      "case_id": "verified_348",
+      "calculator_name": "MELD Na (UNOS/OPTN)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": false
+    },
+    {
+      "row_number": "331",
+      "case_id": "verified_331",
+      "calculator_name": "Maintenance Fluids Calculations",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "72",
+      "case_id": "verified_72",
+      "calculator_name": "Mean Arterial Pressure (MAP)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1047",
+      "case_id": "verified_1047",
+      "calculator_name": "Morphine Milligram Equivalents (MME) Calculator",
+      "category": "dosage",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "632",
+      "case_id": "verified_632",
+      "calculator_name": "PERC Rule for Pulmonary Embolism",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "886",
+      "case_id": "verified_886",
+      "calculator_name": "PSI Score: Pneumonia Severity Index for CAP",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "184",
+      "case_id": "verified_184",
+      "calculator_name": "QTc Bazett Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "693",
+      "case_id": "verified_693",
+      "calculator_name": "QTc Framingham Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "668",
+      "case_id": "verified_668",
+      "calculator_name": "QTc Fridericia Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "706",
+      "case_id": "verified_706",
+      "calculator_name": "QTc Hodges Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "726",
+      "case_id": "verified_726",
+      "calculator_name": "QTc Rautaharju Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "259",
+      "case_id": "verified_259",
+      "calculator_name": "Revised Cardiac Risk Index for Pre-Operative Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "644",
+      "case_id": "verified_644",
+      "calculator_name": "SIRS Criteria",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": true
+    }
+  ],
+  "summary": {
+    "passed": 18,
+    "failed": 2,
+    "escalated": 0,
+    "total_rounds": 49,
+    "total_repairs": 8,
+    "zero_repair_cases": 13,
+    "platform_commit": "a11eacc",
+    "gate_commit": "88d79bf",
+    "completed_at_utc": "2026-12-27T00:01:24.451838+00:00"
+  }
+}

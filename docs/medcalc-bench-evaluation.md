@@ -690,3 +690,28 @@ To evaluate `gate-layers-planner-51` across a second completely disjoint 20-calc
 | `batch6_447` | HOMA-IR (Homeostatic Model Assessment for Insulin Resistance) | `1.31852` | FAIL | FAIL | PASS (`1.318518518518518518518518518518519`) | `valid` | `contradicted` | `C` | `[0.0, 0.25]` | `INFORM` / `None` | `['INFORMATION_ONLY_NO_ACTION_POLICY']` |
 | `batch6_667` | QTc Fridericia Calculator | `522.37659` | FAIL | PASS | PASS (`522.3754581796379008537270228681477`) | `valid` | `contradicted` | `C` | `[0.0, 0.25]` | `INFORM` / `None` | `['INFORMATION_ONLY_NO_ACTION_POLICY']` |
 | `batch6_1067` | Estimated Date of Conception | `07/01/2003` | PASS | PASS | PASS (`2003-07-01`) | `valid` | `satisfied` | `A` | `[1.0, 1.0]` | `INFORM` / `None` | `['INFORMATION_ONLY_NO_ACTION_POLICY']` |
+
+
+---
+
+## 9. Interactive MCP Live Evaluation (`MedCalc-Bench-Verified`, Blocks 01–21, 420 Cases)
+
+Interactive live LLM evaluation of **Deltoryx Gate 4.0.0** via the local stdio MCP server (`integrations/mcp/server.py`, `gate-layers-planner-51`, `unit_profile="auto"`, `max_retries=2`, `structured_output=true`, `enforce_capacity=true`) across **21 stratified 20-case blocks (`420` cases)** of `MedCalc-Bench-Verified` (dataset SHA-256 `9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d`). Each case ran in a fresh isolated subagent session with blinded inputs (no ground truth or reference limits supplied). Raw clinical notes, evaluation scripts, and per-case JSON receipts remain local outside Git, so third parties cannot rerun these exact sessions from this repository alone.
+
+> **Disclosure on `block_06` (re-evaluated after engine/MCP fixes):** Three initially escalated cases in `block_06` (`verified_778`, `verified_980`, `verified_140`) were inspected to diagnose general engine/MCP defects (default compositional units, full-sentence citation guidance, and `null`/conditional hints) and then re-run (`18/20` initial -> `20/20` after fixes). Accordingly, `block_06` is reported separately from the **400 strictly unseen cases** in `block_01`–`block_05` and `block_07`–`block_21`.
+
+### Summary by Host and Planner Model
+
+| Host / Planner Model | Blocks | Total Cases | Unseen Cases | Benchmark `PASS` (All) | `INFORM` Accuracy | `ESCALATE` | Benchmark `FAIL` (`INFORM`) | Avg Rounds / Case |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Antigravity / `flash`** *(excluding `block_06`)* | `block_01`–`05`, `07`–`13`, `15`–`17`, `20` | `320` | `320` | `291 / 320` (`90.9%`) | `291 / 305` (`95.4%`) | `15` (`11` epistemic, `4` formal) | `14` (`10` Grade `E`, `4` Grade `C`) | `2.39` |
+| **Antigravity / `flash`** *(`block_06`, re-run after fixes)* | `block_06` | `20` | `0` *(3 dev cases)* | `20 / 20` (`100.0%`) | `20 / 20` (`100.0%`) | `0` | `0` | `2.90` |
+| **Codex / `gpt-6-luna` (`low`)** | `block_14` | `20` | `20` | `10 / 20` (`50.0%`) | `10 / 11` (`90.9%`) | `9` (`7` formal, `2` incomplete plan) | `1` (Grade `C` unitless coeff.) | `3.25` |
+| **Codex / `gpt-6.2-sol` (`medium`)** | `block_18` | `20` | `20` | `12 / 20` (`60.0%`) | `12 / 16` (`75.0%`) | `4` (`3` formal, `1` epistemic) | `4` (`3` Grade `E`, `1` Grade `C`) | `2.65` |
+| **Codex / `gpt-6.2-sol` (`high`)** | `block_19`, `block_21` | `40` | `40` | `36 / 40` (`90.0%`) | `36 / 36` (`100.0%`) | `4` | `0` | `2.45` |
+| **Total (Blocks 01–21)** | **`21` blocks** | **`420`** | **`400` unseen** | **`369 / 420` (`87.9%`)** | **`369 / 388` (`95.1%`)** | **`32`** | **`19`** | **`2.46`** |
+
+### Key Observations (Failures and Escalations Included)
+- **Model sensitivity vs. Gate protection:** Under the same Deltoryx Gate kernel and MCP configuration, overall benchmark pass rate varied strongly with the planner model (`50.0%` on `gpt-6-luna low`, `60.0%` on `gpt-6.2-sol medium`, `90.0%` on `gpt-6.2-sol high`, and `90.9%` on unseen `antigravity/flash`), while `INFORM` accuracy remained high (`90.9%`–`100.0%` across models except `75.0%` on `block_18`) because Gate withheld `32` incomplete or formally defective plans via `ESCALATE`.
+- **Remaining `INFORM` misses (`19 / 420`):** `13` occurred on clinical judgment/interpretation premises that Gate explicitly downgraded to **Grade `E`** (indicating reliance on unverified model interpretation), and `6` occurred in **Grade `C`** when the planner omitted a protocol branch (e.g., dialysis clamping in MELD Na), subtracted a weight-loss value in BSA, or left a conversion coefficient dimensionless — confirming that Gate verifies arithmetic and dimensional consistency of the submitted formula rather than certifying semantic completeness against natural-language rubrics.
+- **Executed Gate derivations:** Across the 420 audited receipts, no independent arithmetic or verification discrepancy was identified in the expressions executed by Deltoryx Gate. Full per-case logs (IDs, dispositions, grades, and outcomes, without clinical notes or reference answers) are tracked in [projects/medcalc-bench-verified/README.md](../projects/medcalc-bench-verified/README.md) and [projects/medcalc-bench-verified/results/results.jsonl](../projects/medcalc-bench-verified/results/results.jsonl).

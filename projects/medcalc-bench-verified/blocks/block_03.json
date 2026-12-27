@@ -1,0 +1,179 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_03",
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "99",
+      "case_id": "verified_99",
+      "calculator_name": "Body Mass Index (BMI)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "169",
+      "case_id": "verified_169",
+      "calculator_name": "Ideal Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "64",
+      "case_id": "verified_64",
+      "calculator_name": "Mean Arterial Pressure (MAP)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "103",
+      "case_id": "verified_103",
+      "calculator_name": "Calcium Correction for Hypoalbuminemia",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "333",
+      "case_id": "verified_333",
+      "calculator_name": "Maintenance Fluids Calculations",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "194",
+      "case_id": "verified_194",
+      "calculator_name": "QTc Bazett Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "699",
+      "case_id": "verified_699",
+      "calculator_name": "QTc Framingham Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "673",
+      "case_id": "verified_673",
+      "calculator_name": "QTc Fridericia Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "718",
+      "case_id": "verified_718",
+      "calculator_name": "QTc Hodges Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "729",
+      "case_id": "verified_729",
+      "calculator_name": "QTc Rautaharju Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "429",
+      "case_id": "verified_429",
+      "calculator_name": "Serum Osmolality",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "393",
+      "case_id": "verified_393",
+      "calculator_name": "Sodium Correction for Hyperglycemia",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1020",
+      "case_id": "verified_1020",
+      "calculator_name": "Steroid Conversion Calculator",
+      "category": "dosage",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1039",
+      "case_id": "verified_1039",
+      "calculator_name": "Target weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "779",
+      "case_id": "verified_779",
+      "calculator_name": "Adjusted Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "834",
+      "case_id": "verified_834",
+      "calculator_name": "Albumin Corrected Anion Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "855",
+      "case_id": "verified_855",
+      "calculator_name": "Albumin Corrected Delta Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "880",
+      "case_id": "verified_880",
+      "calculator_name": "Albumin Corrected Delta Ratio",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "523",
+      "case_id": "verified_523",
+      "calculator_name": "Anion Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "756",
+      "case_id": "verified_756",
+      "calculator_name": "Body Surface Area Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    }
+  ],
+  "completed_at_utc": "2026-12-23T18:29:58.114303+00:00",
+  "summary": {
+    "passed": 19,
+    "escalated": 1,
+    "total": 20,
+    "total_plan_rounds": 44,
+    "total_repairs": 4
+  }
+}

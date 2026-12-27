@@ -1,0 +1,151 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_35",
+  "status": "pending",
+  "assigned_to": null,
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "445",
+      "case_id": "verified_445",
+      "calculator_name": "HOMA-IR (Homeostatic Model Assessment for Insulin Resistance)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "170",
+      "case_id": "verified_170",
+      "calculator_name": "Ideal Body Weight",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "584",
+      "case_id": "verified_584",
+      "calculator_name": "LDL Calculated",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "150",
+      "case_id": "verified_150",
+      "calculator_name": "MDRD GFR Equation",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "359",
+      "case_id": "verified_359",
+      "calculator_name": "MELD Na (UNOS/OPTN)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "337",
+      "case_id": "verified_337",
+      "calculator_name": "Maintenance Fluids Calculations",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "67",
+      "case_id": "verified_67",
+      "calculator_name": "Mean Arterial Pressure (MAP)",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "1056",
+      "case_id": "verified_1056",
+      "calculator_name": "Morphine Milligram Equivalents (MME) Calculator",
+      "category": "dosage",
+      "status": "pending"
+    },
+    {
+      "row_number": "640",
+      "case_id": "verified_640",
+      "calculator_name": "PERC Rule for Pulmonary Embolism",
+      "category": "diagnosis",
+      "status": "pending"
+    },
+    {
+      "row_number": "884",
+      "case_id": "verified_884",
+      "calculator_name": "PSI Score: Pneumonia Severity Index for CAP",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "188",
+      "case_id": "verified_188",
+      "calculator_name": "QTc Bazett Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "691",
+      "case_id": "verified_691",
+      "calculator_name": "QTc Framingham Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "663",
+      "case_id": "verified_663",
+      "calculator_name": "QTc Fridericia Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "713",
+      "case_id": "verified_713",
+      "calculator_name": "QTc Hodges Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "737",
+      "case_id": "verified_737",
+      "calculator_name": "QTc Rautaharju Calculator",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "245",
+      "case_id": "verified_245",
+      "calculator_name": "Revised Cardiac Risk Index for Pre-Operative Risk",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "645",
+      "case_id": "verified_645",
+      "calculator_name": "SIRS Criteria",
+      "category": "diagnosis",
+      "status": "pending"
+    },
+    {
+      "row_number": "950",
+      "case_id": "verified_950",
+      "calculator_name": "Sequential Organ Failure Assessment (SOFA) Score",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "428",
+      "case_id": "verified_428",
+      "calculator_name": "Serum Osmolality",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "399",
+      "case_id": "verified_399",
+      "calculator_name": "Sodium Correction for Hyperglycemia",
+      "category": "lab test",
+      "status": "pending"
+    }
+  ]
+}

@@ -1,0 +1,182 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_18",
+  "status": "completed",
+  "assigned_to": "codex/gpt-6.2-sol",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "1064",
+      "case_id": "verified_1064",
+      "calculator_name": "Estimated Date of Conception",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "987",
+      "case_id": "verified_987",
+      "calculator_name": "Estimated Due Date",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "500",
+      "case_id": "verified_500",
+      "calculator_name": "FeverPAIN Score for Strep Pharyngitis",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": false
+    },
+    {
+      "row_number": "284",
+      "case_id": "verified_284",
+      "calculator_name": "Fibrosis-4 (FIB-4) Index for Liver Fibrosis",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "576",
+      "case_id": "verified_576",
+      "calculator_name": "Fractional Excretion of Sodium (FENa)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "610",
+      "case_id": "verified_610",
+      "calculator_name": "Framingham Risk Score for Hard Coronary Heart Disease",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "505",
+      "case_id": "verified_505",
+      "calculator_name": "Free Water Deficit",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "907",
+      "case_id": "verified_907",
+      "calculator_name": "Glasgow Coma Score (GCS)",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "415",
+      "case_id": "verified_415",
+      "calculator_name": "Glasgow-Blatchford Bleeding Score (GBS)",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "379",
+      "case_id": "verified_379",
+      "calculator_name": "HAS-BLED Score for Major Bleeding Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": false
+    },
+    {
+      "row_number": "269",
+      "case_id": "verified_269",
+      "calculator_name": "HEART Score for Major Cardiac Events",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "455",
+      "case_id": "verified_455",
+      "calculator_name": "HOMA-IR (Homeostatic Model Assessment for Insulin Resistance)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "164",
+      "case_id": "verified_164",
+      "calculator_name": "Ideal Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "594",
+      "case_id": "verified_594",
+      "calculator_name": "LDL Calculated",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "155",
+      "case_id": "verified_155",
+      "calculator_name": "MDRD GFR Equation",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "357",
+      "case_id": "verified_357",
+      "calculator_name": "MELD Na (UNOS/OPTN)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": false
+    },
+    {
+      "row_number": "332",
+      "case_id": "verified_332",
+      "calculator_name": "Maintenance Fluids Calculations",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "77",
+      "case_id": "verified_77",
+      "calculator_name": "Mean Arterial Pressure (MAP)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1048",
+      "case_id": "verified_1048",
+      "calculator_name": "Morphine Milligram Equivalents (MME) Calculator",
+      "category": "dosage",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "631",
+      "case_id": "verified_631",
+      "calculator_name": "PERC Rule for Pulmonary Embolism",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": false
+    }
+  ],
+  "summary": {
+    "passed": 12,
+    "failed": 4,
+    "escalated": 4,
+    "total_rounds": 53,
+    "total_repairs": 14,
+    "zero_repair_cases": 11,
+    "platform_commit": "84d855a",
+    "gate_commit": "88d79bf",
+    "completed_at_utc": "2026-12-27T09:19:40.923651+00:00"
+  }
+}

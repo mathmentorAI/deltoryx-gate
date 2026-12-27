@@ -1,0 +1,182 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_11",
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "692",
+      "case_id": "verified_692",
+      "calculator_name": "QTc Framingham Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "666",
+      "case_id": "verified_666",
+      "calculator_name": "QTc Fridericia Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "709",
+      "case_id": "verified_709",
+      "calculator_name": "QTc Hodges Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "730",
+      "case_id": "verified_730",
+      "calculator_name": "QTc Rautaharju Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "246",
+      "case_id": "verified_246",
+      "calculator_name": "Revised Cardiac Risk Index for Pre-Operative Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "657",
+      "case_id": "verified_657",
+      "calculator_name": "SIRS Criteria",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "943",
+      "case_id": "verified_943",
+      "calculator_name": "Sequential Organ Failure Assessment (SOFA) Score",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "432",
+      "case_id": "verified_432",
+      "calculator_name": "Serum Osmolality",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "392",
+      "case_id": "verified_392",
+      "calculator_name": "Sodium Correction for Hyperglycemia",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1011",
+      "case_id": "verified_1011",
+      "calculator_name": "Steroid Conversion Calculator",
+      "category": "dosage",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1033",
+      "case_id": "verified_1033",
+      "calculator_name": "Target weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "231",
+      "case_id": "verified_231",
+      "calculator_name": "Wells' Criteria for DVT",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "132",
+      "case_id": "verified_132",
+      "calculator_name": "Wells' Criteria for Pulmonary Embolism",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "933",
+      "case_id": "verified_933",
+      "calculator_name": "APACHE II Score",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "763",
+      "case_id": "verified_763",
+      "calculator_name": "Adjusted Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "832",
+      "case_id": "verified_832",
+      "calculator_name": "Albumin Corrected Anion Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "860",
+      "case_id": "verified_860",
+      "calculator_name": "Albumin Corrected Delta Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "866",
+      "case_id": "verified_866",
+      "calculator_name": "Albumin Corrected Delta Ratio",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "531",
+      "case_id": "verified_531",
+      "calculator_name": "Anion Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "98",
+      "case_id": "verified_98",
+      "calculator_name": "Body Mass Index (BMI)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    }
+  ],
+  "summary": {
+    "passed": 20,
+    "failed": 0,
+    "escalated": 0,
+    "total_rounds": 46,
+    "total_repairs": 6,
+    "zero_repair_cases": 15,
+    "platform_commit": "a11eacc",
+    "gate_commit": "88d79bf",
+    "completed_at_utc": "2026-12-26T23:17:54.123780+00:00"
+  }
+}

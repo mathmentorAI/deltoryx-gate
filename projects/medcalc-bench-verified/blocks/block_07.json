@@ -1,0 +1,179 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_07",
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "215",
+      "case_id": "verified_215",
+      "calculator_name": "Child-Pugh Score for Cirrhosis Mortality",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "12",
+      "case_id": "verified_12",
+      "calculator_name": "Creatinine Clearance (Cockcroft-Gault Equation)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "789",
+      "case_id": "verified_789",
+      "calculator_name": "Delta Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "816",
+      "case_id": "verified_816",
+      "calculator_name": "Delta Ratio",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1063",
+      "case_id": "verified_1063",
+      "calculator_name": "Estimated Date of Conception",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "989",
+      "case_id": "verified_989",
+      "calculator_name": "Estimated Due Date",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "489",
+      "case_id": "verified_489",
+      "calculator_name": "FeverPAIN Score for Strep Pharyngitis",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "289",
+      "case_id": "verified_289",
+      "calculator_name": "Fibrosis-4 (FIB-4) Index for Liver Fibrosis",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "563",
+      "case_id": "verified_563",
+      "calculator_name": "Fractional Excretion of Sodium (FENa)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "620",
+      "case_id": "verified_620",
+      "calculator_name": "Framingham Risk Score for Hard Coronary Heart Disease",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "514",
+      "case_id": "verified_514",
+      "calculator_name": "Free Water Deficit",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "914",
+      "case_id": "verified_914",
+      "calculator_name": "Glasgow Coma Score (GCS)",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "405",
+      "case_id": "verified_405",
+      "calculator_name": "Glasgow-Blatchford Bleeding Score (GBS)",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "371",
+      "case_id": "verified_371",
+      "calculator_name": "HAS-BLED Score for Major Bleeding Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": false
+    },
+    {
+      "row_number": "277",
+      "case_id": "verified_277",
+      "calculator_name": "HEART Score for Major Cardiac Events",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "458",
+      "case_id": "verified_458",
+      "calculator_name": "HOMA-IR (Homeostatic Model Assessment for Insulin Resistance)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "161",
+      "case_id": "verified_161",
+      "calculator_name": "Ideal Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "593",
+      "case_id": "verified_593",
+      "calculator_name": "LDL Calculated",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "153",
+      "case_id": "verified_153",
+      "calculator_name": "MDRD GFR Equation",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "347",
+      "case_id": "verified_347",
+      "calculator_name": "MELD Na (UNOS/OPTN)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": false
+    }
+  ],
+  "completed_at_utc": "2026-12-26T18:09:41.334069+00:00",
+  "summary": {
+    "passed": 16,
+    "escalated": 2,
+    "total": 20,
+    "total_plan_rounds": 49,
+    "total_repairs": 11
+  }
+}

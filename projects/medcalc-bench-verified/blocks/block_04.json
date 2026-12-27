@@ -1,0 +1,179 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_04",
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "86",
+      "case_id": "verified_86",
+      "calculator_name": "Body Mass Index (BMI)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "180",
+      "case_id": "verified_180",
+      "calculator_name": "Ideal Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "62",
+      "case_id": "verified_62",
+      "calculator_name": "Mean Arterial Pressure (MAP)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "43",
+      "case_id": "verified_43",
+      "calculator_name": "CHA2DS2-VASc Score for Atrial Fibrillation Stroke Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": false
+    },
+    {
+      "row_number": "24",
+      "case_id": "verified_24",
+      "calculator_name": "CKD-EPI Equations for Glomerular Filtration Rate",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "102",
+      "case_id": "verified_102",
+      "calculator_name": "Calcium Correction for Hypoalbuminemia",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "309",
+      "case_id": "verified_309",
+      "calculator_name": "Centor Score (Modified/McIsaac) for Strep Pharyngitis",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "6",
+      "case_id": "verified_6",
+      "calculator_name": "Creatinine Clearance (Cockcroft-Gault Equation)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "799",
+      "case_id": "verified_799",
+      "calculator_name": "Delta Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "808",
+      "case_id": "verified_808",
+      "calculator_name": "Delta Ratio",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1074",
+      "case_id": "verified_1074",
+      "calculator_name": "Estimated Date of Conception",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "991",
+      "case_id": "verified_991",
+      "calculator_name": "Estimated Due Date",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "486",
+      "case_id": "verified_486",
+      "calculator_name": "FeverPAIN Score for Strep Pharyngitis",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "575",
+      "case_id": "verified_575",
+      "calculator_name": "Fractional Excretion of Sodium (FENa)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "603",
+      "case_id": "verified_603",
+      "calculator_name": "Framingham Risk Score for Hard Coronary Heart Disease",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "515",
+      "case_id": "verified_515",
+      "calculator_name": "Free Water Deficit",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "915",
+      "case_id": "verified_915",
+      "calculator_name": "Glasgow Coma Score (GCS)",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "419",
+      "case_id": "verified_419",
+      "calculator_name": "Glasgow-Blatchford Bleeding Score (GBS)",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "370",
+      "case_id": "verified_370",
+      "calculator_name": "HAS-BLED Score for Major Bleeding Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "279",
+      "case_id": "verified_279",
+      "calculator_name": "HEART Score for Major Cardiac Events",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    }
+  ],
+  "completed_at_utc": "2026-12-24T07:57:04.608116+00:00",
+  "summary": {
+    "passed": 19,
+    "escalated": 0,
+    "total": 20,
+    "total_plan_rounds": 46,
+    "total_repairs": 6
+  }
+}

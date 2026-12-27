@@ -1,0 +1,151 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_26",
+  "status": "pending",
+  "assigned_to": null,
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "8",
+      "case_id": "verified_8",
+      "calculator_name": "Creatinine Clearance (Cockcroft-Gault Equation)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "788",
+      "case_id": "verified_788",
+      "calculator_name": "Delta Gap",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "803",
+      "case_id": "verified_803",
+      "calculator_name": "Delta Ratio",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "1075",
+      "case_id": "verified_1075",
+      "calculator_name": "Estimated Date of Conception",
+      "category": "date",
+      "status": "pending"
+    },
+    {
+      "row_number": "984",
+      "case_id": "verified_984",
+      "calculator_name": "Estimated Due Date",
+      "category": "date",
+      "status": "pending"
+    },
+    {
+      "row_number": "1092",
+      "case_id": "verified_1092",
+      "calculator_name": "Estimated Gestational Age",
+      "category": "date",
+      "status": "pending"
+    },
+    {
+      "row_number": "499",
+      "case_id": "verified_499",
+      "calculator_name": "FeverPAIN Score for Strep Pharyngitis",
+      "category": "diagnosis",
+      "status": "pending"
+    },
+    {
+      "row_number": "286",
+      "case_id": "verified_286",
+      "calculator_name": "Fibrosis-4 (FIB-4) Index for Liver Fibrosis",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "578",
+      "case_id": "verified_578",
+      "calculator_name": "Fractional Excretion of Sodium (FENa)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "608",
+      "case_id": "verified_608",
+      "calculator_name": "Framingham Risk Score for Hard Coronary Heart Disease",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "518",
+      "case_id": "verified_518",
+      "calculator_name": "Free Water Deficit",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "903",
+      "case_id": "verified_903",
+      "calculator_name": "Glasgow Coma Score (GCS)",
+      "category": "severity",
+      "status": "pending"
+    },
+    {
+      "row_number": "418",
+      "case_id": "verified_418",
+      "calculator_name": "Glasgow-Blatchford Bleeding Score (GBS)",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "378",
+      "case_id": "verified_378",
+      "calculator_name": "HAS-BLED Score for Major Bleeding Risk",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "270",
+      "case_id": "verified_270",
+      "calculator_name": "HEART Score for Major Cardiac Events",
+      "category": "risk",
+      "status": "pending"
+    },
+    {
+      "row_number": "453",
+      "case_id": "verified_453",
+      "calculator_name": "HOMA-IR (Homeostatic Model Assessment for Insulin Resistance)",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "173",
+      "case_id": "verified_173",
+      "calculator_name": "Ideal Body Weight",
+      "category": "physical",
+      "status": "pending"
+    },
+    {
+      "row_number": "596",
+      "case_id": "verified_596",
+      "calculator_name": "LDL Calculated",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "158",
+      "case_id": "verified_158",
+      "calculator_name": "MDRD GFR Equation",
+      "category": "lab test",
+      "status": "pending"
+    },
+    {
+      "row_number": "358",
+      "case_id": "verified_358",
+      "calculator_name": "MELD Na (UNOS/OPTN)",
+      "category": "lab test",
+      "status": "pending"
+    }
+  ]
+}

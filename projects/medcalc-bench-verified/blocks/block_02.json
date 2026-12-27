@@ -1,0 +1,179 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_02",
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "100",
+      "case_id": "verified_100",
+      "calculator_name": "Body Mass Index (BMI)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "165",
+      "case_id": "verified_165",
+      "calculator_name": "Ideal Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "69",
+      "case_id": "verified_69",
+      "calculator_name": "Mean Arterial Pressure (MAP)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "106",
+      "case_id": "verified_106",
+      "calculator_name": "Calcium Correction for Hypoalbuminemia",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "769",
+      "case_id": "verified_769",
+      "calculator_name": "Adjusted Body Weight",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "843",
+      "case_id": "verified_843",
+      "calculator_name": "Albumin Corrected Delta Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "538",
+      "case_id": "verified_538",
+      "calculator_name": "Anion Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "745",
+      "case_id": "verified_745",
+      "calculator_name": "Body Surface Area Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "20",
+      "case_id": "verified_20",
+      "calculator_name": "Creatinine Clearance (Cockcroft-Gault Equation)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "783",
+      "case_id": "verified_783",
+      "calculator_name": "Delta Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "813",
+      "case_id": "verified_813",
+      "calculator_name": "Delta Ratio",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1073",
+      "case_id": "verified_1073",
+      "calculator_name": "Estimated Date of Conception",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "994",
+      "case_id": "verified_994",
+      "calculator_name": "Estimated Due Date",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "495",
+      "case_id": "verified_495",
+      "calculator_name": "FeverPAIN Score for Strep Pharyngitis",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "569",
+      "case_id": "verified_569",
+      "calculator_name": "Fractional Excretion of Sodium (FENa)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "520",
+      "case_id": "verified_520",
+      "calculator_name": "Free Water Deficit",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "904",
+      "case_id": "verified_904",
+      "calculator_name": "Glasgow Coma Score (GCS)",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "460",
+      "case_id": "verified_460",
+      "calculator_name": "HOMA-IR (Homeostatic Model Assessment for Insulin Resistance)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "598",
+      "case_id": "verified_598",
+      "calculator_name": "LDL Calculated",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "160",
+      "case_id": "verified_160",
+      "calculator_name": "MDRD GFR Equation",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    }
+  ],
+  "completed_at_utc": "2026-12-23T18:01:24.657494+00:00",
+  "summary": {
+    "passed": 20,
+    "escalated": 0,
+    "total": 20,
+    "total_plan_rounds": 47,
+    "total_repairs": 7
+  }
+}

@@ -1,0 +1,182 @@
+{
+  "benchmark": "MedCalc-Bench-Verified",
+  "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
+  "block_id": "block_20",
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
+  "count": 20,
+  "distinct_calculators": 20,
+  "cases": [
+    {
+      "row_number": "530",
+      "case_id": "verified_530",
+      "calculator_name": "Anion Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "83",
+      "case_id": "verified_83",
+      "calculator_name": "Body Mass Index (BMI)",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "749",
+      "case_id": "verified_749",
+      "calculator_name": "Body Surface Area Calculator",
+      "category": "physical",
+      "status": "completed",
+      "reference_match": false
+    },
+    {
+      "row_number": "56",
+      "case_id": "verified_56",
+      "calculator_name": "CHA2DS2-VASc Score for Atrial Fibrillation Stroke Risk",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "34",
+      "case_id": "verified_34",
+      "calculator_name": "CKD-EPI Equations for Glomerular Filtration Rate",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "543",
+      "case_id": "verified_543",
+      "calculator_name": "CURB-65 Score for Pneumonia Severity",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "104",
+      "case_id": "verified_104",
+      "calculator_name": "Calcium Correction for Hypoalbuminemia",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "972",
+      "case_id": "verified_972",
+      "calculator_name": "Caprini Score for Venous Thromboembolism (2005)",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": false
+    },
+    {
+      "row_number": "305",
+      "case_id": "verified_305",
+      "calculator_name": "Centor Score (Modified/McIsaac) for Strep Pharyngitis",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "478",
+      "case_id": "verified_478",
+      "calculator_name": "Charlson Comorbidity Index (CCI)",
+      "category": "risk",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "214",
+      "case_id": "verified_214",
+      "calculator_name": "Child-Pugh Score for Cirrhosis Mortality",
+      "category": "severity",
+      "status": "completed",
+      "reference_match": null
+    },
+    {
+      "row_number": "14",
+      "case_id": "verified_14",
+      "calculator_name": "Creatinine Clearance (Cockcroft-Gault Equation)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "798",
+      "case_id": "verified_798",
+      "calculator_name": "Delta Gap",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "809",
+      "case_id": "verified_809",
+      "calculator_name": "Delta Ratio",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1071",
+      "case_id": "verified_1071",
+      "calculator_name": "Estimated Date of Conception",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "1000",
+      "case_id": "verified_1000",
+      "calculator_name": "Estimated Due Date",
+      "category": "date",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "492",
+      "case_id": "verified_492",
+      "calculator_name": "FeverPAIN Score for Strep Pharyngitis",
+      "category": "diagnosis",
+      "status": "completed",
+      "reference_match": false
+    },
+    {
+      "row_number": "295",
+      "case_id": "verified_295",
+      "calculator_name": "Fibrosis-4 (FIB-4) Index for Liver Fibrosis",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "571",
+      "case_id": "verified_571",
+      "calculator_name": "Fractional Excretion of Sodium (FENa)",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    },
+    {
+      "row_number": "619",
+      "case_id": "verified_619",
+      "calculator_name": "Framingham Risk Score for Hard Coronary Heart Disease",
+      "category": "lab test",
+      "status": "completed",
+      "reference_match": true
+    }
+  ],
+  "summary": {
+    "passed": 15,
+    "failed": 3,
+    "escalated": 2,
+    "total_rounds": 44,
+    "total_repairs": 4,
+    "zero_repair_cases": 17,
+    "platform_commit": "8fba18f",
+    "gate_commit": "88d79bf",
+    "completed_at_utc": "2026-12-27T09:31:25.162784+00:00"
+  }
+}

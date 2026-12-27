@@ -14,6 +14,17 @@ El desarrollo continúa exclusivamente sobre Deltoryx Gate 4.0.0 y la arquitectu
 
 No se deben restaurar motores, rutas, interfaces, ejemplos ni ejecutables de versiones anteriores, ni introducir un selector para utilizarlos. Los auxiliares internos de extracción y cálculo forman parte del núcleo actual. Las comprobaciones de ingeniería de contratos y empaquetado se informan separadas de las evaluaciones de producto con LLM real.
 
+## Sin tablas ni reglas de patrones
+
+El producto no se mejora con listas que haya que mantener. Esta norma se aplica al código, a los prompts y a las propuestas de diseño.
+
+1. **Queda descartado añadir o proponer** tablas de alias o sinónimos, listas de palabras, expresiones regulares que interpreten el significado de un texto, catálogos de fórmulas y reglas por unidad, calculadora, idioma o sector. Tampoco como solución provisional ni aportadas por la aplicación.
+2. **Reparto de papeles.** El modelo interpreta el lenguaje y declara lo que ha interpretado. Gate comprueba esa declaración por su estructura: cita exacta, valor, dimensiones, operaciones y dependencias.
+3. **El grado depende de lo que Gate comprueba**, no de la etiqueta del modelo ni de una palabra encontrada en el texto. Si algo no se puede demostrar, queda sin determinar.
+4. **Ante un caso que falla**, busca la causa general. Si la solución necesita enumerar casos, no es válida: detente y plantéalo al responsable del proyecto.
+5. **Solo se admiten** definiciones exactas y estables (por ejemplo, 1 kg = 1000 g) y analizadores de lenguajes formales con gramática cerrada (JSON, diff, expresiones matemáticas). No pueden usarse para deducir intención ni significado.
+6. **El código anterior que no cumpla esta norma no se amplía ni se toma como precedente.** Se sustituye por un mecanismo general cuando se trabaje en esa parte.
+
 ## Registro y reporte estricto de ejemplos y salidas actuales
 
 Para no mezclar peras con manzanas, todo reporte, tabla o comparativa de ejemplos de Deltoryx debe cumplir estas reglas sin excepción:

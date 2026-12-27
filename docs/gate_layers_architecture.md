@@ -117,7 +117,7 @@ See [Contract, Integration & Capacity API](gate_layers_api.md) for schemas and f
 
 ## Evaluation Boundaries
 
-Deterministic `pytest` checks validate contracts, provenance, unit checks, capacity advisors, authorization, and HTTP framing; they are not a measure of live LLM accuracy. Live evaluations enter through `verify_claim` or the v4 HTTP API using a real LLM without reference answers, manual plans, response caches, or mock fallbacks. See `evidence/gate_layers/README.md` in the platform repository for historical receipts and current `HEAD` status.
+Deterministic `pytest` checks validate contracts, provenance, unit checks, capacity advisors, authorization, and HTTP framing; they are not a measure of live LLM accuracy. Live evaluations enter through `verify_claim` or the v4 HTTP API using a real LLM without reference answers, manual plans, response caches, or mock fallbacks.
 
 ## Planner 17 evidence and repair contract
 

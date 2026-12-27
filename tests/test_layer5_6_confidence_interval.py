@@ -168,8 +168,8 @@ def test_threshold_and_wilson_validation():
 
 
 def test_api_reads_escalation_thresholds_from_environment(monkeypatch):
-    # The HTTP API lives in the platform repository, so this check runs only there.
-    api_main = pytest.importorskip("api.main", reason="requires the platform HTTP API")
+    # The HTTP service is not distributed here, so this check runs only where it is installed.
+    api_main = pytest.importorskip("api.main", reason="requires the HTTP service")
 
     monkeypatch.setenv("NVIDIA_API_KEY", "primary-key-placeholder")
     monkeypatch.setenv("DELTORYX_MIN_CONFIDENCE_LOWER", "0.80")

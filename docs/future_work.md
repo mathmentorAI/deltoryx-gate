@@ -4,7 +4,7 @@ Work continues exclusively on the [six-layer architecture](gate_layers_architect
 
 ## Conditional proofs after planner 38
 
-Implemented across `claim-layer` commits `113395a`, `9163001`, and `57cae52`:
+Implemented before this repository's public history (internal revisions `113395a`, `9163001`, and `57cae52`):
 
 - Normalized complementary inequality guards and two-operand `min`/`max` vs `choose(a < b, a, b)` idioms onto base-unit rational forms, eliminated strictly implied redundant bounds, and pruned untaken `choose(...)` branches (`branch_dependencies`, `active_leaves`) across `branch_proof.py`, `equivalence.py`, and `continuity.py` while preserving strict endpoints, denominator `nonzero` obligations, and original `decisions` traces.
 - Compiled cited dimensionless and guarded constant helper steps (`qty(val, null)` / scalars) with rule/applicability propagation and step-scoped formula diagnostics (`intermediate.py`), and ensured `abstention` reviews do not misflag valid `is_present` refutations (`obligations.py`).

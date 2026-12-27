@@ -175,21 +175,15 @@ deltoryx-gate doctor --json
 
 Flags: `--base-url`, `--model`, `--api-key-env`, `--timeout`, `--max-tokens`, `--max-retries`, `--enable-thinking`/`--no-enable-thinking`, `--reasoning-effort`, `--corpus-chars`, `--max-source-chars`, `--offline`, `--json`. Exits `0` on `ok`/`warning`, `1` on `error`.
 
-## Platform Service, Persistence & Evaluation Scripts
+## HTTP Service Configuration & Persistence
 
-Start the HTTP service from the platform root:
+The HTTP service is not distributed in this repository. Use the Python API or the CLI. This section documents the contract of existing deployments.
 
-```bash
-python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
-```
-
-Supported environment variables:
+Environment variables:
 
 - **Primary planner**: `DELTORYX_PLANNER_API_KEY_ENV`, `DELTORYX_PLANNER_BASE_URL`, `DELTORYX_PLANNER_MODEL`, `DELTORYX_PLANNER_TIMEOUT`, `DELTORYX_PLANNER_MAX_TOKENS`, `DELTORYX_PLANNER_ENABLE_THINKING`, `DELTORYX_PLANNER_REASONING_EFFORT`, `DELTORYX_PLANNER_MAX_RETRIES`, `DELTORYX_PLANNER_SYNTHESIS_MODE`, `DELTORYX_PLANNER_STRUCTURED_OUTPUT`, `DELTORYX_ALLOW_DEGRADED_CAPACITY`.
 - **Optional repair planner**: `DELTORYX_REPAIR_MODEL`, `DELTORYX_REPAIR_BASE_URL`, `DELTORYX_REPAIR_API_KEY_ENV`, `DELTORYX_REPAIR_TIMEOUT`, `DELTORYX_REPAIR_MAX_TOKENS`, `DELTORYX_REPAIR_ENABLE_THINKING`, `DELTORYX_REPAIR_REASONING_EFFORT`, `DELTORYX_REPAIR_SYNTHESIS_MODE`, `DELTORYX_ALLOW_FRESH_TASK_ON_ESCALATION`.
 - **Escalation & action policy**: `DELTORYX_MIN_CONFIDENCE_LOWER`, `DELTORYX_MAX_UNCERTAINTY_WIDTH`, `DELTORYX_ACTION_POLICY_FILE`.
-
-From the platform repository, live evaluation scripts invoke real providers (`scripts/evaluate_gate_layers.py --suite all|ocr|temporal` and `scripts/live_claims_api_check.py`).
 
 SQLite persistence (`CLAIMLAYER_AUDIT_DB`, default `.build/gate_audit.db`) stores exclusively `gate-layers-1` receipts in `gate_receipts`. Inspection routes: `GET /api/v1/v4/receipts`, `GET /api/v1/v4/receipts/{receipt_id}`, `GET /api/v1/v4/telemetry`, and `GET /health`. Receipts store submitted sources and raw planner responses; credentials and authorization headers are never persisted.
 

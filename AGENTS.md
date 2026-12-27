@@ -18,7 +18,7 @@ No se deben restaurar motores, rutas, interfaces, ejemplos ni ejecutables de ver
 
 Para no mezclar peras con manzanas, todo reporte, tabla o comparativa de ejemplos de Deltoryx debe cumplir estas reglas sin excepción:
 
-1. **Solo la versión actual (`HEAD`) cuenta como resultado actual.** Al informar resultados de ejemplos, declara siempre el commit exacto (`git rev-parse --short HEAD` del repo raíz y de `claim-layer`), la versión de prompt (`DERIVATION_PLANNER_PROMPT_VERSION`), el modelo y proveedor reales, los parámetros activos (`thinking`, `max_tokens`, `structured_output`, reintentos y umbrales `min_confidence_lower` / `max_uncertainty_width`) y la ruta del recibo JSON de esa corrida.
+1. **Solo la versión actual (`HEAD`) cuenta como resultado actual.** Al informar resultados de ejemplos, declara siempre el commit exacto (`git rev-parse --short HEAD`), la versión de prompt (`DERIVATION_PLANNER_PROMPT_VERSION`), el modelo y proveedor reales, los parámetros activos (`thinking`, `max_tokens`, `structured_output`, reintentos y umbrales `min_confidence_lower` / `max_uncertainty_width`) y la ruta del recibo JSON de esa corrida.
 2. **Prohibido mezclar resultados ejecutados con no ejecutados o con tests unitarios.** Nunca incluyas en una misma tabla de resultados del producto:
    - casos de `evaluation/inputs.json` que no se ejecutaron en esa misma corrida con LLM real;
    - salidas esperadas o teóricas mezcladas con salidas reales observadas;
@@ -30,11 +30,11 @@ Para no mezclar peras con manzanas, todo reporte, tabla o comparativa de ejemplo
 
 ## Idioma de documentación y README en GitHub
 
-Para ambos repositorios (`deltoryx-platform-v1` y `deltoryx-gate` / `claim-layer`), mantener de forma permanente:
+`deltoryx-gate` es el único repositorio del producto. Mantener de forma permanente:
 
 1. **README principal en inglés (`README.md`)**: la portada de GitHub (`README.md`) se mantiene siempre en **inglés**, con un enlace visible en la parte superior a su traducción al español (`README.es.md`).
 2. **Traducción al español sincronizada (`README.es.md`)**: mantener `README.es.md` en español con un enlace visible en la parte superior de vuelta a `README.md`. Si en algún destino solo se admite un único README, se usa exclusivamente el inglés (`README.md`).
-3. **Documentación técnica en inglés**: toda la documentación técnica del repositorio (`docs/*.md`, `claim-layer/docs/*.md`, `integrations/**/README.md`, `evidence/**/README.md`) se escribe y actualiza siempre en **inglés**. No revertir a español `README.md` ni la documentación técnica en futuras actualizaciones.
+3. **Documentación técnica en inglés**: toda la documentación técnica del repositorio (`docs/*.md`) se escribe y actualiza siempre en **inglés**. No revertir a español `README.md` ni la documentación técnica en futuras actualizaciones.
 
 ## Documentos internos
 

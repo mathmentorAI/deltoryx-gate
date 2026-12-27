@@ -3,11 +3,9 @@ name: integrate-deltoryx-gate
 description: Integrate Deltoryx Gate 4.0.0 (`claimlayer.v4.planner.verify_claim` / `deltoryx-gate` CLI) into a Python codebase or agent workflow with BYOK OpenAI-compatible providers and fail-fast capacity checks. Use whenever a developer or coding agent asks to embed claim verification, configure `check-capacity` or `doctor`, or enforce `ActionPolicy` gating.
 ---
 
-# Integrate Deltoryx Gate (`claim-layer` / `deltoryx-gate` 4.0.0)
+# Integrate Deltoryx Gate (`deltoryx-gate` 4.0.0)
 
 Use this skill when embedding **Deltoryx Gate 4.0.0** (`gate-layers-1`, prompt `gate-layers-planner-38`) directly into Python code or CLI workflows.
-
-> If you need the HTTP verification server (`POST /api/v1/v4/claims/verify`, `POST /api/v1/v4/capacity/check`, `GET /api/v1/v4/config`) or an off-surface `Stop` completion hook for `google-research/harness2` / Claude Code / Codex, also clone and configure the platform wrapper repo: `https://github.com/mathmentorAI/deltoryx-platform-v1` (see its `docs/quickstart-integration.md` and `skills/integrate-deltoryx-gate/SKILL.md`).
 
 ## Non-Negotiable Safety & Architecture Rules
 
@@ -125,4 +123,4 @@ is_allowed = bool(gated.decision.payload["authorized"]) and decision_is_current(
 2. `deltoryx-gate doctor --offline` exits `0`.
 3. `deltoryx-gate check-capacity --strict` matches target corpus size without `status="insufficient"`.
 4. Integration checks `decision["authorized"]`, `decision["escalation_category"]`, and `decision["human_summary"]` explicitly instead of treating `INFORM` or exit `0` as approval.
-5. Reference benchmark (80 unseen MedCalc-Bench v1.2 cases on `a8f7bee` / `57cae52`, `gate-layers-planner-38`): https://github.com/mathmentorAI/deltoryx-platform-v1/blob/main/docs/medcalc-bench-evaluation.md (`76/80` Arm C / `76/77` source-complete, `20/20` safety controls, `56/80` vs `38/80` Arm B/A).
+5. Reference benchmark (80 unseen MedCalc-Bench v1.2 cases on `a8f7bee` / `57cae52`, `gate-layers-planner-38`): `76/80` Arm C / `76/77` source-complete, `20/20` safety controls, `56/80` vs `38/80` Arm B/A.

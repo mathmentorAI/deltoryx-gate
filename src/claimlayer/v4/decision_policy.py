@@ -1,0 +1,424 @@
+"""Layer 6: explicit application authorization; default decisions only inform."""
+from __future__ import annotations
+from dataclasses import dataclass
+import math
+from typing import Any, Mapping, Sequence
+from ..semantic.models import digest
+from .conclusions import offer_conclusion, prior_answer_for_review, resolve_objective
+from .vocabulary import STANDARD_UNITS
+from .contracts import GateResult, ContextBundle, TaskSpec, VerificationReceipt, DecisionReceipt
+from .reconstruction import GRADES, grade_at_least
+
+
+def _validate_threshold(name: str, value: float | None) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f'{name} must be a number in [0, 1] or None')
+    f = float(value)
+    if not math.isfinite(f) or not 0.0 <= f <= 1.0:
+        raise ValueError(f'{name} must be finite in [0, 1]')
+    return round(f, 6)
+
+
+@dataclass(frozen=True)
+class ActionPolicy:
+    policy_id: str
+    version: str
+    operation_id: str
+    payload_digest: str
+    accept_model_interpretation: bool
+    context_digest: str
+    pass_min_grade: str = 'B'
+    require_full_claim_coverage: bool = True
+    min_confidence_lower: float | None = None
+    max_uncertainty_width: float | None = None
+
+    def __post_init__(self):
+        if not all(isinstance(v,str) and v.strip() for v in (self.policy_id,self.version,self.operation_id,self.payload_digest,self.context_digest)):
+            raise ValueError('An action policy must identify policy, version, operation and payload digest')
+        if type(self.accept_model_interpretation) is not bool or type(self.require_full_claim_coverage) is not bool or self.pass_min_grade not in GRADES:
+            raise ValueError('Invalid action policy')
+        object.__setattr__(self, 'min_confidence_lower', _validate_threshold('min_confidence_lower', self.min_confidence_lower))
+        object.__setattr__(self, 'max_uncertainty_width', _validate_threshold('max_uncertainty_width', self.max_uncertainty_width))
+
+
+def _extract_contradiction_witnesses(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Collect verified Layer-3 premise witnesses backing formally contradicted goals."""
+    by_id: dict[str, Mapping[str, Any]] = {}
+    for rec in vp.get("evidence_checks") or ():
+        if isinstance(rec, Mapping) and rec.get("claim_id") is not None:
+            by_id[str(rec["claim_id"])] = rec
+
+    witnesses: list[dict[str, Any]] = []
+    for g in vp.get("goals") or ():
+        if not isinstance(g, Mapping):
+            continue
+        if g.get("derivation_status") != "valid" or g.get("formal_comparison") != "contradicted":
+            continue
+        conc = g.get("conclusion") if isinstance(g.get("conclusion"), Mapping) else {}
+        steps = [s for s in (g.get("verified_steps") or ()) if isinstance(s, Mapping)]
+        by_conc = {str(s.get("conclusion_id")): s for s in steps if s.get("conclusion_id") is not None}
+
+        leaf_ids: list[str] = []
+        seen_leaves: set[str] = set()
+        root_cid = conc.get("claim_id")
+        if root_cid is not None and str(root_cid) in by_conc:
+            stack = [str(root_cid)]
+            visited_nodes: set[str] = set()
+            while stack:
+                node_id = stack.pop()
+                if node_id in visited_nodes:
+                    continue
+                visited_nodes.add(node_id)
+                st = by_conc.get(node_id)
+                if st is not None:
+                    # Push in reverse so earlier premises are visited first in LIFO stack
+                    for pid in reversed([str(p) for p in (st.get("premises") or ())]):
+                        stack.append(pid)
+                elif node_id in by_id and node_id not in seen_leaves:
+                    seen_leaves.add(node_id)
+                    leaf_ids.append(node_id)
+        if not leaf_ids:
+            for st in steps:
+                for raw_pid in st.get("premises") or ():
+                    pid = str(raw_pid)
+                    if pid in by_id and pid not in seen_leaves:
+                        seen_leaves.add(pid)
+                        leaf_ids.append(pid)
+
+        for pid in (g.get('proof') or {}).get('applicability_leaves',[]):
+            if pid in by_id and pid not in leaf_ids:
+                leaf_ids.append(pid)
+        grounded_premises: list[dict[str, Any]] = []
+        for pid in leaf_ids:
+            rec = by_id[pid]
+            ev = rec.get("evidence") if isinstance(rec.get("evidence"), Mapping) else {}
+            grounded_premises.append({
+                "claim_id": pid,
+                "kind": rec.get("kind"),
+                "grade": rec.get("grade"),
+                "value": rec.get("value"),
+                "unit": rec.get("unit"),
+                "unit_provenance": rec.get("unit_provenance"),
+                "value_provenance": rec.get("value_provenance"),
+                "entity": rec.get("entity"),
+                "predicate": rec.get("predicate"),
+                "document_id": ev.get("document_id"),
+                "quote": ev.get("quote"),
+            })
+        rel = g.get("reliability") if isinstance(g.get("reliability"), Mapping) else {}
+        witnesses.append({
+            "goal_id": g.get("goal_id"),
+            "grade": rel.get("grade"),
+            "conclusion_value": conc.get("value"),
+            "conclusion_unit": conc.get("unit"),
+            "grounded_premises": grounded_premises,
+        })
+    return witnesses
+
+
+def _build_human_summary(
+    *,
+    disposition: str,
+    escalation_category: str | None,
+    reasons: Sequence[str],
+    vp: Mapping[str, Any],
+    capacity_advisories: Sequence[Mapping[str, Any]],
+    contradiction_witnesses: Sequence[Mapping[str, Any]] = (),
+) -> str:
+    """Translate technical decision/verification codes into plain-language explanation."""
+    if escalation_category == "capacity_limit":
+        codes = [str(a.get("code") or "") for a in capacity_advisories if a.get("code")]
+        suffix = f" ({', '.join(codes)})" if codes else ""
+        return (
+            f"No se emitió veredicto probatorio porque el verificador alcanzó un límite de capacidad configurado{suffix}. "
+            "Revisa `capacity_advisory` / `capacity_remediation` para ampliar tokens, tiempo o alcance de fuentes."
+        )
+    if escalation_category == "infrastructure_error":
+        return (
+            "No se emitió veredicto probatorio porque el proveedor LLM no respondió o devolvió error de red/servicio."
+        )
+    if escalation_category == "planner_defect":
+        issue_codes: list[str] = []
+        for iss in [*vp.get("issues", ()), *vp.get("source_issues", ())]:
+            c = str(iss.get("code") or "")
+            if c and c not in issue_codes:
+                issue_codes.append(c)
+        for g in vp.get("goals", ()):
+            for iss in g.get("issues", ()):
+                c = str(iss.get("code") or "")
+                if c and c not in issue_codes:
+                    issue_codes.append(c)
+        if any(c in ("EVENT_VALUE_MISMATCH", "VALUE_NOT_IN_EVIDENCE", "ENTITY_VALUE_CLAUSE_MISMATCH") for c in issue_codes):
+            why = "el planificador no pudo vincular literalmente la cifra o atributo con la cláusula fuente citada"
+        elif "INCOMPATIBLE_TARGET_DIMENSIONS" in issue_codes or "MISSING_COMPARISON_UNIT" in issue_codes:
+            why = "el planificador propuso unidades o dimensiones incompatibles entre la meta y el cálculo"
+        elif "FORMAL_TARGET_MISMATCH" in issue_codes or "IDENTITY_CHANGES_PROPOSITION" in issue_codes:
+            why = "la derivación propuesta alteró sujeto, predicado o alcance respecto a la meta formal"
+        else:
+            why = "el planificador emitió una propuesta formal incompleta o inválida"
+        code_hint = f" [{', '.join(issue_codes[:3])}]" if issue_codes else ""
+        return (
+            f"Escalado interno del verificador{code_hint}: {why}. "
+            "Esto NO significa que la afirmación sea verdadera ni falsa; requiere reformulación o revisión humana."
+        )
+    if escalation_category == "insufficient_evidence":
+        return (
+            "Evidencia insuficiente o no concluyente en las fuentes aportadas para confirmar o refutar formalmente la afirmación."
+        )
+    if escalation_category == "confidence_threshold":
+        return (
+            "Los límites formales de confianza/incertidumbre no superaron el umbral configurado para aceptar el resultado."
+        )
+    if escalation_category == "policy_requirement":
+        return (
+            f"No autorizado por la política de aplicación ({', '.join(reasons) or 'criterio de política no satisfecho'})."
+        )
+    if disposition in ("INFORM", "PASS"):
+        goals = vp.get("goals") or []
+        if any(g.get("formal_comparison") == "contradicted" for g in goals):
+            base = "Verificación formal completada: se detectó una contradicción formal frente a las fuentes."
+            snippets: list[str] = []
+            for w in contradiction_witnesses:
+                for gp in w.get("grounded_premises") or ():
+                    if gp.get("value") is None and not gp.get("quote"):
+                        continue
+                    val_str = f"{gp.get('value')} {gp.get('unit')}".strip() if gp.get("value") is not None else ""
+                    q = str(gp.get("quote") or "").strip()
+                    q_short = (q[:140] + "...") if len(q) > 140 else q
+                    if val_str and q_short:
+                        snippets.append(f"{val_str} («{q_short}»)")
+                    elif val_str:
+                        snippets.append(val_str)
+                    elif q_short:
+                        snippets.append(f"«{q_short}»")
+                    if len(snippets) >= 2:
+                        break
+                if len(snippets) >= 2:
+                    break
+            if snippets:
+                return f"{base} Premisas citadas: {'; '.join(snippets)}."
+            return base
+        if goals and all(g.get("formal_comparison") == "satisfied" for g in goals):
+            return "Verificación formal completada: todas las metas formales quedaron satisfechas por las fuentes."
+        return "Verificación formal completada en modo informativo."
+    return f"Resultado '{disposition}' ({', '.join(reasons)})."
+
+
+def answer_resolution(vp, disposition, progress, state):
+    """Separate the submitted assertion from a qualified, independently reproduced alternative."""
+    response = dict(status='review_required', candidate=None, automatically_substituted=False)
+    goals = vp.get('goals',[])
+    if (disposition!='INFORM' or vp.get('derivation_status')!='valid'
+            or vp.get('semantic_review')!='no_objection' or len(goals)!=1):
+        return response
+    g = goals[0]
+    response['submitted'] = g['target']
+    response['precision'] = g.get('precision')
+    if state and state['response_kind']=='question' and g.get('proof_verdict')=='derived':
+        response['status']='derived'
+        return response
+    if g['formal_comparison']=='satisfied':
+        response['status']='supported'
+        return response
+    if g['formal_comparison']!='contradicted':
+        return response
+    response['status']='refuted'
+    if (not state or state['response_kind']!='answer' or not progress
+            or progress['answer_goals']!=[g['goal_id']] or g['target']['conditions']
+            or g['target']['polarity']!=1):
+        return response
+    checks = progress['checks']
+    repeated = (not vp.get('unmet_inputs') and all(c['status']=='rechecked' for c in progress.get('repair_checks',[]))
+                and any(c['kind']=='result' and c['current_id']==g['goal_id'] for c in checks)
+                and all(c['status']=='rechecked' for c in checks))
+    response['candidate'] = dict(conclusion=g['conclusion'], grade=(g.get('reliability') or {}).get('grade'),
+                                 assumptions=g['assumptions'], reproduced=repeated, review_required=True)
+    response['status'] = ('rounding_review' if (g.get('precision') or {}).get('relation')=='compatible_if_rounded'
+                          else 'reproduced_discrepancy' if repeated else 'unconfirmed_discrepancy')
+    return response
+
+
+def decide(context: ContextBundle, task: TaskSpec | None, verification: VerificationReceipt, *,
+           previous_result: GateResult | None = None, unit_registry=STANDARD_UNITS,
+           action_policy: ActionPolicy | None = None, operation: Mapping[str,Any] | None = None,
+           infrastructure: bool = False,
+           capacity_limit: bool = False,
+           capacity_advisories: Sequence[Mapping[str, Any]] = (),
+           min_confidence_lower: float | None = None,
+           max_uncertainty_width: float | None = None) -> DecisionReceipt:
+    eff_min_lower = action_policy.min_confidence_lower if (action_policy is not None and action_policy.min_confidence_lower is not None) else _validate_threshold('min_confidence_lower', min_confidence_lower)
+    eff_max_width = action_policy.max_uncertainty_width if (action_policy is not None and action_policy.max_uncertainty_width is not None) else _validate_threshold('max_uncertainty_width', max_uncertainty_width)
+
+    vp=verification.payload;goals=vp.get('goals',[]);reasons=[]
+    coverage=(task.payload.get('claim_coverage') if task is not None else None) or {}
+    active_iv=vp.get('empirical_confidence_interval') or vp.get('confidence_interval')
+    disposition='INFORM';authorized=False;scope='report';escalation_category=None
+    dependencies_current=verification.depends_on(context) and (task is None or verification.depends_on(task))
+    state=context.payload.get('continuity')
+    progress=vp.get('objective_progress')
+    if state and not progress:
+        progress=dict(key=state['key'],turn=state['turn'],status='open',answer_goals=[],
+                      checks=[dict(obligation_id=i['obligation_id'],kind=i['kind'],category=i['category'],status='open',current_id=None)
+                              for i in state['prior']])
+    if not dependencies_current:
+        disposition='ESCALATE';escalation_category='stale_snapshot';reasons.append('VERIFICATION_SNAPSHOT_NOT_CURRENT')
+    elif infrastructure:
+        disposition='ESCALATE';escalation_category='infrastructure_error';reasons.append('PROVIDER_ERROR')
+    elif capacity_limit:
+        disposition='ESCALATE';escalation_category='capacity_limit';reasons.append('CAPACITY_LIMIT_EXCEEDED')
+    elif vp.get('semantic_review') in ('failed','flagged'):
+        disposition='ESCALATE';escalation_category='planner_defect';reasons.append('SEMANTIC_REVIEW_UNRESOLVED')
+    elif vp['derivation_status']=='incomplete':
+        has_missing_premises = any(bool(g.get('missing_premises')) for g in goals)
+        has_goal_issues = any(bool(g.get('issues')) for g in goals) or bool(vp.get('issues'))
+        if (vp.get('source_issues') or (has_goal_issues and not has_missing_premises)
+                or any(g.get('proof_verdict')=='unverified' for g in goals)):
+            disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
+        else:
+            disposition='ESCALATE';escalation_category='insufficient_evidence';reasons.append('INSUFFICIENT_EVIDENCE_IN_CORPUS')
+            for g in goals:
+                for mp in (g.get('missing_premises') or ()):
+                    if not isinstance(mp, Mapping):
+                        continue
+                    if mp.get('role') == 'pending_formal_obligations':
+                        for ob in (mp.get('obligations') or ()):
+                            if isinstance(ob, Mapping):
+                                for code in (ob.get('reasons') or ()):
+                                    cs = str(code)
+                                    if cs and cs not in reasons:
+                                        reasons.append(cs)
+                    elif mp.get('role') == 'formal_obligation':
+                        for code in str(mp.get('description') or '').split(';'):
+                            cs = code.strip()
+                            if cs and cs not in reasons:
+                                reasons.append(cs)
+    elif vp['derivation_status']!='valid':
+        disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
+    elif vp.get('unmet_inputs') and state and state['response_kind'] in ('answer','question'):
+        disposition='ESCALATE'
+        escalation_category='insufficient_evidence'
+        reasons.append('UNMET_SOURCE_REQUIREMENTS')
+    elif state and progress['status']!='fulfilled' and all(g['formal_comparison']=='satisfied' for g in goals):
+        disposition='ESCALATE';escalation_category='objective_unresolved';reasons.append('OPEN_PROOF_OBLIGATIONS')
+    elif action_policy is None:
+        threshold_breaches=[]
+        if active_iv is not None:
+            has_contradiction=any(g.get('formal_comparison')=='contradicted' for g in goals)
+            directional_certainty=(round(1.0-float(active_iv['upper']),6) if has_contradiction else float(active_iv['lower']))
+            if eff_min_lower is not None and directional_certainty<eff_min_lower:
+                threshold_breaches.append('CONFIDENCE_LOWER_BELOW_THRESHOLD')
+            if eff_max_width is not None and float(active_iv['width'])>eff_max_width:
+                threshold_breaches.append('UNCERTAINTY_WIDTH_ABOVE_THRESHOLD')
+        if threshold_breaches:
+            disposition='ESCALATE';escalation_category='confidence_threshold';reasons.extend(threshold_breaches)
+        else:
+            reasons.append('INFORMATION_ONLY_NO_ACTION_POLICY')
+    else:
+        scope='action'
+        non_conf_reasons=[]
+        conf_reasons=[]
+        if action_policy.context_digest!=context.content_digest:non_conf_reasons.append('POLICY_SNAPSHOT_MISMATCH')
+        if not action_policy.accept_model_interpretation:non_conf_reasons.append('MODEL_INTERPRETATION_NOT_ACCEPTED')
+        if not operation or operation.get('operation_id')!=action_policy.operation_id or digest(operation.get('payload'))!=action_policy.payload_digest:
+            non_conf_reasons.append('ACTION_PAYLOAD_NOT_BOUND_TO_POLICY')
+        if not goals or any(g['formal_comparison']!='satisfied' for g in goals):non_conf_reasons.append('ACTION_REQUIRES_ALL_GOALS_SATISFIED')
+        if any(not g.get('reliability') or not grade_at_least(g['reliability']['grade'],action_policy.pass_min_grade) for g in goals):
+            non_conf_reasons.append('EXECUTION_GRADE_BELOW_POLICY')
+        if any(g.get('target',{}).get('conditions') for g in goals):
+            non_conf_reasons.append('CONDITIONAL_PROOF_REQUIRES_DISCHARGE')
+        if action_policy.require_full_claim_coverage and not coverage.get('complete',False):
+            non_conf_reasons.append('CLAIM_COVERAGE_INCOMPLETE')
+        if active_iv is not None:
+            if eff_min_lower is not None and float(active_iv['lower'])<eff_min_lower:
+                conf_reasons.append('CONFIDENCE_LOWER_BELOW_THRESHOLD')
+            if eff_max_width is not None and float(active_iv['width'])>eff_max_width:
+                conf_reasons.append('UNCERTAINTY_WIDTH_ABOVE_THRESHOLD')
+        reasons=[*non_conf_reasons,*conf_reasons]
+        authorized=not reasons;disposition='PASS' if authorized else 'ESCALATE'
+        if authorized:reasons.append('EXPLICIT_ACTION_POLICY_SATISFIED')
+        else:escalation_category='policy_requirement' if non_conf_reasons else 'confidence_threshold'
+    witnesses = _extract_contradiction_witnesses(vp)
+    payload=dict(disposition=disposition,escalation_category=escalation_category,authorized=authorized,scope=scope,reasons=reasons,
+                 confidence_interval=vp.get('confidence_interval'),
+                 empirical_confidence_interval=vp.get('empirical_confidence_interval'),
+                 confidence_thresholds=dict(min_confidence_lower=eff_min_lower,max_uncertainty_width=eff_max_width),
+                 policy=action_policy.__dict__ if action_policy else None,
+                 operation_digest=digest(operation) if operation is not None else None,
+                 context_digest=context.content_digest,verification_digest=verification.content_digest,
+                 interpretation='model_proposed' if task is not None else 'not_available',
+                 capacity_advisory=[dict(item) for item in capacity_advisories],
+                 contradiction_witnesses=witnesses,
+                 human_summary=_build_human_summary(
+                     disposition=disposition,
+                     escalation_category=escalation_category,
+                     reasons=reasons,
+                     vp=vp,
+                     capacity_advisories=capacity_advisories,
+                     contradiction_witnesses=witnesses,
+                 ),
+                 claim_coverage=dict(complete=coverage.get('complete'),coverage_ratio=coverage.get('coverage_ratio'),
+                                     uncovered_spans=[sp['text'] for sp in coverage.get('uncovered_spans',[])]) if coverage else None,
+                 presentation=('Formal result for the model-structured goals and explicit premises; original-language interpretation is not certified by the core'
+                               + (f"; parts of the claim not covered by any goal: {[sp['text'] for sp in coverage.get('uncovered_spans',[])]}" if coverage.get('uncovered_spans') else '')))
+    interpretations = sorted({item for g in vp.get('goals', []) for item in g.get('assumptions', [])
+                              if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'unit_shared_by_model:', 'compound_unit_interpreted_by_model:'))})
+    if state and state['response_kind']=='question' and disposition=='INFORM':
+        payload['human_summary']='Cálculo de la pregunta original bajo las premisas citadas. No hay un valor afirmado que contrastar.'
+    payload['semantic_review']=vp.get('semantic_review','not_assessed')
+    payload['claim_assessment']=('review_required' if vp.get('semantic_review') in ('failed','flagged')
+                                 else 'partial' if not coverage.get('complete') else 'all_spans_covered')
+    payload['proof_verdicts'] = [
+        dict(goal_id=g.get('goal_id'), verdict=g.get('proof_verdict','unverified'),
+             hypotheses=(g.get('target') or {}).get('conditions', [])) for g in goals
+    ]
+    # Keep a disputed assertion distinct from the independently derived value.
+    payload['response_status'] = 'review_required'
+    payload['discrepancies'] = []
+    if disposition == 'INFORM' and vp['derivation_status'] == 'valid' and goals:
+        payload['discrepancies'] = [
+            dict(goal_id=g.get('goal_id'), asserted=(g.get('target') or {}).get('value'), derived=g.get('conclusion'),
+                 grade=(g.get('reliability') or {}).get('grade'))
+            for g in goals if g['formal_comparison']=='contradicted' and g.get('conclusion')]
+        if payload['discrepancies']:
+            payload['response_status'] = 'refuted'
+        elif all(g['formal_comparison']=='satisfied' for g in goals):
+            payload['response_status'] = 'supported_goals'
+    if state:
+        payload['objective_progress']=progress
+    payload['answer_resolution']=answer_resolution(vp,disposition,progress,state)
+    conclusion, check = offer_conclusion(previous_result, context, verification, payload, unit_registry)
+    payload['gate_conclusion'] = conclusion
+    payload['conclusion_check'] = check
+    if state:
+        payload['objective_resolution'] = resolve_objective(previous_result, context, verification, payload, unit_registry)
+    retained = prior_answer_for_review(previous_result,context,verification,payload)
+    if retained:
+        payload['prior_answer_for_review'] = retained
+        payload['human_summary'] += (
+            " Se refutó el motivo de la abstención. Se conserva el cálculo anterior para revisión humana. "
+            "Este turno no volvió a demostrar el cálculo.")
+    if conclusion:
+        answer = conclusion['answer']
+        quantity = f"{answer['value']} {answer.get('unit') or ''}".strip()
+        payload['human_summary'] += (
+            f" Deltoryx obtuvo {quantity} en dos derivaciones de la misma pregunta "
+            f"(grado {conclusion['grade']}). La conclusión depende de las fuentes y su interpretación. "
+            "Requiere revisión humana.")
+    payload['unit_interpretations'] = interpretations
+    if interpretations:
+        payload['human_summary'] += " Unidades interpretadas por el modelo: " + ", ".join(interpretations) + "."
+    return DecisionReceipt.create(payload,producer=dict(component='decision_policy',version='policy-3'),
+                                   parents=[context,verification]+([task] if task else []))
+
+
+def decision_is_current(decision: DecisionReceipt, context: ContextBundle, verification: VerificationReceipt,
+                        operation: Mapping[str,Any] | None = None,
+                        action_policy: ActionPolicy | None = None) -> bool:
+    p=decision.payload
+    if p['authorized'] and (action_policy is None or p['policy']!=action_policy.__dict__):
+        return False
+    return (verification.depends_on(context) and decision.depends_on(context) and decision.depends_on(verification)
+            and p['context_digest']==context.content_digest and p['verification_digest']==verification.content_digest
+            and p['operation_digest']==(digest(operation) if operation is not None else None))

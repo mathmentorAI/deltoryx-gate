@@ -1,0 +1,18 @@
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+build/
+dist/
+*.egg-info/
+src/*.egg-info/
+.build/
+.claimlayer/
+
+# Internal assessments belong in a private repository
+compliance-check-*.md

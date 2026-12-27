@@ -1,0 +1,5 @@
+include LICENSE
+include COMMERCIAL.md
+include COMMERCIAL.es.md
+include AGENTS.md
+recursive-include docs *.md

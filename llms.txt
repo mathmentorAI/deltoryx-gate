@@ -27,4 +27,5 @@ deltoryx-gate verify-claim --source 'doc_1=Today is Friday and we met two days e
 - [Agent Integration Skill](skills/integrate-deltoryx-gate/SKILL.md): Step-by-step instructions for coding agents integrating `deltoryx-gate` safely into Python apps or verification loops.
 - [Six-Layer Architecture](docs/gate_layers_architecture.md): Layer 1–6 responsibilities, provenance contracts, and fail-fast capacity guarantees.
 - [Contract & Integration API](docs/gate_layers_api.md): Python API, HTTP service schema, CLI flags (`verify-claim`, `check-capacity`, `doctor`), and `ActionPolicy` examples.
+- [MedCalc-Bench Evaluation](docs/medcalc-bench-evaluation.md): Live LLM results by batch, including escalations and mismatches.
 - [Development Priorities](docs/future_work.md): Roadmap and known model/API envelope profiles.

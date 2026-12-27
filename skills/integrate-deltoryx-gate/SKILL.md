@@ -123,4 +123,4 @@ is_allowed = bool(gated.decision.payload["authorized"]) and decision_is_current(
 2. `deltoryx-gate doctor --offline` exits `0`.
 3. `deltoryx-gate check-capacity --strict` matches target corpus size without `status="insufficient"`.
 4. Integration checks `decision["authorized"]`, `decision["escalation_category"]`, and `decision["human_summary"]` explicitly instead of treating `INFORM` or exit `0` as approval.
-5. Reference benchmark (80 unseen MedCalc-Bench v1.2 cases on `a8f7bee` / `57cae52`, `gate-layers-planner-38`): `76/80` Arm C / `76/77` source-complete, `20/20` safety controls, `56/80` vs `38/80` Arm B/A.
+5. Reference benchmark (80 unseen MedCalc-Bench v1.2 cases on `a8f7bee` / `57cae52`, `gate-layers-planner-38`): `76/80` Arm C / `76/77` source-complete, `20/20` safety controls, `56/80` vs `38/80` Arm B/A. Full report: https://github.com/mathmentorAI/deltoryx-gate/blob/main/docs/medcalc-bench-evaluation.md

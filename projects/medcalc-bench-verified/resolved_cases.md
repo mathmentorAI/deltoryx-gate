@@ -783,3 +783,30 @@ The comparison uses the first goal's certified conclusion. Numeric matches use i
 | `verified_295` | `295` | Fibrosis-4 (FIB-4) Index for Liver Fibrosis | `chat-fa6d03f0dad00b34b363324049528595` | `INFORM` | `supported` | `C` | `3.2` | 2 | 0 | PASS |
 | `verified_571` | `571` | Fractional Excretion of Sodium (FENa) | `chat-22173a2575de956bf82596ce9e4aeb99` | `INFORM` | `rounding_review` | `C` | `0.3804 percent` | 2 | 0 | PASS |
 | `verified_619` | `619` | Framingham Risk Score for Hard Coronary Heart Disease | `chat-d92d8481b80e6025a6db89e14ea4ce90` | `INFORM` | `rounding_review` | `E` | `1.8136 percent` | 2 | 0 | PASS |
+
+## 1s. Bloque 22 — Ejecución Deltoryx Gate MCP (Antigravity / `flash`, 20 casos en paralelo ×5, `bf3b1d4`)
+
+- **Resultado contra límites oficiales:** **`17/20` (`85.0%`)**, **`17/20` (`85.0%`)** en veredictos `INFORM`, `0` escalaciones, `3` fallos de interpretación clínica degradados a Grado `E` (`verified_131` Wells PE, `verified_936` APACHE II, `verified_59` CHA2DS2-VASc), `47` rondas totales (`7` reparaciones, `13/20` en 0 reparaciones).
+
+| Caso | Fila | Calculadora | Run ID | Disposición | Resolución | Grado | Resultado Gate | Rondas | Rep. | Ref. |
+| :--- | :---: | :--- | :--- | :--- | :--- | :---: | :--- | :---: | :---: | :---: |
+| `verified_244` | `244` | Revised Cardiac Risk Index for Pre-Operative Risk | `chat-e3ec6b7a2b2f30e092b7498ac812b3de` | `INFORM` | `supported` | `E` | `1 points` | 3 | 1 | PASS |
+| `verified_650` | `650` | SIRS Criteria | `chat-c81b7d761478438fd782cf8729a1f02e` | `INFORM` | `supported` | `E` | `3 points` | 2 | 0 | PASS |
+| `verified_954` | `954` | Sequential Organ Failure Assessment (SOFA) Score | `chat-c20583bd1576a5fa78856cbaef546838` | `INFORM` | `supported` | `E` | `14 points` | 2 | 0 | PASS |
+| `verified_424` | `424` | Serum Osmolality | `chat-1d777958172a8701713eaf7f61a8249d` | `INFORM` | `rounding_review` | `C` | `304.1389 mOsm/kg` | 2 | 0 | PASS |
+| `verified_394` | `394` | Sodium Correction for Hyperglycemia | `chat-cad4d884e1ca6f9fd96ca600d55efafc` | `INFORM` | `supported` | `C` | `130.408 mEq/L` | 2 | 0 | PASS |
+| `verified_1007` | `1007` | Steroid Conversion Calculator | `chat-510fd40750f60996cadb018b77eee7dc` | `INFORM` | `supported` | `C` | `4.3997 mg` | 2 | 0 | PASS |
+| `verified_1040` | `1040` | Target weight | `chat-e7a3dd97258a3b1814b74bae8103ad12` | `INFORM` | `supported` | `E` | `69.533 kg` | 2 | 0 | PASS |
+| `verified_236` | `236` | Wells' Criteria for DVT | `chat-bf484725c5b1128d658d0d022d73345b` | `INFORM` | `supported` | `E` | `3 points` | 3 | 1 | PASS |
+| `verified_131` | `131` | Wells' Criteria for Pulmonary Embolism | `chat-cd76cd548a4a2e6e08478a77b481a4ae` | `INFORM` | `supported` | `E` | `2.5 points` | 3 | 1 | FAIL |
+| `verified_936` | `936` | APACHE II Score | `chat-51dd5f0e08dca893fe9e71a40302acef` | `INFORM` | `supported` | `E` | `16 points` | 3 | 1 | FAIL |
+| `verified_766` | `766` | Adjusted Body Weight | `chat-201a807dad3ae6a57437a6eba9c5d6de` | `INFORM` | `rounding_review` | `E` | `65.0157 kg` | 2 | 0 | PASS |
+| `verified_829` | `829` | Albumin Corrected Anion Gap | `chat-536fd89205ffffdc8a267e0ec7036a15` | `INFORM` | `supported` | `C` | `15 mEq/L` | 2 | 0 | PASS |
+| `verified_858` | `858` | Albumin Corrected Delta Gap | `chat-a7aa4e142223f9831b9654c828dd7a03` | `INFORM` | `supported` | `C` | `-0.75 mEq/L` | 2 | 0 | PASS |
+| `verified_863` | `863` | Albumin Corrected Delta Ratio | `chat-456a0e11dfaf6ac02e1a12a1cc0e47ff` | `INFORM` | `rounding_review` | `C` | `1.0833` | 3 | 1 | PASS |
+| `verified_536` | `536` | Anion Gap | `chat-df9ba4e0b41ba466dbed66a6f785c475` | `INFORM` | `supported` | `C` | `22.2 mEq/L` | 2 | 0 | PASS |
+| `verified_87` | `87` | Body Mass Index (BMI) | `chat-53c7528d6f8e39560fc09576e9913b51` | `INFORM` | `rounding_review` | `C` | `22.112 kg/m2` | 2 | 0 | PASS |
+| `verified_760` | `760` | Body Surface Area Calculator | `chat-1f8dcd58697a798781579ba4da603226` | `INFORM` | `rounding_review` | `C` | `1.8181 m^2` | 2 | 0 | PASS |
+| `verified_59` | `59` | CHA2DS2-VASc Score for Atrial Fibrillation Stroke Risk | `chat-8d52c4659ff666cf5a662ff7cac83686` | `INFORM` | `supported` | `E` | `3 points` | 2 | 0 | FAIL |
+| `verified_23` | `23` | CKD-EPI Equations for Glomerular Filtration Rate | `chat-464d7aa972c3809d77e96f134211df48` | `INFORM` | `rounding_review` | `E` | `48.441 mL/min/1.73m2` | 3 | 1 | PASS |
+| `verified_544` | `544` | CURB-65 Score for Pneumonia Severity | `chat-2362e7c825f825c6f48a32018bbb38a9` | `INFORM` | `supported` | `E` | `5 points` | 3 | 1 | PASS |

@@ -2,8 +2,8 @@
   "benchmark": "MedCalc-Bench-Verified",
   "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
   "total_benchmark_rows": 1100,
-  "resolved_rows_count": 596,
-  "pending_rows_count": 504,
+  "resolved_rows_count": 616,
+  "pending_rows_count": 484,
   "block_size": 20,
   "total_blocks": 47,
   "generated_at_utc": "2026-12-23T17:11:57.027694+00:00",
@@ -684,8 +684,8 @@
       "file": "blocks/block_22.json",
       "count": 20,
       "distinct_calculators": 20,
-      "status": "pending",
-      "assigned_to": null,
+      "status": "completed",
+      "assigned_to": "antigravity/flash",
       "row_numbers": [
         "244",
         "650",
@@ -707,7 +707,9 @@
         "59",
         "23",
         "544"
-      ]
+      ],
+      "passed": 17,
+      "escalated": 0
     },
     {
       "block_id": "block_23",

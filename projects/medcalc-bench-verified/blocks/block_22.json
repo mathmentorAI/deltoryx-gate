@@ -2,8 +2,8 @@
   "benchmark": "MedCalc-Bench-Verified",
   "dataset_sha256": "9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d",
   "block_id": "block_22",
-  "status": "pending",
-  "assigned_to": null,
+  "status": "completed",
+  "assigned_to": "antigravity/flash",
   "count": 20,
   "distinct_calculators": 20,
   "cases": [
@@ -12,140 +12,171 @@
       "case_id": "verified_244",
       "calculator_name": "Revised Cardiac Risk Index for Pre-Operative Risk",
       "category": "risk",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "650",
       "case_id": "verified_650",
       "calculator_name": "SIRS Criteria",
       "category": "diagnosis",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "954",
       "case_id": "verified_954",
       "calculator_name": "Sequential Organ Failure Assessment (SOFA) Score",
       "category": "risk",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "424",
       "case_id": "verified_424",
       "calculator_name": "Serum Osmolality",
       "category": "lab test",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "394",
       "case_id": "verified_394",
       "calculator_name": "Sodium Correction for Hyperglycemia",
       "category": "lab test",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "1007",
       "case_id": "verified_1007",
       "calculator_name": "Steroid Conversion Calculator",
       "category": "dosage",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "1040",
       "case_id": "verified_1040",
       "calculator_name": "Target weight",
       "category": "physical",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "236",
       "case_id": "verified_236",
       "calculator_name": "Wells' Criteria for DVT",
       "category": "risk",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "131",
       "case_id": "verified_131",
       "calculator_name": "Wells' Criteria for Pulmonary Embolism",
       "category": "risk",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": false
     },
     {
       "row_number": "936",
       "case_id": "verified_936",
       "calculator_name": "APACHE II Score",
       "category": "risk",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": false
     },
     {
       "row_number": "766",
       "case_id": "verified_766",
       "calculator_name": "Adjusted Body Weight",
       "category": "physical",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "829",
       "case_id": "verified_829",
       "calculator_name": "Albumin Corrected Anion Gap",
       "category": "lab test",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "858",
       "case_id": "verified_858",
       "calculator_name": "Albumin Corrected Delta Gap",
       "category": "lab test",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "863",
       "case_id": "verified_863",
       "calculator_name": "Albumin Corrected Delta Ratio",
       "category": "lab test",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "536",
       "case_id": "verified_536",
       "calculator_name": "Anion Gap",
       "category": "lab test",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "87",
       "case_id": "verified_87",
       "calculator_name": "Body Mass Index (BMI)",
       "category": "physical",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "760",
       "case_id": "verified_760",
       "calculator_name": "Body Surface Area Calculator",
       "category": "physical",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "59",
       "case_id": "verified_59",
       "calculator_name": "CHA2DS2-VASc Score for Atrial Fibrillation Stroke Risk",
       "category": "risk",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": false
     },
     {
       "row_number": "23",
       "case_id": "verified_23",
       "calculator_name": "CKD-EPI Equations for Glomerular Filtration Rate",
       "category": "lab test",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     },
     {
       "row_number": "544",
       "case_id": "verified_544",
       "calculator_name": "CURB-65 Score for Pneumonia Severity",
       "category": "risk",
-      "status": "pending"
+      "status": "completed",
+      "reference_match": true
     }
-  ]
+  ],
+  "summary": {
+    "passed": 17,
+    "failed": 3,
+    "escalated": 0,
+    "total_rounds": 47,
+    "total_repairs": 7,
+    "zero_repair_cases": 13,
+    "platform_commit": "bf3b1d4",
+    "gate_commit": "bf3b1d4",
+    "completed_at_utc": "2026-12-27T14:27:52.493392+00:00"
+  }
 }

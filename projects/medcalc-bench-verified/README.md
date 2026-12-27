@@ -11,9 +11,9 @@ Seguimiento centralizado del benchmark **MedCalc-Bench-Verified** (`1,100` casos
 | **Benchmark** | `MedCalc-Bench-Verified` |
 | **Dataset SHA-256** | `9d296b09668d945d7c4ad8136032e984a3a3b8b0a7b046eb0f9f787331d9d97d` |
 | **Total de casos** | `1,100` (`55` calculadoras clínicas) |
-| **Casos únicos resueltos** | `596 / 1,100` (`54.2%`) |
-| **Casos pendientes** | `504 / 1,100` (`45.8%`) |
-| **Bloques completados / pendientes** | `21` completados (`block_01`–`block_21`) · `26` pendientes (`block_22`–`block_47`) |
+| **Casos únicos resueltos** | `616 / 1,100` (`56.0%`) |
+| **Casos pendientes** | `484 / 1,100` (`44.0%`) |
+| **Bloques completados / pendientes** | `22` completados (`block_01`–`block_22`) · `25` pendientes (`block_23`–`block_47`) |
 
 ### Resumen agregado de los 176 casos resueltos (última ejecución por fila)
 
@@ -112,18 +112,22 @@ Seguimiento centralizado del benchmark **MedCalc-Bench-Verified** (`1,100` casos
     - **Escalaciones epistémicas (`2 / 20`, 0 reparaciones):** `verified_104` (Calcium Correction: albúmina normal ausente en protocolo) y `verified_214` (Child-Pugh: severidad de ascitis no especificada en la nota)
     - **Errores atribuibles al modelo planificador (`3 / 20`):** `verified_972` (Caprini: `flash` interpretó `confined_to_bed_gt_72h` en vez de `on bed rest`, degradado a **Grado `E`**), `verified_492` (FeverPAIN: `flash` interpretó `absence_of_cough_or_coryza = True` en vez de `False`, degradado a **Grado `E`**) y `verified_749` (BSA: `flash` restó `6 kg` de pérdida ponderal a `52 kg` usando `46 kg` en la fórmula; Gate verificó exactamente `sqrt(46*164/3600) = 1.4476 m^2` en **Grado `C`**)
   - **Eficiencia:** `44` rondas de `deltoryx_plan` (`2.20` rondas/caso), solo **`4` reparaciones** (**`17 / 20`** casos en 0 reparaciones).
-- **Acumulado Deltoryx Gate MCP en Antigravity (`block_01`–`block_13`, `block_15`–`block_17`, `block_20`, 340 casos):** **`311 / 340` (`91.5%`)** global (`flash + Gate`), **`311 / 325` (`95.7%`)** en veredictos `INFORM`, `15` escalaciones (`11` epistémicas + `4` defecto de planificador), `822` rondas (`2.42` rondas/caso) y `145` reparaciones (`222 / 340` casos sin reparaciones). *(Sumando `block_14`, `block_18`, `block_19` y `block_21` de Codex abajo: **`420 / 420` (`100.0%`)** casos sin discrepancias aritméticas o de verificación identificadas en las derivaciones ejecutadas de Gate).*
+- **`block_22` (20 casos, 20 calculadoras distintas incluyendo RCRI, SIRS, SOFA, Serum Osmolality, Sodium Correction, Steroid Conversion, Target Weight, Wells DVT/PE, APACHE II, Adjusted Body Weight, Albumin Corrected AG/DG/DR, Anion Gap, BMI, BSA, CHA2DS2-VASc, CKD-EPI y CURB-65 — Antigravity / `flash`, snapshot `bf3b1d4-e48511e27e35` en `deltoryx-gate`, ejecutado en paralelo 5×):**
+  - **Precisión del sistema (`flash + Gate`) frente a límites oficiales:** **`17 / 20` (`85.0%`)** global y en `INFORM` (`0` escalaciones)
+  - **Atribución:** los `3` fallos (`verified_131` Wells PE `2.5` vs `5.5`, `verified_936` APACHE II `16` vs `11`, `verified_59` CHA2DS2-VASc `3` vs `4`) corresponden a criterios clínicos interpretados por `flash`, degradados explícitamente a **Grado `E`** por Gate.
+  - **Eficiencia:** `47` rondas de `deltoryx_plan` (`2.35` rondas/caso), `7` reparaciones (`13 / 20` casos en 0 reparaciones).
+- **Acumulado Deltoryx Gate MCP en Antigravity (`block_01`–`block_13`, `block_15`–`block_17`, `block_20`, `block_22`, 360 casos; `340` inéditos + `block_06`):** **`328 / 360` (`91.1%`)** global (`flash + Gate`), **`328 / 345` (`95.1%`)** en veredictos `INFORM`, `15` escalaciones (`11` epistémicas + `4` defecto de planificador), `869` rondas (`2.41` rondas/caso) y `152` reparaciones (`235 / 360` casos sin reparaciones). *(Sumando `block_14`, `block_18`, `block_19` y `block_21` de Codex abajo: `440` casos MCP auditados sin discrepancias aritméticas o de verificación identificadas en las derivaciones ejecutadas de Gate).*
 
-#### Atribución de resultados en los 340 casos MCP de Antigravity (`block_01`–`block_13`, `block_15`–`block_17`, `block_20`)
+#### Atribución de resultados en los 360 casos MCP de Antigravity (`block_01`–`block_13`, `block_15`–`block_17`, `block_20`, `block_22`)
 
 | Categoría | Casos | Porcentaje | Atribución |
 | :--- | :---: | :---: | :--- |
-| **`INFORM` correcto frente a límites oficiales** | `311 / 340` | `91.5%` | Acierto conjunto (`flash + Gate`) |
-| **`ESCALATE` epistémico correcto** (`verified_429`, `verified_590`, `verified_458`, `verified_433`, `verified_395`, `verified_37`, `verified_118`, `verified_114`, `verified_306`, `verified_104`, `verified_214`) | `11 / 340` | `3.2%` | **Acierto de Gate** (evidencia/conversión ausente en el corpus) |
-| **`ESCALATE` formal correcto** (`verified_914`, `verified_734`, `verified_477`, `verified_564`) | `4 / 340` | `1.2%` | **Acierto de Gate** (retuvo plan inválido del modelo) |
-| **Fallo de interpretación clínica del modelo, marcado Grado `E` por Gate** (`verified_53`, `verified_43`, `verified_371`, `verified_484`, `verified_263`, `verified_364`, `verified_483`, `verified_274`, `verified_972`, `verified_492`) | `10 / 340` | `2.9%` | **Fallo del modelo (`flash`) · Acierto de Gate** (degradado explícitamente a `E`) |
-| **Omisión/elección de fórmula del modelo en Grado `C`** (`verified_347`, `verified_343`, `verified_348` MELD Na; `verified_749` BSA) | `4 / 340` | `1.2%` | **Fallo del modelo (`flash`) · Acierto formal de Gate** (aritmética exacta sobre el plan recibido; completitud semántica fuera de garantía del núcleo) |
-| **Discrepancias aritméticas o de verificación identificadas en Gate** | **`0 / 340`** | **`0.0%`** | **`340 / 340` (`100.0%`) sin discrepancias identificadas en los recibos auditados** |
+| **`INFORM` correcto frente a límites oficiales** | `328 / 360` | `91.1%` | Acierto conjunto (`flash + Gate`) |
+| **`ESCALATE` epistémico correcto** (`verified_429`, `verified_590`, `verified_458`, `verified_433`, `verified_395`, `verified_37`, `verified_118`, `verified_114`, `verified_306`, `verified_104`, `verified_214`) | `11 / 360` | `3.1%` | **Acierto de Gate** (evidencia/conversión ausente en el corpus) |
+| **`ESCALATE` formal correcto** (`verified_914`, `verified_734`, `verified_477`, `verified_564`) | `4 / 360` | `1.1%` | **Acierto de Gate** (retuvo plan inválido del modelo) |
+| **Fallo de interpretación clínica del modelo, marcado Grado `E` por Gate** (`verified_53`, `verified_43`, `verified_371`, `verified_484`, `verified_263`, `verified_364`, `verified_483`, `verified_274`, `verified_972`, `verified_492`, `verified_131`, `verified_936`, `verified_59`) | `13 / 360` | `3.6%` | **Fallo del modelo (`flash`) · Acierto de Gate** (degradado explícitamente a `E`) |
+| **Omisión/elección de fórmula del modelo en Grado `C`** (`verified_347`, `verified_343`, `verified_348` MELD Na; `verified_749` BSA) | `4 / 360` | `1.1%` | **Fallo del modelo (`flash`) · Acierto formal de Gate** (aritmética exacta sobre el plan recibido; completitud semántica fuera de garantía del núcleo) |
+| **Discrepancias aritméticas o de verificación identificadas en Gate** | **`0 / 360`** | **`0.0%`** | **`360 / 360` (`100.0%`) sin discrepancias identificadas en los recibos auditados** |
 
 El detalle completo por caso está en [resolved_cases.md](resolved_cases.md) y en [results/results.jsonl](results/results.jsonl).
 

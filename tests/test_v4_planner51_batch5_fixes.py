@@ -4,10 +4,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 from pathlib import Path
-import sys
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "claim-layer" / "src"))
 
 from claimlayer.semantic.models import digest
 from claimlayer.v4.equivalence import equivalent, signature
@@ -388,6 +384,7 @@ def test_duplicate_operand_identity_rejected_for_repair():
 
 
 def test_planner51_prompts_and_orchestration_hint():
+    from claimlayer.v4 import orchestration
     from claimlayer.v4.plan_synthesis import BACKWARD_PROMPT
 
     assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-51"
@@ -396,5 +393,5 @@ def test_planner51_prompts_and_orchestration_hint():
     assert "never reject both the default branch and abstention" in REVIEW_PROMPT
     assert "Never embed unit names (such as percentage, fraction, or mg/dL) inside concept" in BACKWARD_PROMPT
     assert "Never mentally convert a verbatim percentage such as 30% into an interpreted decimal fraction (0.3)" in BACKWARD_PROMPT
-    orch_src = (ROOT / "claim-layer" / "src" / "claimlayer" / "v4" / "orchestration.py").read_text(encoding="utf-8")
+    orch_src = Path(orchestration.__file__).read_text(encoding="utf-8")
     assert "include top-level reinterpretation=true with complete goals." in orch_src

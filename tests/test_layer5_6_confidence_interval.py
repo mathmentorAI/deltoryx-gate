@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 
-import api.main as api_main
 from claimlayer.semantic.models import digest
 from claimlayer.v4.confidence import (
     GRADE_LOWER_WEIGHTS,
@@ -159,13 +158,18 @@ def test_empirical_wilson_calibration_overrides_active_threshold():
     assert dec["reasons"] == ["CONFIDENCE_LOWER_BELOW_THRESHOLD"]
 
 
-def test_threshold_and_wilson_validation_and_api_env(monkeypatch):
+def test_threshold_and_wilson_validation():
     with pytest.raises(ValueError, match="min_confidence_lower"):
         ActionPolicy("app", "1", "op", digest({}), True, "ctx", min_confidence_lower=1.2)
     with pytest.raises(ValueError, match="max_uncertainty_width"):
         ActionPolicy("app", "1", "op", digest({}), True, "ctx", max_uncertainty_width=-0.1)
     with pytest.raises(ValueError, match="Wilson calibration counts"):
         EmpiricalCalibration(wilson_bins=((0.0, 1.0, 10, 5),))
+
+
+def test_api_reads_escalation_thresholds_from_environment(monkeypatch):
+    # The HTTP API lives in the platform repository, so this check runs only there.
+    api_main = pytest.importorskip("api.main", reason="requires the platform HTTP API")
 
     monkeypatch.setenv("NVIDIA_API_KEY", "primary-key-placeholder")
     monkeypatch.setenv("DELTORYX_MIN_CONFIDENCE_LOWER", "0.80")

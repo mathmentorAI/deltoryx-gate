@@ -75,10 +75,11 @@ PLANNER_HINTS = (
     "Avoid repairs: always cite complete enclosing sentences in evidence.quote (never partial clauses "
     "that drop leading/trailing conditions or negations); use choose(cond, a, b) or "
     "cases(cond1, val1, ..., default) for conditionals, never Python keyword if(...); never invent "
-    "unregistered composite units in qty() (make inputs dimensionless first, e.g. "
-    "(dose / qty(1, 'mcg')) * freq * qty(0.13, 'mg')); for unregistered source unit spellings "
-    "(e.g. K/mm3, /mm3, ℃), use kind='interpreted' with the registered unit; copy goal.unit verbatim "
-    "from the claim."
+    "unregistered composite units in qty() (make inputs dimensionless first); use kind='literal' "
+    "whenever both the number and its unit are written in the source; for interpreted boolean "
+    "criteria, declare boolean_basis as 'stated' (with quote), 'inferred' (with quote and "
+    "basis_note), or 'not_mentioned' (without quote, with optional default_rule_id referencing a "
+    "quote fact); copy goal.unit verbatim from the claim."
 )
 
 
@@ -131,7 +132,8 @@ def report(batch):
                 derivation_status=v["derivation_status"], goals=goals,
                 **{k:d.get(k) for k in ("disposition","escalation_category","reasons",
                                         "semantic_review","review_context","human_summary",
-                                        "quote_concept_pairs")})
+                                        "quote_concept_pairs","unmentioned_assumptions",
+                                        "conditioned_on_assumptions")})
 
 
 def register(server, Batch):

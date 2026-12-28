@@ -60,10 +60,11 @@ def test_default_planner_uses_the_versioned_prompt_and_validated_defaults():
 
 def test_every_premise_must_have_a_source_reference():
     text = DERIVATION_PLANNER_PROMPT
-    assert 'Every premise MUST identify document_id and include a source reference' in text
+    assert 'Every premise MUST identify document_id.' in text
     assert 'Never omit both reference forms' in text
     assert 'line_start and line_end (both mandatory)' in text
     assert 'never delete the reference' in text
+    assert 'boolean_basis="not_mentioned"' in text
     assert 'Do not emit schema placeholders as source values' not in text
     premise = schema()['facts'][0]
     assert isinstance(premise['line_start'], int) and isinstance(premise['line_end'], int)

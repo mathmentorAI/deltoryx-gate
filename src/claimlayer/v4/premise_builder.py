@@ -41,7 +41,12 @@ REPAIR_GUIDANCE={
     'DIFF_PRESENCE_SIDE_MISMATCH':'The declared side conflicts with the cited lines. Choose the intended range and its actual side; do not relabel removed or context lines as added.',
     'DIFF_PRESENCE_INVALID_SIDE':'Use side=added, removed or context, or omit it only for a range that unambiguously identifies one file and one side.',
     'UNKNOWN_PREMISE_KIND':'Premise kind MUST be one of "literal", "interpreted", "quote", or "diff_presence" (never "fact" or "claim"; "fact" is only for task.goals[].kind).',
+    'INVALID_BOOLEAN_BASIS':'boolean_basis is allowed only on interpreted boolean premises and must be "stated", "inferred", or "not_mentioned".',
+    'MISSING_BASIS_NOTE':'boolean_basis="inferred" requires a nonempty basis_note explaining the inference from the cited quote.',
+    'INVALID_DEFAULT_RULE_REFERENCE':'default_rule_id is allowed only with boolean_basis="not_mentioned" and must reference an admitted quote premise.',
 }
+
+BOOLEAN_BASES = ('stated', 'inferred', 'not_mentioned')
 
 
 def _reference(raw,doc):
@@ -92,13 +97,42 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     if not pid:raise ValueError('MISSING_PREMISE_ID')
     doc=docs.get(str(raw.get('document_id') or ''))
     if doc is None:raise ValueError('SOURCE_DOCUMENT_NOT_FOUND')
-    ref=_reference(raw,doc)
     kind=raw.get('kind','literal')
     if kind not in ('literal','interpreted','quote','diff_presence'):
         raise ValueError('UNKNOWN_PREMISE_KIND')
+    boolean_basis=raw.get('boolean_basis')
+    basis_note=raw.get('basis_note')
+    default_rule_id=raw.get('default_rule_id')
+    if boolean_basis is not None:
+        if kind != 'interpreted' or not isinstance(raw.get('value'), bool) or boolean_basis not in BOOLEAN_BASES:
+            raise ValueError('INVALID_BOOLEAN_BASIS')
+        if boolean_basis == 'inferred' and (not isinstance(basis_note, str) or not basis_note.strip()):
+            raise ValueError('MISSING_BASIS_NOTE')
+        if boolean_basis != 'not_mentioned' and default_rule_id is not None:
+            raise ValueError('INVALID_DEFAULT_RULE_REFERENCE')
+        if default_rule_id is not None and (not isinstance(default_rule_id, str) or not default_rule_id.strip()):
+            raise ValueError('INVALID_DEFAULT_RULE_REFERENCE')
+    elif basis_note is not None or default_rule_id is not None:
+        raise ValueError('INVALID_BOOLEAN_BASIS')
+    is_unquoted_not_mentioned = (
+        boolean_basis == 'not_mentioned'
+        and raw.get('quote') in (None, '')
+        and raw.get('line_start') is None
+        and raw.get('line_end') is None
+    )
+    if is_unquoted_not_mentioned:
+        if raw.get('revision') and raw['revision'] != doc.revision:
+            raise ValueError('SOURCE_REVISION_MISMATCH')
+        ref = None
+        ev_dict = {'document_id': doc.document_id, 'revision': doc.revision, 'start': None, 'end': None, 'quote': ''}
+        checks = ['source_document_and_revision', 'boolean_not_mentioned']
+    else:
+        ref = _reference(raw, doc)
+        ev_dict = asdict(ref)
+        checks = ['source_document_and_revision', 'verbatim_span_bound']
     dmap=parse_unified_diff(doc.text)
-    diff=None;presence=None;binding=None;checks=['source_document_and_revision','verbatim_span_bound']
-    if dmap is not None:
+    diff=None;presence=None;binding=None
+    if dmap is not None and ref is not None:
         binding=dmap.binding_for_span(ref.start,ref.end)
         if binding.get('document_lines'):
             diff=diff_premise_metadata(dmap,doc.document_id,*binding['document_lines'])
@@ -160,7 +194,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
             raise ValueError('INVALID_SHARED_UNIT_SPAN')
         origin = 'shared'
         checks.append('shared_unit_span_bound')
-    transformation = None if fixed else dict(source_text=ref.quote, interpreted_value=value,
+    transformation = None if fixed else dict(source_text=ev_dict['quote'], interpreted_value=value,
                                               interpreted_unit=unit, responsibility='model')
     group = raw.get('measurement_group')
     if group is not None and (not isinstance(group,str) or not group.strip() or len(group)>128):
@@ -169,7 +203,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     result = dict(concept=identity.get('concept'),semantic_id=identity.get('semantic_id'),measurement_group=group,semantic_transformation=transformation, shared_unit_span=shared, value_provenance='interpreted' if not fixed else 'converted' if origin=='converted' else 'literal',
                   unit_provenance=origin,claim_id=pid,kind=kind,entity=subject,predicate=predicate,value=value,unit=unit,
                   polarity=raw.get('polarity',1),conditions=conditions,scope=scope,
-                  revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=asdict(ref),
+                  revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=ev_dict,
                   checks_passed=list(dict.fromkeys(checks)),value_fixed_by_source=fixed,
                   semantic_origin='source_procedure' if kind in ('quote','diff_presence') else 'model',
                   grade='A' if fixed and origin not in ('inferred','shared') else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
@@ -177,6 +211,12 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     if reclassified_by_gate is not None:
         result['model_declared_kind'] = kind
         result['reclassified_by_gate'] = reclassified_by_gate
+    if boolean_basis is not None:
+        result['boolean_basis'] = boolean_basis
+        if isinstance(basis_note, str) and basis_note.strip():
+            result['basis_note'] = basis_note.strip()
+        if default_rule_id is not None:
+            result['default_rule_id'] = default_rule_id.strip()
     return result
 
 

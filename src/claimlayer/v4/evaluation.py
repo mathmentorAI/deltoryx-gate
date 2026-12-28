@@ -715,6 +715,19 @@ def _evaluate_leaf_claim(
                     verifier_version="1.0.0",
                 )
             )
+        elif node.kind == "extraction" and node.metadata.get("boolean_basis") == "not_mentioned":
+            checks.append(
+                VerifierResult(
+                    obligation_id=f"leaf::{node.claim_id}::not_mentioned",
+                    step_id=f"leaf::{node.claim_id}",
+                    family="document_authority",
+                    status="verified",
+                    guarantee_kind="deterministic_formal",
+                    reasons=("BOOLEAN_NOT_MENTIONED_DECLARED",),
+                    verifier_id="leaf_span_grounding",
+                    verifier_version="1.0.0",
+                )
+            )
         elif node.kind == "extraction":
             checks.append(
                 VerifierResult(

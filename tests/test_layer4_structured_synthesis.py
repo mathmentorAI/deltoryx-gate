@@ -42,12 +42,14 @@ def test_derivation_plan_schema_enforces_enums_references_and_modality():
     assert goal_props["polarity"]["enum"] == [1, -1]
 
     variants = text_schema["properties"]["premises"]["items"]["anyOf"]
-    assert len(variants) == 2
+    assert len(variants) == 3
     assert _prop_kinds(variants) == {"literal", "interpreted", "quote"}
     for v in variants:
         assert v["properties"]["document_id"]["enum"] == ["doc_1", "doc_2"]
-        assert ("line_start" in v["required"] and "line_end" in v["required"] and "quote" not in v["properties"]) or (
-            "quote" in v["required"] and "line_start" not in v["properties"]
+        assert (
+            ("line_start" in v["required"] and "line_end" in v["required"] and "quote" not in v["properties"])
+            or ("quote" in v["required"] and "line_start" not in v["properties"])
+            or (v["properties"]["boolean_basis"].get("enum") == ["not_mentioned"] and "quote" not in v["properties"])
         )
 
     diff_schema = build_derivation_plan_schema(
@@ -58,7 +60,7 @@ def test_derivation_plan_schema_enforces_enums_references_and_modality():
     )
     assert "reinterpretation" in diff_schema["required"]
     diff_variants = diff_schema["properties"]["premises"]["items"]["anyOf"]
-    assert len(diff_variants) == 3
+    assert len(diff_variants) == 4
     assert "diff_presence" in _prop_kinds(diff_variants)
     diff_v = [v for v in diff_variants if "diff_presence" in v["properties"]["kind"]["enum"]][0]
     assert set(["file", "side", "line_start", "line_end"]) <= set(diff_v["required"])

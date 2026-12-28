@@ -33,11 +33,15 @@ class ActionPolicy:
     require_full_claim_coverage: bool = True
     min_confidence_lower: float | None = None
     max_uncertainty_width: float | None = None
+    escalate_on_unmentioned_assumptions: bool = False
 
     def __post_init__(self):
         if not all(isinstance(v,str) and v.strip() for v in (self.policy_id,self.version,self.operation_id,self.payload_digest,self.context_digest)):
             raise ValueError('An action policy must identify policy, version, operation and payload digest')
-        if type(self.accept_model_interpretation) is not bool or type(self.require_full_claim_coverage) is not bool or self.pass_min_grade not in GRADES:
+        if (type(self.accept_model_interpretation) is not bool
+                or type(self.require_full_claim_coverage) is not bool
+                or type(self.escalate_on_unmentioned_assumptions) is not bool
+                or self.pass_min_grade not in GRADES):
             raise ValueError('Invalid action policy')
         object.__setattr__(self, 'min_confidence_lower', _validate_threshold('min_confidence_lower', self.min_confidence_lower))
         object.__setattr__(self, 'max_uncertainty_width', _validate_threshold('max_uncertainty_width', self.max_uncertainty_width))
@@ -281,6 +285,55 @@ def _format_quote_concept_pairs(pairs: Sequence[Mapping[str, Any]]) -> str:
     return " Pares cita -> concepto: " + "; ".join(items) + "."
 
 
+def _extract_unmentioned_assumptions(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Collect all supporting premises declared as boolean_basis='not_mentioned'."""
+    by_id: dict[str, Mapping[str, Any]] = {}
+    for rec in vp.get("evidence_checks") or ():
+        if isinstance(rec, Mapping) and rec.get("claim_id") is not None:
+            by_id[str(rec["claim_id"])] = rec
+
+    assumptions: list[dict[str, Any]] = []
+    for pid, rec in _supporting_leaf_records(vp):
+        if rec.get("boolean_basis") != "not_mentioned":
+            continue
+        ev = rec.get("evidence") if isinstance(rec.get("evidence"), Mapping) else {}
+        rule_id = rec.get("default_rule_id")
+        rule_rec = by_id.get(str(rule_id)) if rule_id is not None else None
+        rule_ev = rule_rec.get("evidence") if isinstance(rule_rec, Mapping) and isinstance(rule_rec.get("evidence"), Mapping) else {}
+        assumptions.append({
+            "claim_id": pid,
+            "concept": str(rec.get("concept") or rec.get("predicate") or ""),
+            "entity": rec.get("entity"),
+            "assumed_value": rec.get("value"),
+            "document_id": ev.get("document_id"),
+            "default_rule_id": str(rule_id) if rule_id is not None else None,
+            "default_rule_document_id": rule_ev.get("document_id") if rule_rec is not None else None,
+            "default_rule_quote": str(rule_ev.get("quote") or "") if rule_rec is not None else None,
+            "rule_check_scope": "quote_exists_in_source_only" if rule_id is not None else "no_rule_cited",
+        })
+    return assumptions
+
+
+def _format_unmentioned_assumptions(assumptions: Sequence[Mapping[str, Any]]) -> str:
+    if not assumptions:
+        return ""
+    items: list[str] = []
+    for a in assumptions:
+        concept = str(a.get("concept") or a.get("claim_id") or "")
+        val_str = _format_pair_value(a.get("assumed_value"), None)
+        doc = str(a.get("document_id") or "").strip()
+        where = f"no mencionado en {doc}" if doc else "no mencionado en la fuente"
+        rule_id = a.get("default_rule_id")
+        if rule_id:
+            items.append(
+                f"{concept} = {val_str} ({where}; regla citada [{rule_id}]: "
+                "Gate comprueba que la cita existe en la fuente, no que autorice la suposición)"
+            )
+        else:
+            items.append(f"{concept} = {val_str} ({where}; sin regla que lo autorice)")
+    return " Resultado condicionado a suposiciones por datos no mencionados: " + "; ".join(items) + "."
+
+
 def _build_human_summary(
     *,
     disposition: str,
@@ -333,6 +386,11 @@ def _build_human_summary(
     if escalation_category == "confidence_threshold":
         return (
             "Los límites formales de confianza/incertidumbre no superaron el umbral configurado para aceptar el resultado."
+        )
+    if escalation_category == "unmentioned_assumptions":
+        return (
+            "Escalado por política: el resultado depende de criterios no mencionados en la fuente "
+            "asumidos por el modelo (revisa `unmentioned_assumptions`)."
         )
     if escalation_category == "policy_requirement":
         return (
@@ -410,9 +468,14 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
            capacity_limit: bool = False,
            capacity_advisories: Sequence[Mapping[str, Any]] = (),
            min_confidence_lower: float | None = None,
-           max_uncertainty_width: float | None = None) -> DecisionReceipt:
+           max_uncertainty_width: float | None = None,
+           escalate_on_unmentioned_assumptions: bool = False) -> DecisionReceipt:
     eff_min_lower = action_policy.min_confidence_lower if (action_policy is not None and action_policy.min_confidence_lower is not None) else _validate_threshold('min_confidence_lower', min_confidence_lower)
     eff_max_width = action_policy.max_uncertainty_width if (action_policy is not None and action_policy.max_uncertainty_width is not None) else _validate_threshold('max_uncertainty_width', max_uncertainty_width)
+    eff_escalate_unmentioned = bool(
+        escalate_on_unmentioned_assumptions
+        or (action_policy is not None and action_policy.escalate_on_unmentioned_assumptions)
+    )
 
     vp=verification.payload;goals=vp.get('goals',[]);reasons=[]
     coverage=(task.payload.get('claim_coverage') if task is not None else None) or {}
@@ -504,6 +567,12 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         else:escalation_category='policy_requirement' if non_conf_reasons else 'confidence_threshold'
     witnesses = _extract_contradiction_witnesses(vp)
     quote_concept_pairs = _extract_quote_concept_pairs(vp)
+    unmentioned_assumptions = _extract_unmentioned_assumptions(vp)
+    if eff_escalate_unmentioned and unmentioned_assumptions and disposition in ('INFORM', 'PASS'):
+        disposition = 'ESCALATE'
+        authorized = False
+        escalation_category = 'unmentioned_assumptions'
+        reasons.append('UNMENTIONED_ASSUMPTIONS_REQUIRE_REVIEW')
     semantic_review_val = vp.get('semantic_review', 'not_assessed')
     review_context_val = vp.get('review_context', 'unknown')
     if review_context_val not in ('isolated', 'shared', 'unknown'):
@@ -519,6 +588,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                  capacity_advisory=[dict(item) for item in capacity_advisories],
                  contradiction_witnesses=witnesses,
                  quote_concept_pairs=quote_concept_pairs,
+                 unmentioned_assumptions=unmentioned_assumptions,
+                 conditioned_on_assumptions=bool(unmentioned_assumptions),
                  human_summary=_build_human_summary(
                      disposition=disposition,
                      escalation_category=escalation_category,
@@ -539,6 +610,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     payload['review_context']=review_context_val
     if disposition in ('INFORM', 'PASS'):
         payload['human_summary'] += " " + _format_review_disclosure(vp, semantic_review_val, review_context_val)
+        payload['human_summary'] += _format_unmentioned_assumptions(unmentioned_assumptions)
         payload['human_summary'] += _format_quote_concept_pairs(quote_concept_pairs)
     payload['claim_assessment']=('review_required' if vp.get('semantic_review') in ('failed','flagged')
                                  else 'partial' if not coverage.get('complete') else 'all_spans_covered')

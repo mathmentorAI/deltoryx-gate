@@ -22,8 +22,9 @@ Goal: same Deltoryx Gate verdicts, far fewer tokens and faster wall-clock time.
 Known causes of repair rounds:
 - **Complete enclosing sentences in `evidence.quote`**: never quote partial clauses that drop leading/trailing conditions or negations (prevents `TRUNCATED_CLAUSE_CONTEXT`).
 - **Conditionals**: always use `choose(cond, a, b)` or `cases(cond1, val1, ..., default)` inside expressions — never Python keyword `if(...)`.
-- **Unregistered composite units**: never write `qty(x, 'mg/mcg')` or other units not in the payload `units` list. Make the input dimensionless first: `(dose / qty(1, 'mcg')) * freq * qty(0.13, 'mg')`.
-- **Source unit spellings not in the registry** (`K/mm3`, `/mm3`, `µg`, `℃`): if the spelling is not registered, use `kind: "interpreted"` with the registered equivalent (`10^3/uL`, `1/uL`, `mcg`, `degC`) on the first submission.
+- **Unregistered composite units**: never invent composite units not in the payload `units` list; make inputs dimensionless first before scaling.
+- **Literal numbers and units**: use `kind: "literal"` whenever both the number and its unit are written in the source.
+- **Interpreted boolean criteria**: declare `boolean_basis` as `"stated"` (with verbatim quote), `"inferred"` (with verbatim quote and short `basis_note`), or `"not_mentioned"` (without a subject quote, optionally setting `default_rule_id` to a `quote` fact name).
 - **Dimensionless scores vs claimed unit**: compute scores/indices in `points` (multiply by `qty(1,'points')`) or as `null`; keep `goal.unit` copied verbatim from the claim.
 - **Categorical tables**: encode with `cases(...)` inside the formula and cite each rule line as a `quote` fact.
 - Reuse `@cN` refs from `concept_registry` on any repair, and reuse unchanged fields listed in `request.unchanged` from the earlier request in the same session.

@@ -387,11 +387,11 @@ def test_planner51_prompts_and_orchestration_hint():
     from claimlayer.v4 import orchestration
     from claimlayer.v4.plan_synthesis import BACKWARD_PROMPT
 
-    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-51"
+    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-52"
     assert "do NOT flag in issues that the field is unnecessary or unrelated to the objective" in REVIEW_PROMPT
     assert "explicit default/fallback" in REVIEW_PROMPT
     assert "never reject both the default branch and abstention" in REVIEW_PROMPT
     assert "Never embed unit names (such as percentage, fraction, or mg/dL) inside concept" in BACKWARD_PROMPT
-    assert "Never mentally convert a verbatim percentage such as 30% into an interpreted decimal fraction (0.3)" in BACKWARD_PROMPT
+    assert "Never mentally convert a verbatim percentage into an interpreted decimal fraction" in BACKWARD_PROMPT
     orch_src = Path(orchestration.__file__).read_text(encoding="utf-8")
     assert "include top-level reinterpretation=true with complete goals." in orch_src

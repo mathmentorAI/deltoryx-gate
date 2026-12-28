@@ -1221,7 +1221,11 @@ def _classify_grade_e_premise(premise_id: str, record: Mapping[str, Any]) -> dic
     elif kind == "interpreted":
         if isinstance(value, bool):
             code, priority = "interpreted_boolean", "high"
-            yes_no_basis = "not_mentioned" if record.get("diff_presence") == "absent" else "undetermined"
+            bb = record.get("boolean_basis")
+            if bb in ("stated", "inferred", "not_mentioned"):
+                yes_no_basis = str(bb)
+            else:
+                yes_no_basis = "not_mentioned" if record.get("diff_presence") == "absent" else "undetermined"
         elif isinstance(value, (int, float, Decimal)):
             if u_origin == "inferred" or "unit_inferred" in checks:
                 code, priority = "unit_inferred", "medium"
@@ -1252,6 +1256,10 @@ def _classify_grade_e_premise(premise_id: str, record: Mapping[str, Any]) -> dic
         entry["interpreted_unit"] = unit
     if yes_no_basis is not None:
         entry["yes_no_basis"] = yes_no_basis
+    if record.get("basis_note"):
+        entry["basis_note"] = str(record["basis_note"])
+    if record.get("boolean_basis") == "not_mentioned":
+        entry["default_rule_id"] = record.get("default_rule_id")
     return entry
 
 

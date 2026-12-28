@@ -26,8 +26,9 @@ Para evitar que el contexto crezca cuadráticamente entre casos:
    - **Solo se permite repetir un caso ante un fallo técnico o de entrada demostrable** (p. ej. protocolo truncado/alterado, `claim` mal formado, error HTTP `429` o sesión abortada sin veredicto) **detectado antes de puntuar** frente a la referencia.
    - **Toda repetición debe registrarse con su motivo demostrable y conservar ambos recibos** en disco.
 4. **Evitar rondas de reparación innecesarias:**
-   - No inventes unidades compuestas fuera de la lista `units` del payload (ej. evita `qty(x, 'mg/mcg')`; adimensionaliza primero con `(dose / qty(1, 'mcg')) * freq * qty(0.13, 'mg')`).
-   - Si el texto clínico usa una grafía de unidad no registrada (`K/mm3`, `/mm3`, `µg`, `℃`), extráela desde la primera propuesta con `kind: "interpreted"` y su unidad registrada (`10^3/uL`, `1/uL`, `mcg`, `degC`).
+   - No inventes unidades compuestas fuera de la lista `units` del payload; haz primero adimensionales los operandos antes de escalar.
+   - Usa `kind: "literal"` siempre que el número y su unidad estén escritos en la fuente.
+   - Para criterios booleanos interpretados, declara `boolean_basis` como `"stated"` (con cita), `"inferred"` (con cita y `basis_note`) o `"not_mentioned"` (sin cita del registro del sujeto, con `default_rule_id` opcional apuntando a un hecho `quote`).
    - Copia `goal.unit` literalmente de la afirmación; si es incompatible con la dimensión calculada, no la sustituyas en silencio.
    - Usa `cases(...)` dentro de la fórmula para tablas por tramos y reutiliza `@cN` de `concept_registry` y los campos de `request.unchanged` en reparaciones.
 5. **Flujo MCP por caso:**

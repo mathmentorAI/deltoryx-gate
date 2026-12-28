@@ -140,6 +140,19 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
         except (ValueError,TypeError,KeyError) as exc:
             pid=str(raw.get('claim_id') or '') if isinstance(raw,dict) else ''
             source_issues[pid]=bad(str(exc),'Source binding failed','premises',claim_id=pid)
+    for pid, rec in records.items():
+        rule_ref = rec.get('default_rule_id')
+        if rule_ref is not None:
+            target_rule = records.get(rule_ref)
+            if (target_rule is None or target_rule.get('kind') != 'quote'
+                    or not str((target_rule.get('evidence') or {}).get('quote') or '').strip()):
+                source_issues[pid] = bad(
+                    'INVALID_DEFAULT_RULE_REFERENCE',
+                    'default_rule_id must reference an admitted quote premise in the source',
+                    'premises',
+                    claim_id=pid,
+                    default_rule_id=rule_ref,
+                )
     if canonical(list(records.values()))!=canonical(premises.payload.get('admitted',[])):
         issues.append(bad('PREMISE_ARTIFACT_MISMATCH','Stored premise values do not match independent source checks','premises'))
     measurements = measurement_groups(records,registry)
@@ -227,7 +240,8 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
         used_leaves={pid for r in results for pid in ((r.get('proof') or {}).get('operand_leaves') or [])+((r.get('proof') or {}).get('applicability_leaves') or [])}
         used_sem={records[pid].get('semantic_id') for pid in used_leaves if pid in records and records[pid].get('semantic_id')}
         used_spans={(records[pid]['evidence'].get('document_id'),records[pid]['evidence'].get('start'),records[pid]['evidence'].get('end'))
-                    for pid in used_leaves if pid in records and isinstance(records[pid].get('evidence'),dict)}
+                    for pid in used_leaves if pid in records and isinstance(records[pid].get('evidence'),dict)
+                    and records[pid]['evidence'].get('start') is not None}
         orphan_ids=[]
         for pid, rec in records.items():
             if rec.get('kind') not in ('literal','interpreted') or not rec.get('semantic_id'):
@@ -335,9 +349,12 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
         md={'premise_kind':r['kind'],'event':r['event'],'direction':r['direction'],'anchor_reference':r['anchor_reference']}
         if r.get('semantic_id'):
             md['semantic_id'] = r['semantic_id']
+        if r.get('boolean_basis') is not None:
+            md['boolean_basis'] = r['boolean_basis']
         if r['diff']:md['diff']=r['diff']
+        ev_tuple = (EvidenceRef(**r['evidence']),) if r['evidence'].get('quote') else ()
         nodes[pid]=ClaimNode(pid,subject=r['entity'],predicate=r['predicate'],value=r['value'],unit=r['unit'],
-                            polarity=r['polarity'],text=r['evidence']['quote'],evidence=(EvidenceRef(**r['evidence']),),
+                            polarity=r['polarity'],text=r['evidence']['quote'],evidence=ev_tuple,
                             conditions=tuple(r['conditions']),scope=r['scope'],metadata=md,
                             condition_status='conditional' if r['conditions'] else 'unconditional')
         sem[pid]=r['revision_mode'];grades[pid]=r['grade']

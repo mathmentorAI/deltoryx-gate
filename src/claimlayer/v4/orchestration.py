@@ -98,7 +98,8 @@ class ClaimVerifier:
                  allow_fresh_task_on_escalation: bool = False,
                  enforce_capacity: bool = True,
                  min_confidence_lower: float | None = None,
-                 max_uncertainty_width: float | None = None):
+                 max_uncertainty_width: float | None = None,
+                 escalate_on_unmentioned_assumptions: bool = False):
         if model is None and planner is None:raise ValueError('Provide a real model or a live planner adapter')
         if type(max_retries) is not int or not 0<=max_retries<=5:raise ValueError('max_retries must be in [0,5]')
         if type(allow_fresh_task_on_escalation) is not bool:
@@ -107,6 +108,7 @@ class ClaimVerifier:
         if repair_model is not None and repair_planner is not None:raise ValueError('Provide repair_model or repair_planner, not both')
         self.min_confidence_lower=_validate_threshold('min_confidence_lower',min_confidence_lower)
         self.max_uncertainty_width=_validate_threshold('max_uncertainty_width',max_uncertainty_width)
+        self.escalate_on_unmentioned_assumptions=bool(escalate_on_unmentioned_assumptions)
         self.count_definitions=count_definition_registry(count_definitions)
         self.planner=planner if planner is not None else ClaimDerivationPlanner(
             model=model,count_definitions=self.count_definitions,
@@ -575,7 +577,8 @@ class ClaimVerifier:
                         unit_registry=profile.effective_unit_registry(),action_policy=self.action_policy,operation=operation,
                         infrastructure=infrastructure,capacity_limit=cap_fatal,capacity_advisories=cap_advisories,
                         min_confidence_lower=self.min_confidence_lower,
-                        max_uncertainty_width=self.max_uncertainty_width)
+                        max_uncertainty_width=self.max_uncertainty_width,
+                        escalate_on_unmentioned_assumptions=self.escalate_on_unmentioned_assumptions)
         trace=dict(orchestrator_version='orchestration-2',
                    status='blocked' if infrastructure else ('capacity_blocked' if cap_fatal else 'completed'),
                    infrastructure_error=feedback[0] if infrastructure and feedback else None,
@@ -597,7 +600,8 @@ def verify_claim(sources,claim,*,objective=None,response_kind=None,previous_resu
                  repair_model=None,repair_planner=None,structured_output:bool=True,synthesis_mode:str='single',
                  repair_synthesis_mode:str|None=None,allow_fresh_task_on_escalation:bool=False,
                  enforce_capacity:bool=True,
-                 min_confidence_lower:float|None=None,max_uncertainty_width:float|None=None):
+                 min_confidence_lower:float|None=None,max_uncertainty_width:float|None=None,
+                 escalate_on_unmentioned_assumptions:bool=False):
     return ClaimVerifier(model=model,planner=planner,catalog=catalog,domain_profile=domain_profile,
                          verifier_registry=verifier_registry,max_retries=max_retries,unit_profile=unit_profile,
                          count_definitions=count_definitions,action_policy=action_policy,
@@ -608,7 +612,8 @@ def verify_claim(sources,claim,*,objective=None,response_kind=None,previous_resu
                          allow_fresh_task_on_escalation=allow_fresh_task_on_escalation,
                          enforce_capacity=enforce_capacity,
                          min_confidence_lower=min_confidence_lower,
-                         max_uncertainty_width=max_uncertainty_width).verify(
+                         max_uncertainty_width=max_uncertainty_width,
+                         escalate_on_unmentioned_assumptions=escalate_on_unmentioned_assumptions).verify(
                              sources,claim,as_of=as_of,context=context,operation=operation,
                              objective=objective,response_kind=response_kind,previous_result=previous_result)
 

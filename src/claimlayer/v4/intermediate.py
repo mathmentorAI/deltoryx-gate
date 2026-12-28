@@ -209,6 +209,13 @@ def compile_facts(items, sources):
         if fact.get('kind')=='diff_presence' and fact.get('quote') is not None:
             fail('Diff evidence needs document lines')
         raw = {k:v for k,v in fact.items() if k!='name'}
+        rule_ref = raw.get('default_rule_id')
+        if rule_ref is not None:
+            if not isinstance(rule_ref, str) or rule_ref not in facts:
+                fail(f'{name}: default_rule_id must name an existing quote fact')
+            if facts[rule_ref].get('kind') != 'quote':
+                fail(f'{name}: default_rule_id must reference a fact of kind quote')
+            raw['default_rule_id'] = names[rule_ref]
         raw.update(claim_id=names[name],revision=revisions[doc],predicate=fact.get('predicate') or name)
         records.append(raw)
     return records, names

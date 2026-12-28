@@ -500,3 +500,176 @@ def test_not_mentioned_confidence_interval_not_better_than_stated():
     ci_nm = res_nm.verification.payload["goals"][0]["confidence_interval"]
     assert ci_nm["lower"] <= ci_stated["lower"]
     assert ci_nm["width"] >= ci_stated["width"]
+
+
+def test_unmet_inputs_partition_by_exact_semantic_id_and_escalate_cases():
+    from claimlayer.v4.reasoning_state import partition_assumed_inputs
+
+    sources = {
+        "shipment_note": "Shipment 404 arrived intact at 14:00.",
+        "fee_rubric": "Inspection score: add 1 if arrived intact, and add 1 if customs seal tampering occurred.",
+    }
+    claim = "The inspection score for Shipment 404 is 1."
+    objective = {"question": "What is the inspection score for Shipment 404?", "value_type": "number"}
+
+    proposal = {
+        "facts": [
+            {
+                "name": "rubric",
+                "kind": "quote",
+                "document_id": "fee_rubric",
+                "quote": "Inspection score: add 1 if arrived intact, and add 1 if customs seal tampering occurred.",
+            },
+            {
+                "name": "arrived",
+                "kind": "interpreted",
+                "document_id": "shipment_note",
+                "quote": "Shipment 404 arrived intact at 14:00.",
+                "entity": "Shipment 404",
+                "event": "arrival",
+                "predicate": "arrived_intact",
+                "concept": "arrived intact",
+                "value": True,
+                "unit": None,
+                "polarity": 1,
+                "boolean_basis": "stated",
+            },
+            {
+                "name": "tampering",
+                "kind": "interpreted",
+                "document_id": "shipment_note",
+                "entity": "Shipment 404",
+                "event": "arrival",
+                "predicate": "customs_seal_tampering",
+                "concept": "customs seal tampering",
+                "value": False,
+                "unit": None,
+                "polarity": 1,
+                "boolean_basis": "not_mentioned",
+            },
+        ],
+        "goals": [
+            {
+                "name": "g1",
+                "subject": "Shipment 404",
+                "predicate": "inspection_score",
+                "concept": "inspection score",
+                "value": 1,
+                "unit": None,
+                "kind": "fact",
+                "polarity": 1,
+                "claim_span": claim,
+                "conclusion": "score",
+                "steps": [
+                    {
+                        "name": "score",
+                        "formula": "choose(arrived, 1, 0) + choose(tampering, 1, 0)",
+                        "unit": None,
+                        "rule_sources": ["rubric"],
+                    }
+                ],
+            }
+        ],
+    }
+
+    def _review_with_unmet(entity: str, concept: str, event: str):
+        return {
+            "issues": [],
+            "selectors": [],
+            "answer_goals": ["g1"],
+            "links": [],
+            "unmet_inputs": [
+                {
+                    "entity": entity,
+                    "concept": concept,
+                    "event": event,
+                    "document_id": "fee_rubric",
+                    "quote": "Inspection score: add 1 if arrived intact, and add 1 if customs seal tampering occurred.",
+                    "description": "Not stated in sources.",
+                }
+            ],
+        }
+
+    # 1. Exact semantic_id match on used not_mentioned premise -> INFORM + assumed_inputs + raw review preserved
+    res_ok = verify_claim(
+        sources,
+        claim,
+        objective=objective,
+        response_kind="answer",
+        model=_StubModel([proposal, _review_with_unmet("Shipment 404", "customs seal tampering", "arrival")]),
+        max_retries=0,
+    )
+    vp_ok = res_ok.verification.payload
+    dp_ok = res_ok.decision.payload
+    assert dp_ok["disposition"] == "INFORM"
+    assert vp_ok["goals"][0]["reliability"]["grade"] == "E"
+    assert vp_ok["unmet_inputs"] == []
+    assert len(vp_ok["assumed_inputs"]) == 1
+    assert vp_ok["assumed_inputs"][0]["claim_id"] in {"p1", "p2", "p3"}
+    assert len(res_ok.trace["attempts"][0]["review"]["raw_proposal"]["unmet_inputs"]) == 1
+    assert "Resultado condicionado a suposiciones por datos no mencionados:" in dp_ok["human_summary"]
+    assert "sin regla que lo autorice" in dp_ok["human_summary"]
+
+    # 2. Policy escalate_on_unmentioned_assumptions=True -> ESCALATE and still shows assumptions in human_summary
+    res_pol = verify_claim(
+        sources,
+        claim,
+        objective=objective,
+        response_kind="answer",
+        model=_StubModel([proposal, _review_with_unmet("Shipment 404", "customs seal tampering", "arrival")]),
+        max_retries=0,
+        escalate_on_unmentioned_assumptions=True,
+    )
+    dp_pol = res_pol.decision.payload
+    assert dp_pol["disposition"] == "ESCALATE"
+    assert dp_pol["escalation_category"] == "unmentioned_assumptions"
+    assert "Resultado condicionado a suposiciones por datos no mencionados:" in dp_pol["human_summary"]
+
+    # 3. Missing datum without a premise -> ESCALATE
+    res_no_prem = verify_claim(
+        sources,
+        claim,
+        objective=objective,
+        response_kind="answer",
+        model=_StubModel([proposal, _review_with_unmet("Shipment 404", "package weight", "arrival")]),
+        max_retries=0,
+    )
+    assert res_no_prem.decision.payload["disposition"] == "ESCALATE"
+    assert "UNMET_SOURCE_REQUIREMENTS" in res_no_prem.decision.payload["reasons"]
+    assert "Resultado condicionado a suposiciones por datos no mencionados:" in res_no_prem.decision.payload["human_summary"]
+
+    # 4. Different subject (entity) -> ESCALATE
+    res_diff_subj = verify_claim(
+        sources,
+        claim,
+        objective=objective,
+        response_kind="answer",
+        model=_StubModel([proposal, _review_with_unmet("Shipment 999", "customs seal tampering", "arrival")]),
+        max_retries=0,
+    )
+    assert res_diff_subj.decision.payload["disposition"] == "ESCALATE"
+    assert "UNMET_SOURCE_REQUIREMENTS" in res_diff_subj.decision.payload["reasons"]
+
+    # 5. Different event -> ESCALATE
+    res_diff_event = verify_claim(
+        sources,
+        claim,
+        objective=objective,
+        response_kind="answer",
+        model=_StubModel([proposal, _review_with_unmet("Shipment 404", "customs seal tampering", "departure")]),
+        max_retries=0,
+    )
+    assert res_diff_event.decision.payload["disposition"] == "ESCALATE"
+    assert "UNMET_SOURCE_REQUIREMENTS" in res_diff_event.decision.payload["reasons"]
+
+    # 6. Premise NOT used in proof -> stays in unmet_inputs
+    rem, ass = partition_assumed_inputs(
+        [{"semantic_id": "abc123", "concept": "unused"}],
+        {
+            "goals": [{"proof": {"operand_leaves": ["p1"], "applicability_leaves": []}}],
+            "evidence_checks": [
+                {"claim_id": "p2", "boolean_basis": "not_mentioned", "semantic_id": "abc123"},
+            ],
+        },
+    )
+    assert len(rem) == 1 and ass == []

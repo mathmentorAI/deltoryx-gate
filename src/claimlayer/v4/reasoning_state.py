@@ -26,6 +26,42 @@ def unmet_inputs(items, sources):
     return result
 
 
+def partition_assumed_inputs(items, verification):
+    """Separate unmet_inputs whose exact semantic_id matches a used boolean_basis='not_mentioned' premise."""
+    used_leaves = set()
+    for goal in verification.get('goals') or ():
+        if not isinstance(goal, dict):
+            continue
+        proof = goal.get('proof') if isinstance(goal.get('proof'), dict) else {}
+        for key in ('operand_leaves', 'applicability_leaves'):
+            for pid in proof.get(key) or ():
+                used_leaves.add(str(pid))
+        if not proof.get('operand_leaves') and not proof.get('applicability_leaves'):
+            for step in goal.get('verified_steps') or ():
+                if isinstance(step, dict):
+                    for pid in step.get('premises') or ():
+                        used_leaves.add(str(pid))
+
+    assumed_by_sem = {}
+    for rec in verification.get('evidence_checks') or ():
+        if not isinstance(rec, dict):
+            continue
+        pid = str(rec.get('claim_id') or '')
+        sem_id = rec.get('semantic_id')
+        if pid in used_leaves and rec.get('boolean_basis') == 'not_mentioned' and isinstance(sem_id, str) and sem_id:
+            assumed_by_sem[sem_id] = pid
+
+    remaining = []
+    assumed = []
+    for item in items:
+        sem_id = item.get('semantic_id') if isinstance(item, dict) else None
+        if isinstance(sem_id, str) and sem_id in assumed_by_sem:
+            assumed.append(dict(item, claim_id=assumed_by_sem[sem_id]))
+        else:
+            remaining.append(item)
+    return remaining, assumed
+
+
 def extend_registry(before, items):
     """Handles are append-only and scoped to one objective, including its sources."""
     entries = deepcopy(before)

@@ -16,8 +16,8 @@ from .structural import normalize_named
 from .equivalence import certify
 from .continuity import bind_objective, progress, EXTRA_FIELDS
 from .selector_alignment import reviewed_readings
-from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, repair_requirements,
-                              extend_registry, public_registry)
+from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, partition_assumed_inputs,
+                              repair_requirements, extend_registry, public_registry)
 from .obligations import selector_findings, review_findings, REVIEW_MODE, review_payload
 from .task_interpretation import capture_task
 from .premise_builder import build_premises
@@ -430,7 +430,10 @@ class ClaimVerifier:
                                     trial['selector_review']=proposal['selectors']
                                 if not findings:
                                     trial['semantic_review']='no_objection'
-                                    trial['unmet_inputs']=unmet_inputs(proposal['unmet_inputs'],bundle.payload['sources'])
+                                    validated_unmet=unmet_inputs(proposal['unmet_inputs'],bundle.payload['sources'])
+                                    remaining_unmet, assumed_list = partition_assumed_inputs(validated_unmet, trial)
+                                    trial['unmet_inputs']=remaining_unmet
+                                    trial['assumed_inputs']=assumed_list
                                     certify(trial,plan.payload,profile.effective_unit_registry())
                                     trial['repair_checks']=list(pending)
                                     trial['objective_progress']=progress(continuity,trial,proposal,profile.effective_unit_registry())

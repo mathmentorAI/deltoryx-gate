@@ -637,6 +637,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         payload['human_summary'] += " " + _format_review_disclosure(vp, semantic_review_val, review_context_val)
         payload['human_summary'] += _format_unmentioned_assumptions(unmentioned_assumptions)
         payload['human_summary'] += _format_quote_concept_pairs(quote_concept_pairs)
+    elif unmentioned_assumptions:
+        payload['human_summary'] += _format_unmentioned_assumptions(unmentioned_assumptions)
     payload['claim_assessment']=('review_required' if vp.get('semantic_review') in ('failed','flagged')
                                  else 'partial' if not coverage.get('complete') else 'all_spans_covered')
     payload['proof_verdicts'] = [

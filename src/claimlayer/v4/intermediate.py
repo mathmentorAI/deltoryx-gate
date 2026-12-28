@@ -247,13 +247,14 @@ def bind_quantities(steps):
         parsed[key] = tree, args
         if args:
             continue
-        allowed = {'name','formula','unit','rule_sources','assumptions','applicability','args','parameters','output','operation'}
+        allowed = {'name','formula','unit','rule_sources','assumptions','applicability','args','parameters','output','operation','selector_source'}
         sequence(step.get('applicability', []), 128)
         if (set(step)-allowed or step.get('unit') != tree.get('unit')
                 or any(step.get(k) not in (None,[]) for k in ('args','assumptions'))
                 or step.get('parameters') not in (None,{}) or step.get('output') is not None
-                or step.get('operation') is not None or not sequence(step.get('rule_sources'))):
-            fail(f'{key}: expected a cited constant with matching unit')
+                or step.get('operation') is not None or step.get('selector_source') is not None
+                or not sequence(step.get('rule_sources'))):
+            fail(f'{key}: expected a cited constant with matching unit (got unit={step.get("unit")!r}, formula_unit={tree.get("unit")!r})')
         literals[key] = tree
     if not literals:
         return steps, {}

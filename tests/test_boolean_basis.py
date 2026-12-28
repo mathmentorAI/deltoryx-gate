@@ -673,3 +673,56 @@ def test_unmet_inputs_partition_by_exact_semantic_id_and_escalate_cases():
         },
     )
     assert len(rem) == 1 and ass == []
+
+
+def test_non_boolean_premise_ignores_boolean_basis_and_constant_step_allows_null_selector_source():
+    from claimlayer.v4.intermediate import bind_quantities
+
+    docs = _doc("note", "Mobility is normal out of bed. Weight is 70 kg.")
+    rec_cat = bind_premise(
+        {
+            "claim_id": "p1",
+            "kind": "interpreted",
+            "document_id": "note",
+            "quote": "Mobility is normal out of bed.",
+            "entity": "subject",
+            "predicate": "mobility_status",
+            "concept": "mobility_status",
+            "value": "normal_out_of_bed",
+            "unit": None,
+            "boolean_basis": "inferred",
+            "basis_note": "Normal mobility out of bed.",
+        },
+        docs,
+        STANDARD_UNITS,
+    )
+    assert rec_cat["grade"] == "E"
+    assert "boolean_basis" not in rec_cat
+    assert "basis_note" not in rec_cat
+
+    # bind_quantities must accept selector_source=None on a cited constant formula step (strict schema field)
+    steps = {
+        "pts": {
+            "name": "pts",
+            "formula": "qty(3, 'points')",
+            "unit": "points",
+            "rule_sources": ["r1"],
+            "applicability": [{"fact": "sel", "operator": "eq", "value": "moderate", "unit": None}],
+            "assumptions": [],
+            "output": None,
+            "selector_source": None,
+        },
+        "total": {
+            "name": "total",
+            "formula": "pts + base_pts",
+            "unit": "points",
+            "rule_sources": ["r1"],
+            "applicability": [],
+            "assumptions": [],
+            "output": None,
+            "selector_source": None,
+        },
+    }
+    bound, used = bind_quantities(steps)
+    assert "pts" not in bound and "total" in bound
+    assert used == {"pts": ["total"]}

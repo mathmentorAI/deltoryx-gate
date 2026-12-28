@@ -111,8 +111,13 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     boolean_basis=_opt_str(raw.get('boolean_basis'))
     basis_note=_opt_str(raw.get('basis_note'))
     default_rule_id=_opt_str(raw.get('default_rule_id'))
-    if boolean_basis is not None:
-        if kind != 'interpreted' or not isinstance(raw.get('value'), bool) or boolean_basis not in BOOLEAN_BASES:
+    if kind != 'interpreted' or not isinstance(raw.get('value'), bool):
+        # Ignore boolean_basis metadata on non-boolean or non-interpreted premises instead of rejecting the datum.
+        boolean_basis = None
+        basis_note = None
+        default_rule_id = None
+    elif boolean_basis is not None:
+        if boolean_basis not in BOOLEAN_BASES:
             raise ValueError('INVALID_BOOLEAN_BASIS')
         if boolean_basis == 'inferred' and (not isinstance(basis_note, str) or not basis_note):
             raise ValueError('MISSING_BASIS_NOTE')

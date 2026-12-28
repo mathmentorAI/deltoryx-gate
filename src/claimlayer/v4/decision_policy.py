@@ -118,6 +118,86 @@ def _extract_contradiction_witnesses(vp: Mapping[str, Any]) -> list[dict[str, An
     return witnesses
 
 
+def _extract_quote_concept_pairs(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Collect ordered quote -> concept pairs from supporting source premises for human verification."""
+    by_id: dict[str, Mapping[str, Any]] = {}
+    for rec in vp.get("evidence_checks") or ():
+        if isinstance(rec, Mapping) and rec.get("claim_id") is not None:
+            by_id[str(rec["claim_id"])] = rec
+
+    leaf_ids: list[str] = []
+    seen: set[str] = set()
+    for g in vp.get("goals") or ():
+        if not isinstance(g, Mapping):
+            continue
+        proof = g.get("proof") if isinstance(g.get("proof"), Mapping) else {}
+        candidates: list[str] = []
+        for key in ("operand_leaves", "applicability_leaves"):
+            for pid in proof.get(key) or ():
+                candidates.append(str(pid))
+        if not candidates:
+            for st in g.get("verified_steps") or ():
+                if isinstance(st, Mapping):
+                    for pid in st.get("premises") or ():
+                        candidates.append(str(pid))
+        for pid in candidates:
+            if pid in by_id and pid not in seen:
+                seen.add(pid)
+                leaf_ids.append(pid)
+
+    pairs_out: list[dict[str, Any]] = []
+    for pid in leaf_ids:
+        rec = by_id[pid]
+        ev = rec.get("evidence") if isinstance(rec.get("evidence"), Mapping) else {}
+        quote = str(ev.get("quote") or "").strip()
+        if not quote:
+            continue
+        concept = rec.get("concept") or rec.get("predicate")
+        pairs_out.append({
+            "claim_id": pid,
+            "quote": quote,
+            "concept": str(concept) if concept is not None else "",
+            "entity": rec.get("entity"),
+            "value": rec.get("value"),
+            "unit": rec.get("unit"),
+            "kind": rec.get("kind"),
+            "document_id": ev.get("document_id"),
+        })
+    return pairs_out
+
+
+def _format_review_disclosure(semantic_review: str, review_context: str) -> str:
+    review_text = {
+        "no_objection": "Revisión semántica sin objeciones",
+        "flagged": "Revisión semántica con objeciones",
+        "failed": "Revisión semántica fallida",
+        "not_assessed": "Revisión semántica no realizada",
+    }.get(semantic_review, f"Revisión semántica: {semantic_review}")
+    context_text = {
+        "isolated": "en llamada aislada sin historial (isolated)",
+        "shared": "en la misma conversación (shared)",
+        "unknown": "en contexto no determinado (unknown)",
+    }.get(review_context, f"en contexto {review_context}")
+    base = "Número y unidad comprobados en la fuente. Significado asignado por el modelo."
+    if semantic_review == "not_assessed":
+        return f"{base} {review_text}."
+    return f"{base} {review_text} {context_text}."
+
+
+def _format_quote_concept_pairs(pairs: Sequence[Mapping[str, Any]]) -> str:
+    items: list[str] = []
+    for p in pairs:
+        q = str(p.get("quote") or "").strip()
+        c = str(p.get("concept") or "").strip()
+        if not q or not c:
+            continue
+        q_short = (q[:140] + "...") if len(q) > 140 else q
+        items.append(f"«{q_short}» -> {c}")
+    if not items:
+        return ""
+    return " Pares cita -> concepto: " + "; ".join(items) + "."
+
+
 def _build_human_summary(
     *,
     disposition: str,
@@ -340,6 +420,11 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         if authorized:reasons.append('EXPLICIT_ACTION_POLICY_SATISFIED')
         else:escalation_category='policy_requirement' if non_conf_reasons else 'confidence_threshold'
     witnesses = _extract_contradiction_witnesses(vp)
+    quote_concept_pairs = _extract_quote_concept_pairs(vp)
+    semantic_review_val = vp.get('semantic_review', 'not_assessed')
+    review_context_val = vp.get('review_context', 'unknown')
+    if review_context_val not in ('isolated', 'shared', 'unknown'):
+        review_context_val = 'unknown'
     payload=dict(disposition=disposition,escalation_category=escalation_category,authorized=authorized,scope=scope,reasons=reasons,
                  confidence_interval=vp.get('confidence_interval'),
                  empirical_confidence_interval=vp.get('empirical_confidence_interval'),
@@ -350,6 +435,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                  interpretation='model_proposed' if task is not None else 'not_available',
                  capacity_advisory=[dict(item) for item in capacity_advisories],
                  contradiction_witnesses=witnesses,
+                 quote_concept_pairs=quote_concept_pairs,
                  human_summary=_build_human_summary(
                      disposition=disposition,
                      escalation_category=escalation_category,
@@ -366,7 +452,11 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                               if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'unit_shared_by_model:', 'compound_unit_interpreted_by_model:'))})
     if state and state['response_kind']=='question' and disposition=='INFORM':
         payload['human_summary']='Cálculo de la pregunta original bajo las premisas citadas. No hay un valor afirmado que contrastar.'
-    payload['semantic_review']=vp.get('semantic_review','not_assessed')
+    payload['semantic_review']=semantic_review_val
+    payload['review_context']=review_context_val
+    if disposition in ('INFORM', 'PASS'):
+        payload['human_summary'] += " " + _format_review_disclosure(semantic_review_val, review_context_val)
+        payload['human_summary'] += _format_quote_concept_pairs(quote_concept_pairs)
     payload['claim_assessment']=('review_required' if vp.get('semantic_review') in ('failed','flagged')
                                  else 'partial' if not coverage.get('complete') else 'all_spans_covered')
     payload['proof_verdicts'] = [

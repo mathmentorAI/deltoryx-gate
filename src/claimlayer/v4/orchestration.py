@@ -6,6 +6,7 @@ import json
 import re
 import time
 from typing import Any
+from ..semantic.adapters import OpenAICompatibleModel
 from ..semantic.models import canonical, digest
 from .contracts import GateResult, VerificationReceipt, ContractError, problem
 from .context import build_context, documents
@@ -59,6 +60,25 @@ def _latest_proposal_draft(traces):
             if isinstance(candidate, dict):
                 return candidate
     return None
+
+
+def _resolve_review_context(planner) -> str:
+    """Classify whether semantic review ran in an isolated call, shared conversation, or unknown context."""
+    model = getattr(planner, 'model', None)
+    if model is None:
+        return 'unknown'
+    identity = getattr(model, 'identity', None)
+    if isinstance(identity, dict):
+        transport = identity.get('transport')
+        # Host-managed / MCP transports answer in the active conversation and can never be isolated.
+        if transport in ('conversation', 'mcp', 'artifact'):
+            return 'shared'
+        declared = identity.get('review_context')
+        if declared in ('isolated', 'shared', 'unknown'):
+            return declared
+    if isinstance(model, OpenAICompatibleModel):
+        return 'isolated'
+    return 'unknown'
 
 
 def _repair_feedback(issues):
@@ -449,6 +469,7 @@ class ClaimVerifier:
                                 required_change=finding['description'] + ' (If fixing this requires changing declared goals, include top-level reinterpretation=true with complete goals.)',**sym_extra))
                     needs_repair=bool(findings) or findings is None
                     vp['semantic_review']='failed' if findings is None else 'flagged' if findings else 'no_objection'
+                    vp['review_context']=_resolve_review_context(active_planner)
                     vp['review_findings']=findings
                     if continuity:
                         vp['concept_registry']=reviewed_registry(continuity,vp,concepts)

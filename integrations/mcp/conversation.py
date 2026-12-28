@@ -129,7 +129,9 @@ def report(batch):
                 inputs=record["inputs"], issues=v.get("issues",[]),
                 resolution=(d.get("answer_resolution") or {}).get("status"),
                 derivation_status=v["derivation_status"], goals=goals,
-                **{k:d.get(k) for k in ("disposition","escalation_category","reasons")})
+                **{k:d.get(k) for k in ("disposition","escalation_category","reasons",
+                                        "semantic_review","review_context","human_summary",
+                                        "quote_concept_pairs")})
 
 
 def register(server, Batch):

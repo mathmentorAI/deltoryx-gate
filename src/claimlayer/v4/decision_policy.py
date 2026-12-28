@@ -1,6 +1,7 @@
 """Layer 6: explicit application authorization; default decisions only inform."""
 from __future__ import annotations
 from dataclasses import dataclass
+from decimal import Decimal
 import math
 from typing import Any, Mapping, Sequence
 from ..semantic.models import digest
@@ -181,7 +182,9 @@ def _extract_quote_concept_pairs(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _summarize_premise_grounding(vp: Mapping[str, Any]) -> str:
     """Build a truthful per-premise summary from structured Gate checks (no hardcoded claims)."""
-    verified_in_source = 0
+    verified_num_with_unit = 0
+    verified_num_no_unit = 0
+    verified_literal_text = 0
     inferred_or_shared_units = 0
     interpreted_by_model = 0
 
@@ -202,7 +205,16 @@ def _summarize_premise_grounding(vp: Mapping[str, Any]) -> str:
             or (rec.get("value_fixed_by_source") is True and not has_inferred_or_shared_unit)
         )
         if is_verified_literal:
-            verified_in_source += 1
+            val = rec.get("value")
+            unit = rec.get("unit")
+            has_unit = unit is not None and str(unit).strip() != ""
+            is_num = isinstance(val, (int, float, Decimal)) and not isinstance(val, bool)
+            if is_num and has_unit:
+                verified_num_with_unit += 1
+            elif is_num:
+                verified_num_no_unit += 1
+            else:
+                verified_literal_text += 1
         else:
             if has_inferred_or_shared_unit:
                 inferred_or_shared_units += 1
@@ -210,11 +222,23 @@ def _summarize_premise_grounding(vp: Mapping[str, Any]) -> str:
                 interpreted_by_model += 1
 
     parts: list[str] = []
-    if verified_in_source:
+    if verified_num_with_unit:
         parts.append(
-            "1 dato con valor y unidad comprobados en la fuente"
-            if verified_in_source == 1
-            else f"{verified_in_source} datos con valor y unidad comprobados en la fuente"
+            "1 número y unidad comprobados en la fuente"
+            if verified_num_with_unit == 1
+            else f"{verified_num_with_unit} números y unidades comprobados en la fuente"
+        )
+    if verified_num_no_unit:
+        parts.append(
+            "1 número sin unidad comprobado en la fuente"
+            if verified_num_no_unit == 1
+            else f"{verified_num_no_unit} números sin unidad comprobados en la fuente"
+        )
+    if verified_literal_text:
+        parts.append(
+            "1 texto literal comprobado en la fuente"
+            if verified_literal_text == 1
+            else f"{verified_literal_text} textos literales comprobados en la fuente"
         )
     if inferred_or_shared_units:
         parts.append(
@@ -230,8 +254,9 @@ def _summarize_premise_grounding(vp: Mapping[str, Any]) -> str:
         )
     if not parts:
         return "Significado asignado por el modelo."
-    if verified_in_source == 0 and inferred_or_shared_units == 0 and interpreted_by_model > 0:
-        return f"{parts[0]} (sin números ni unidades literales comprobados en la fuente). Significado asignado por el modelo."
+    verified_total = verified_num_with_unit + verified_num_no_unit + verified_literal_text
+    if verified_total == 0 and inferred_or_shared_units == 0 and interpreted_by_model > 0:
+        return f"{parts[0]} (sin datos literales comprobados en la fuente). Significado asignado por el modelo."
     return "; ".join(parts) + ". Significado asignado por el modelo."
 
 

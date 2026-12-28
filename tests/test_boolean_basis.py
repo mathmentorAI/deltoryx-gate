@@ -7,7 +7,7 @@ from claimlayer.semantic.models import SourceDocument
 from claimlayer.v4.orchestration import verify_claim
 from claimlayer.v4.plan_synthesis import DERIVATION_PLANNER_PROMPT_VERSION, build_named_schema
 from claimlayer.v4.premise_builder import bind_premise
-from claimlayer.v4.vocabulary import STANDARD_UNITS
+from claimlayer.v4.vocabulary import PHYSICAL_UNITS, STANDARD_UNITS
 
 
 class _StubModel:
@@ -281,3 +281,222 @@ def test_prompt_version_bumped_and_schema_supports_not_mentioned():
     nm = variants[2]
     assert nm["properties"]["boolean_basis"]["enum"] == ["not_mentioned"]
     assert "quote" not in nm["properties"]
+
+
+def test_empty_strings_treated_as_null_and_stray_note_ignored():
+    from claimlayer.v4.intermediate import compile_facts
+
+    docs = _doc("note", "The object weighs 70 kg. Inspection found no leaks.")
+
+    # Literal with empty basis_note="" and default_rule_id="" must not fail
+    rec_lit = bind_premise(
+        {
+            "claim_id": "p1",
+            "kind": "literal",
+            "document_id": "note",
+            "quote": "The object weighs 70 kg.",
+            "entity": "object",
+            "predicate": "weight",
+            "concept": "weight",
+            "value": 70,
+            "unit": "kg",
+            "boolean_basis": "",
+            "basis_note": "",
+            "default_rule_id": "",
+        },
+        docs,
+        PHYSICAL_UNITS,
+    )
+    assert rec_lit["grade"] == "A"
+    assert "boolean_basis" not in rec_lit
+
+    # stated with empty default_rule_id="" must not fail
+    rec_stated = bind_premise(
+        {
+            "claim_id": "p2",
+            "kind": "interpreted",
+            "document_id": "note",
+            "quote": "Inspection found no leaks.",
+            "entity": "object",
+            "predicate": "leaks",
+            "concept": "leaks",
+            "value": False,
+            "unit": None,
+            "boolean_basis": "stated",
+            "basis_note": "   ",
+            "default_rule_id": "",
+        },
+        docs,
+        STANDARD_UNITS,
+    )
+    assert rec_stated["boolean_basis"] == "stated"
+    assert "default_rule_id" not in rec_stated
+
+    # Stray basis_note without boolean_basis is ignored -> stays undetermined
+    rec_stray = bind_premise(
+        {
+            "claim_id": "p3",
+            "kind": "interpreted",
+            "document_id": "note",
+            "quote": "Inspection found no leaks.",
+            "entity": "object",
+            "predicate": "leaks",
+            "concept": "leaks",
+            "value": False,
+            "unit": None,
+            "basis_note": "Extra note without basis",
+        },
+        docs,
+        STANDARD_UNITS,
+    )
+    assert "boolean_basis" not in rec_stray
+    assert "basis_note" not in rec_stray
+
+    # compile_facts also normalizes empty strings to None
+    compiled, _ = compile_facts(
+        [
+            {
+                "name": "w",
+                "kind": "literal",
+                "document_id": "note",
+                "quote": "The object weighs 70 kg.",
+                "value": 70,
+                "unit": "kg",
+                "boolean_basis": "",
+                "basis_note": "",
+                "default_rule_id": "",
+            }
+        ],
+        [{"document": {"document_id": "note"}, "revision": "r1"}],
+    )
+    assert compiled[0]["boolean_basis"] is None
+    assert compiled[0]["basis_note"] is None
+    assert compiled[0]["default_rule_id"] is None
+
+
+def test_review_payload_carries_boolean_basis_fields():
+    from claimlayer.v4.obligations import REVIEW_MODE, REVIEW_PROMPT, review_payload
+
+    assert REVIEW_MODE == "source_rule_review_v17"
+    assert "boolean_basis='stated'" in REVIEW_PROMPT
+    assert "boolean_basis='inferred'" in REVIEW_PROMPT
+    assert "boolean_basis='not_mentioned'" in REVIEW_PROMPT
+    assert "default_rule_id" in REVIEW_PROMPT
+
+    payload = review_payload(
+        context={"sources": [{"document": {"document_id": "doc_1", "text": "Record text."}}]},
+        task={"goals": [{"goal_id": "g1", "subject": "s", "predicate": "p", "concept": "c", "kind": "fact"}]},
+        premises={
+            "proposed": [],
+            "admitted": [
+                {
+                    "claim_id": "p1",
+                    "kind": "interpreted",
+                    "entity": "s",
+                    "predicate": "c1",
+                    "concept": "c1",
+                    "value": True,
+                    "unit": None,
+                    "polarity": 1,
+                    "conditions": [],
+                    "scope": {},
+                    "evidence": {"document_id": "doc_1", "quote": "Record text."},
+                    "grade": "E",
+                    "unit_provenance": "none",
+                    "boolean_basis": "inferred",
+                    "basis_note": "Derived from record text.",
+                },
+                {
+                    "claim_id": "p2",
+                    "kind": "interpreted",
+                    "entity": "s",
+                    "predicate": "c2",
+                    "concept": "c2",
+                    "value": False,
+                    "unit": None,
+                    "polarity": 1,
+                    "conditions": [],
+                    "scope": {},
+                    "evidence": {"document_id": "doc_1", "quote": ""},
+                    "grade": "E",
+                    "unit_provenance": "none",
+                    "boolean_basis": "not_mentioned",
+                    "default_rule_id": "p3",
+                },
+            ],
+        },
+        plan={"goals": [{"goal_id": "g1", "conclusion_id": "c1", "steps": [], "missing_premises": []}]},
+    )
+    by_id = {f["claim_id"]: f for f in payload["facts"]}
+    assert by_id["p1"]["boolean_basis"] == "inferred"
+    assert by_id["p1"]["basis_note"] == "Derived from record text."
+    assert by_id["p2"]["boolean_basis"] == "not_mentioned"
+    assert by_id["p2"]["default_rule_id"] == "p3"
+
+
+def test_not_mentioned_confidence_interval_not_better_than_stated():
+    sources = {
+        "record": "Inspection report: pump pressure is stable. Vibration absent.",
+        "policy_doc": "Checklist rule: add 1 if vibration is present, 0 otherwise.",
+    }
+    claim = "The checklist score is 0."
+
+    def _run(basis: str, quote: str | None):
+        fact = {
+            "name": "has_vibration",
+            "kind": "interpreted",
+            "document_id": "record",
+            "entity": "pump",
+            "predicate": "vibration",
+            "concept": "vibration",
+            "value": False,
+            "unit": None,
+            "polarity": 1,
+            "boolean_basis": basis,
+        }
+        if quote is not None:
+            fact["quote"] = quote
+        prop = {
+            "facts": [
+                {
+                    "name": "rule_vib",
+                    "kind": "quote",
+                    "document_id": "policy_doc",
+                    "quote": "Checklist rule: add 1 if vibration is present, 0 otherwise.",
+                },
+                fact,
+            ],
+            "goals": [
+                {
+                    "name": "g1",
+                    "subject": "pump",
+                    "predicate": "checklist_score",
+                    "concept": "checklist score",
+                    "value": 0,
+                    "unit": None,
+                    "kind": "fact",
+                    "polarity": 1,
+                    "claim_span": claim,
+                    "conclusion": "score",
+                    "steps": [
+                        {
+                            "name": "score",
+                            "formula": "choose(has_vibration, 1, 0)",
+                            "unit": None,
+                            "rule_sources": ["rule_vib"],
+                        }
+                    ],
+                }
+            ],
+        }
+        return verify_claim(sources, claim, model=_StubModel([prop, {"issues": []}]), max_retries=0)
+
+    res_stated = _run("stated", "Vibration absent.")
+    res_nm = _run("not_mentioned", None)
+
+    assert res_stated.decision.payload["disposition"] == "INFORM"
+    assert res_nm.decision.payload["disposition"] == "INFORM"
+    ci_stated = res_stated.verification.payload["goals"][0]["confidence_interval"]
+    ci_nm = res_nm.verification.payload["goals"][0]["confidence_interval"]
+    assert ci_nm["lower"] <= ci_stated["lower"]
+    assert ci_nm["width"] >= ci_stated["width"]

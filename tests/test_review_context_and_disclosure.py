@@ -145,12 +145,69 @@ def test_disclosure_all_literal_shows_counts_values_and_pairs():
         ],
     )
     summary = dec["human_summary"]
-    assert "2 datos con valor y unidad comprobados en la fuente." in summary
+    assert "2 números y unidades comprobados en la fuente." in summary
     assert "Significado asignado por el modelo." in summary
     assert "Revisión semántica sin objeciones en la misma conversación (shared)." in summary
     assert "«Invoice A totals 1200 EUR.» -> invoice total = 1200 EUR" in summary
     assert "«A credit of 200 EUR applies.» -> credit = 200 EUR" in summary
     assert len(dec["quote_concept_pairs"]) == 2
+
+
+def test_disclosure_separates_unitless_number_and_literal_text():
+    src = "Count is 3. Subject sex is female. Weight is 70 kg."
+    dec = _decide_with_premises(
+        src,
+        "Score is 3.",
+        [
+            {
+                "claim_id": "p1",
+                "kind": "literal",
+                "grade": "A",
+                "value_fixed_by_source": True,
+                "unit_provenance": "none",
+                "entity": "subject",
+                "concept": "item count",
+                "predicate": "count",
+                "value": 3,
+                "unit": None,
+                "evidence": {"document_id": "doc_1", "quote": "Count is 3."},
+            },
+            {
+                "claim_id": "p2",
+                "kind": "literal",
+                "grade": "A",
+                "value_fixed_by_source": True,
+                "unit_provenance": "none",
+                "entity": "subject",
+                "concept": "sex",
+                "predicate": "sex",
+                "value": "female",
+                "unit": None,
+                "evidence": {"document_id": "doc_1", "quote": "Subject sex is female."},
+            },
+            {
+                "claim_id": "p3",
+                "kind": "literal",
+                "grade": "A",
+                "value_fixed_by_source": True,
+                "unit_provenance": "explicit",
+                "entity": "subject",
+                "concept": "weight",
+                "predicate": "weight",
+                "value": 70,
+                "unit": "kg",
+                "evidence": {"document_id": "doc_1", "quote": "Weight is 70 kg."},
+            },
+        ],
+        grade="A",
+        value=3,
+        unit=None,
+    )
+    summary = dec["human_summary"]
+    assert "1 número y unidad comprobados en la fuente; 1 número sin unidad comprobado en la fuente; 1 texto literal comprobado en la fuente." in summary
+    assert "«Count is 3.» -> item count = 3" in summary
+    assert "«Subject sex is female.» -> sex = female" in summary
+    assert "«Weight is 70 kg.» -> weight = 70 kg" in summary
 
 
 def test_disclosure_booleans_only_never_claims_verified_numbers():
@@ -191,8 +248,8 @@ def test_disclosure_booleans_only_never_claims_verified_numbers():
         unit="points",
     )
     summary = dec["human_summary"]
-    assert "2 criterios interpretados por el modelo (sin números ni unidades literales comprobados en la fuente)." in summary
-    assert "datos con valor y unidad comprobados" not in summary
+    assert "2 criterios interpretados por el modelo (sin datos literales comprobados en la fuente)." in summary
+    assert "números y unidades comprobados" not in summary
     assert "«The contract includes an automatic renewal clause.» -> automatic renewal = true" in summary
     assert "«No early termination fee applies.» -> early termination fee = false" in summary
 
@@ -284,7 +341,7 @@ def test_disclosure_mixed_premises_and_long_quote_never_truncated():
         unit="EUR",
     )
     summary = dec["human_summary"]
-    assert "1 dato con valor y unidad comprobados en la fuente; 1 unidad deducida o compartida por el modelo; 1 criterio interpretado por el modelo." in summary
+    assert "1 número y unidad comprobados en la fuente; 1 unidad deducida o compartida por el modelo; 1 criterio interpretado por el modelo." in summary
     assert "[p3 (doc_1), cita completa en quote_concept_pairs] -> continuous certification = true" in summary
     assert "..." not in summary
     p3_pair = next(p for p in dec["quote_concept_pairs"] if p["claim_id"] == "p3")
@@ -340,7 +397,7 @@ def test_verify_claim_preserves_review_context_and_mcp_report_exposes_fields():
     assert len(dec["quote_concept_pairs"]) == 1
     assert dec["quote_concept_pairs"][0]["quote"] == "Widget X weighs 50 kg."
     assert dec["quote_concept_pairs"][0]["concept"] == "weight"
-    assert "1 dato con valor y unidad comprobados en la fuente." in dec["human_summary"]
+    assert "1 número y unidad comprobados en la fuente." in dec["human_summary"]
     assert "«Widget X weighs 50 kg.» -> weight = 50 kg" in dec["human_summary"]
 
     conv = _load_mcp_module("conversation.py")
@@ -353,5 +410,5 @@ def test_verify_claim_preserves_review_context_and_mcp_report_exposes_fields():
     rep = conv.report(_FakeBatch())
     assert rep["semantic_review"] == "no_objection"
     assert rep["review_context"] == "shared"
-    assert "1 dato con valor y unidad comprobados en la fuente." in rep["human_summary"]
+    assert "1 número y unidad comprobados en la fuente." in rep["human_summary"]
     assert len(rep["quote_concept_pairs"]) == 1

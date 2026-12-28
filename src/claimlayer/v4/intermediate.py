@@ -209,6 +209,9 @@ def compile_facts(items, sources):
         if fact.get('kind')=='diff_presence' and fact.get('quote') is not None:
             fail('Diff evidence needs document lines')
         raw = {k:v for k,v in fact.items() if k!='name'}
+        for opt_key in ('boolean_basis', 'basis_note', 'default_rule_id'):
+            if opt_key in raw and isinstance(raw[opt_key], str) and not raw[opt_key].strip():
+                raw[opt_key] = None
         rule_ref = raw.get('default_rule_id')
         if rule_ref is not None:
             if not isinstance(rule_ref, str) or rule_ref not in facts:

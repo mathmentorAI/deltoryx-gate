@@ -721,9 +721,10 @@ def _evaluate_leaf_claim(
                     obligation_id=f"leaf::{node.claim_id}::not_mentioned",
                     step_id=f"leaf::{node.claim_id}",
                     family="document_authority",
-                    status="verified",
-                    guarantee_kind="deterministic_formal",
-                    reasons=("BOOLEAN_NOT_MENTIONED_DECLARED",),
+                    status="not_applicable",
+                    guarantee_kind="probabilistic_model",
+                    assumptions=("model_declared_not_mentioned_assumption",),
+                    reasons=("MODEL_DECLARED_NOT_MENTIONED_ASSUMPTION",),
                     verifier_id="leaf_span_grounding",
                     verifier_version="1.0.0",
                 )

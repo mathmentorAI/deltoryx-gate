@@ -100,20 +100,31 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     kind=raw.get('kind','literal')
     if kind not in ('literal','interpreted','quote','diff_presence'):
         raise ValueError('UNKNOWN_PREMISE_KIND')
-    boolean_basis=raw.get('boolean_basis')
-    basis_note=raw.get('basis_note')
-    default_rule_id=raw.get('default_rule_id')
+    def _opt_str(val):
+        if val is None:
+            return None
+        if isinstance(val, str):
+            s = val.strip()
+            return s if s else None
+        return val
+
+    boolean_basis=_opt_str(raw.get('boolean_basis'))
+    basis_note=_opt_str(raw.get('basis_note'))
+    default_rule_id=_opt_str(raw.get('default_rule_id'))
     if boolean_basis is not None:
         if kind != 'interpreted' or not isinstance(raw.get('value'), bool) or boolean_basis not in BOOLEAN_BASES:
             raise ValueError('INVALID_BOOLEAN_BASIS')
-        if boolean_basis == 'inferred' and (not isinstance(basis_note, str) or not basis_note.strip()):
+        if boolean_basis == 'inferred' and (not isinstance(basis_note, str) or not basis_note):
             raise ValueError('MISSING_BASIS_NOTE')
         if boolean_basis != 'not_mentioned' and default_rule_id is not None:
             raise ValueError('INVALID_DEFAULT_RULE_REFERENCE')
-        if default_rule_id is not None and (not isinstance(default_rule_id, str) or not default_rule_id.strip()):
+        if default_rule_id is not None and not isinstance(default_rule_id, str):
             raise ValueError('INVALID_DEFAULT_RULE_REFERENCE')
-    elif basis_note is not None or default_rule_id is not None:
-        raise ValueError('INVALID_BOOLEAN_BASIS')
+    else:
+        # Ignore stray basis_note without boolean_basis (stays undetermined).
+        basis_note = None
+        if default_rule_id is not None:
+            raise ValueError('INVALID_DEFAULT_RULE_REFERENCE')
     is_unquoted_not_mentioned = (
         boolean_basis == 'not_mentioned'
         and raw.get('quote') in (None, '')

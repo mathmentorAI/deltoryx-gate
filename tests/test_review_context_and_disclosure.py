@@ -1,4 +1,4 @@
-"""Unit tests for review_context, human disclosure text, and quote -> concept pairs."""
+"""Unit tests for review_context, per-premise disclosure text, and quote -> concept pairs."""
 from __future__ import annotations
 
 import importlib.util
@@ -62,6 +62,33 @@ def _load_mcp_module(filename: str):
             sys.modules.pop(name, None)
 
 
+def _decide_with_premises(src: str, claim: str, evidence_checks: list[dict], *, grade: str = "A", value=1000, unit="EUR"):
+    ctx = build_context({"doc_1": src}, claim)
+    leaf_ids = [rec["claim_id"] for rec in evidence_checks]
+    vp = {
+        "derivation_status": "valid",
+        "semantic_review": "no_objection",
+        "review_context": "shared",
+        "evidence_checks": evidence_checks,
+        "goals": [
+            {
+                "goal_id": "g1",
+                "target": {"value": value, "unit": unit, "conditions": [], "polarity": 1},
+                "derivation_status": "valid",
+                "formal_comparison": "satisfied",
+                "proof_verdict": "proved",
+                "conclusion": {"claim_id": "c1", "value": value, "unit": unit},
+                "reliability": {"grade": grade},
+                "assumptions": [],
+                "proof": {"operand_leaves": leaf_ids, "applicability_leaves": []},
+                "verified_steps": [],
+            }
+        ],
+    }
+    ver = VerificationReceipt.create(vp, producer={"component": "test", "version": "1"}, parents=[ctx])
+    return decide(ctx, None, ver).payload
+
+
 def test_resolve_review_context_isolated_shared_and_unknown(tmp_path):
     http_model = OpenAICompatibleModel(
         base_url="https://api.example.com/v1",
@@ -74,7 +101,6 @@ def test_resolve_review_context_isolated_shared_and_unknown(tmp_path):
     for transport in ("conversation", "mcp", "artifact"):
         live = bridge.LiveModel(tmp_path, transport)
         assert _resolve_review_context(_DummyPlanner(live)) == "shared"
-        # Even if someone tried to declare isolated on a conversation transport, MCP must never report isolated.
         live.identity["review_context"] = "isolated"
         assert _resolve_review_context(_DummyPlanner(live)) == "shared"
 
@@ -84,18 +110,18 @@ def test_resolve_review_context_isolated_shared_and_unknown(tmp_path):
     assert _resolve_review_context(_DummyPlanner(_StubModel(identity={"review_context": "shared"}))) == "shared"
 
 
-def test_decide_disclosure_and_quote_concept_pairs():
+def test_disclosure_all_literal_shows_counts_values_and_pairs():
     src = "Invoice A totals 1200 EUR. A credit of 200 EUR applies."
-    ctx = build_context({"doc_1": src}, "The balance due on invoice A is 1000 EUR.")
-    vp = {
-        "derivation_status": "valid",
-        "semantic_review": "no_objection",
-        "review_context": "shared",
-        "evidence_checks": [
+    dec = _decide_with_premises(
+        src,
+        "The balance due on invoice A is 1000 EUR.",
+        [
             {
                 "claim_id": "p1",
                 "kind": "literal",
                 "grade": "A",
+                "value_fixed_by_source": True,
+                "unit_provenance": "explicit",
                 "entity": "invoice A",
                 "concept": "invoice total",
                 "predicate": "invoice_total",
@@ -107,6 +133,8 @@ def test_decide_disclosure_and_quote_concept_pairs():
                 "claim_id": "p2",
                 "kind": "literal",
                 "grade": "A",
+                "value_fixed_by_source": True,
+                "unit_provenance": "explicit",
                 "entity": "invoice A",
                 "concept": "credit",
                 "predicate": "credit",
@@ -115,54 +143,152 @@ def test_decide_disclosure_and_quote_concept_pairs():
                 "evidence": {"document_id": "doc_1", "quote": "A credit of 200 EUR applies."},
             },
         ],
-        "goals": [
+    )
+    summary = dec["human_summary"]
+    assert "2 datos con valor y unidad comprobados en la fuente." in summary
+    assert "Significado asignado por el modelo." in summary
+    assert "Revisión semántica sin objeciones en la misma conversación (shared)." in summary
+    assert "«Invoice A totals 1200 EUR.» -> invoice total = 1200 EUR" in summary
+    assert "«A credit of 200 EUR applies.» -> credit = 200 EUR" in summary
+    assert len(dec["quote_concept_pairs"]) == 2
+
+
+def test_disclosure_booleans_only_never_claims_verified_numbers():
+    src = "The contract includes an automatic renewal clause. No early termination fee applies."
+    dec = _decide_with_premises(
+        src,
+        "The score is 1 point.",
+        [
             {
-                "goal_id": "g1",
-                "target": {"value": 1000, "unit": "EUR", "conditions": [], "polarity": 1},
-                "derivation_status": "valid",
-                "formal_comparison": "satisfied",
-                "proof_verdict": "proved",
-                "conclusion": {"claim_id": "c1", "value": 1000, "unit": "EUR"},
-                "reliability": {"grade": "A"},
-                "assumptions": [],
-                "proof": {"operand_leaves": ["p1", "p2"], "applicability_leaves": []},
-                "verified_steps": [],
+                "claim_id": "p1",
+                "kind": "interpreted",
+                "grade": "E",
+                "value_fixed_by_source": False,
+                "unit_provenance": "none",
+                "entity": "contract",
+                "concept": "automatic renewal",
+                "predicate": "auto_renewal",
+                "value": True,
+                "unit": None,
+                "evidence": {"document_id": "doc_1", "quote": "The contract includes an automatic renewal clause."},
+            },
+            {
+                "claim_id": "p2",
+                "kind": "interpreted",
+                "grade": "E",
+                "value_fixed_by_source": False,
+                "unit_provenance": "none",
+                "entity": "contract",
+                "concept": "early termination fee",
+                "predicate": "termination_fee",
+                "value": False,
+                "unit": None,
+                "evidence": {"document_id": "doc_1", "quote": "No early termination fee applies."},
+            },
+        ],
+        grade="E",
+        value=1,
+        unit="points",
+    )
+    summary = dec["human_summary"]
+    assert "2 criterios interpretados por el modelo (sin números ni unidades literales comprobados en la fuente)." in summary
+    assert "datos con valor y unidad comprobados" not in summary
+    assert "«The contract includes an automatic renewal clause.» -> automatic renewal = true" in summary
+    assert "«No early termination fee applies.» -> early termination fee = false" in summary
+
+
+def test_disclosure_inferred_unit_never_claims_verified_unit():
+    src = "Measured temperature was 38.2 at intake."
+    dec = _decide_with_premises(
+        src,
+        "Temperature is 38.2 degC.",
+        [
+            {
+                "claim_id": "p1",
+                "kind": "literal",
+                "grade": "E",
+                "value_fixed_by_source": True,
+                "unit_provenance": "inferred",
+                "entity": "subject",
+                "concept": "temperature",
+                "predicate": "temp",
+                "value": 38.2,
+                "unit": "degC",
+                "evidence": {"document_id": "doc_1", "quote": "Measured temperature was 38.2 at intake."},
             }
         ],
-    }
-    ver = VerificationReceipt.create(vp, producer={"component": "test", "version": "1"}, parents=[ctx])
-    dec = decide(ctx, None, ver).payload
-
-    assert dec["disposition"] == "INFORM"
-    assert dec["semantic_review"] == "no_objection"
-    assert dec["review_context"] == "shared"
+        grade="E",
+        value=38.2,
+        unit="degC",
+    )
     summary = dec["human_summary"]
-    assert "Número y unidad comprobados en la fuente. Significado asignado por el modelo." in summary
-    assert "Revisión semántica sin objeciones en la misma conversación (shared)." in summary
-    assert "«Invoice A totals 1200 EUR.» -> invoice total" in summary
-    assert "«A credit of 200 EUR applies.» -> credit" in summary
-    assert dec["quote_concept_pairs"] == [
-        {
-            "claim_id": "p1",
-            "quote": "Invoice A totals 1200 EUR.",
-            "concept": "invoice total",
-            "entity": "invoice A",
-            "value": 1200,
-            "unit": "EUR",
-            "kind": "literal",
-            "document_id": "doc_1",
-        },
-        {
-            "claim_id": "p2",
-            "quote": "A credit of 200 EUR applies.",
-            "concept": "credit",
-            "entity": "invoice A",
-            "value": 200,
-            "unit": "EUR",
-            "kind": "literal",
-            "document_id": "doc_1",
-        },
-    ]
+    assert "1 unidad deducida o compartida por el modelo." in summary
+    assert "valor y unidad comprobados en la fuente" not in summary
+    assert "«Measured temperature was 38.2 at intake.» -> temperature = 38.2 degC" in summary
+
+
+def test_disclosure_mixed_premises_and_long_quote_never_truncated():
+    long_quote = (
+        "During the annual compliance review conducted across all regional branches, the operations "
+        "committee confirmed that the primary facility maintained continuous certification without any "
+        "recorded suspension or administrative penalty during the entire fiscal year."
+    )
+    assert len(long_quote) > 120
+    src = f"Baseline fee is 500 EUR. Surcharge is 25. {long_quote}"
+    dec = _decide_with_premises(
+        src,
+        "Total is 525 EUR.",
+        [
+            {
+                "claim_id": "p1",
+                "kind": "literal",
+                "grade": "A",
+                "value_fixed_by_source": True,
+                "unit_provenance": "explicit",
+                "entity": "account",
+                "concept": "baseline fee",
+                "predicate": "baseline_fee",
+                "value": 500,
+                "unit": "EUR",
+                "evidence": {"document_id": "doc_1", "quote": "Baseline fee is 500 EUR."},
+            },
+            {
+                "claim_id": "p2",
+                "kind": "literal",
+                "grade": "E",
+                "value_fixed_by_source": True,
+                "unit_provenance": "inferred",
+                "entity": "account",
+                "concept": "surcharge",
+                "predicate": "surcharge",
+                "value": 25,
+                "unit": "EUR",
+                "evidence": {"document_id": "doc_1", "quote": "Surcharge is 25."},
+            },
+            {
+                "claim_id": "p3",
+                "kind": "interpreted",
+                "grade": "E",
+                "value_fixed_by_source": False,
+                "unit_provenance": "none",
+                "entity": "account",
+                "concept": "continuous certification",
+                "predicate": "certified",
+                "value": True,
+                "unit": None,
+                "evidence": {"document_id": "doc_1", "quote": long_quote},
+            },
+        ],
+        grade="E",
+        value=525,
+        unit="EUR",
+    )
+    summary = dec["human_summary"]
+    assert "1 dato con valor y unidad comprobados en la fuente; 1 unidad deducida o compartida por el modelo; 1 criterio interpretado por el modelo." in summary
+    assert "[p3 (doc_1), cita completa en quote_concept_pairs] -> continuous certification = true" in summary
+    assert "..." not in summary
+    p3_pair = next(p for p in dec["quote_concept_pairs"] if p["claim_id"] == "p3")
+    assert p3_pair["quote"] == long_quote
 
 
 def test_verify_claim_preserves_review_context_and_mcp_report_exposes_fields():
@@ -214,7 +340,8 @@ def test_verify_claim_preserves_review_context_and_mcp_report_exposes_fields():
     assert len(dec["quote_concept_pairs"]) == 1
     assert dec["quote_concept_pairs"][0]["quote"] == "Widget X weighs 50 kg."
     assert dec["quote_concept_pairs"][0]["concept"] == "weight"
-    assert "Número y unidad comprobados en la fuente. Significado asignado por el modelo." in dec["human_summary"]
+    assert "1 dato con valor y unidad comprobados en la fuente." in dec["human_summary"]
+    assert "«Widget X weighs 50 kg.» -> weight = 50 kg" in dec["human_summary"]
 
     conv = _load_mcp_module("conversation.py")
 
@@ -226,5 +353,5 @@ def test_verify_claim_preserves_review_context_and_mcp_report_exposes_fields():
     rep = conv.report(_FakeBatch())
     assert rep["semantic_review"] == "no_objection"
     assert rep["review_context"] == "shared"
-    assert "Número y unidad comprobados en la fuente." in rep["human_summary"]
+    assert "1 dato con valor y unidad comprobados en la fuente." in rep["human_summary"]
     assert len(rep["quote_concept_pairs"]) == 1

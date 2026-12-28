@@ -118,14 +118,17 @@ def _extract_contradiction_witnesses(vp: Mapping[str, Any]) -> list[dict[str, An
     return witnesses
 
 
-def _extract_quote_concept_pairs(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Collect ordered quote -> concept pairs from supporting source premises for human verification."""
+_MAX_INLINE_QUOTE_LEN = 120
+
+
+def _supporting_leaf_records(vp: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    """Return ordered, deduplicated (claim_id, evidence_check_record) pairs supporting all goals."""
     by_id: dict[str, Mapping[str, Any]] = {}
     for rec in vp.get("evidence_checks") or ():
         if isinstance(rec, Mapping) and rec.get("claim_id") is not None:
             by_id[str(rec["claim_id"])] = rec
 
-    leaf_ids: list[str] = []
+    out: list[tuple[str, Mapping[str, Any]]] = []
     seen: set[str] = set()
     for g in vp.get("goals") or ():
         if not isinstance(g, Mapping):
@@ -143,17 +146,20 @@ def _extract_quote_concept_pairs(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
         for pid in candidates:
             if pid in by_id and pid not in seen:
                 seen.add(pid)
-                leaf_ids.append(pid)
+                out.append((pid, by_id[pid]))
+    return out
 
+
+def _extract_quote_concept_pairs(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Collect ordered quote -> concept pairs (with full quotes and values) for human verification."""
     pairs_out: list[dict[str, Any]] = []
-    for pid in leaf_ids:
-        rec = by_id[pid]
+    for pid, rec in _supporting_leaf_records(vp):
         ev = rec.get("evidence") if isinstance(rec.get("evidence"), Mapping) else {}
         quote = str(ev.get("quote") or "").strip()
-        if not quote:
+        if not quote and rec.get("boolean_basis") != "not_mentioned":
             continue
         concept = rec.get("concept") or rec.get("predicate")
-        pairs_out.append({
+        entry: dict[str, Any] = {
             "claim_id": pid,
             "quote": quote,
             "concept": str(concept) if concept is not None else "",
@@ -162,11 +168,70 @@ def _extract_quote_concept_pairs(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
             "unit": rec.get("unit"),
             "kind": rec.get("kind"),
             "document_id": ev.get("document_id"),
-        })
+        }
+        if rec.get("boolean_basis") is not None:
+            entry["boolean_basis"] = rec.get("boolean_basis")
+        pairs_out.append(entry)
     return pairs_out
 
 
-def _format_review_disclosure(semantic_review: str, review_context: str) -> str:
+def _summarize_premise_grounding(vp: Mapping[str, Any]) -> str:
+    """Build a truthful per-premise summary from structured Gate checks (no hardcoded claims)."""
+    verified_in_source = 0
+    inferred_or_shared_units = 0
+    interpreted_by_model = 0
+
+    for _, rec in _supporting_leaf_records(vp):
+        kind = str(rec.get("kind") or "")
+        if kind not in ("literal", "interpreted"):
+            continue
+        up = rec.get("unit_provenance")
+        u_origin = str(up.get("origin") or "") if isinstance(up, Mapping) else str(up or "")
+        checks = set(rec.get("checks_passed") or ())
+        has_inferred_or_shared_unit = (
+            u_origin in ("inferred", "shared")
+            or "unit_inferred" in checks
+            or "shared_unit_span_bound" in checks
+        )
+        is_verified_literal = (
+            rec.get("grade") == "A"
+            or (rec.get("value_fixed_by_source") is True and not has_inferred_or_shared_unit)
+        )
+        if is_verified_literal:
+            verified_in_source += 1
+        else:
+            if has_inferred_or_shared_unit:
+                inferred_or_shared_units += 1
+            if kind == "interpreted" and rec.get("reclassified_by_gate") is None:
+                interpreted_by_model += 1
+
+    parts: list[str] = []
+    if verified_in_source:
+        parts.append(
+            "1 dato con valor y unidad comprobados en la fuente"
+            if verified_in_source == 1
+            else f"{verified_in_source} datos con valor y unidad comprobados en la fuente"
+        )
+    if inferred_or_shared_units:
+        parts.append(
+            "1 unidad deducida o compartida por el modelo"
+            if inferred_or_shared_units == 1
+            else f"{inferred_or_shared_units} unidades deducidas o compartidas por el modelo"
+        )
+    if interpreted_by_model:
+        parts.append(
+            "1 criterio interpretado por el modelo"
+            if interpreted_by_model == 1
+            else f"{interpreted_by_model} criterios interpretados por el modelo"
+        )
+    if not parts:
+        return "Significado asignado por el modelo."
+    if verified_in_source == 0 and inferred_or_shared_units == 0 and interpreted_by_model > 0:
+        return f"{parts[0]} (sin números ni unidades literales comprobados en la fuente). Significado asignado por el modelo."
+    return "; ".join(parts) + ". Significado asignado por el modelo."
+
+
+def _format_review_disclosure(vp: Mapping[str, Any], semantic_review: str, review_context: str) -> str:
     review_text = {
         "no_objection": "Revisión semántica sin objeciones",
         "flagged": "Revisión semántica con objeciones",
@@ -178,10 +243,19 @@ def _format_review_disclosure(semantic_review: str, review_context: str) -> str:
         "shared": "en la misma conversación (shared)",
         "unknown": "en contexto no determinado (unknown)",
     }.get(review_context, f"en contexto {review_context}")
-    base = "Número y unidad comprobados en la fuente. Significado asignado por el modelo."
+    base = _summarize_premise_grounding(vp)
     if semantic_review == "not_assessed":
         return f"{base} {review_text}."
     return f"{base} {review_text} {context_text}."
+
+
+def _format_pair_value(value: Any, unit: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    unit_s = str(unit).strip() if unit is not None else ""
+    return f"{value} {unit_s}".strip()
 
 
 def _format_quote_concept_pairs(pairs: Sequence[Mapping[str, Any]]) -> str:
@@ -189,10 +263,19 @@ def _format_quote_concept_pairs(pairs: Sequence[Mapping[str, Any]]) -> str:
     for p in pairs:
         q = str(p.get("quote") or "").strip()
         c = str(p.get("concept") or "").strip()
-        if not q or not c:
+        if not c:
             continue
-        q_short = (q[:140] + "...") if len(q) > 140 else q
-        items.append(f"«{q_short}» -> {c}")
+        val_str = _format_pair_value(p.get("value"), p.get("unit"))
+        pid = str(p.get("claim_id") or "")
+        doc = str(p.get("document_id") or "").strip()
+        if not q:
+            ref_label = f"{pid} ({doc})" if pid and doc else (pid or doc or "sin cita")
+            items.append(f"[{ref_label}, sin cita en la fuente] -> {c} = {val_str}")
+        elif len(q) > _MAX_INLINE_QUOTE_LEN:
+            ref_label = f"{pid} ({doc})" if pid and doc else (pid or doc)
+            items.append(f"[{ref_label}, cita completa en quote_concept_pairs] -> {c} = {val_str}")
+        else:
+            items.append(f"«{q}» -> {c} = {val_str}")
     if not items:
         return ""
     return " Pares cita -> concepto: " + "; ".join(items) + "."
@@ -455,7 +538,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     payload['semantic_review']=semantic_review_val
     payload['review_context']=review_context_val
     if disposition in ('INFORM', 'PASS'):
-        payload['human_summary'] += " " + _format_review_disclosure(semantic_review_val, review_context_val)
+        payload['human_summary'] += " " + _format_review_disclosure(vp, semantic_review_val, review_context_val)
         payload['human_summary'] += _format_quote_concept_pairs(quote_concept_pairs)
     payload['claim_assessment']=('review_required' if vp.get('semantic_review') in ('failed','flagged')
                                  else 'partial' if not coverage.get('complete') else 'all_spans_covered')

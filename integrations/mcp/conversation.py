@@ -1,9 +1,12 @@
 """One private conversation per stdio process. No additional inference service."""
 import base64
 from copy import deepcopy
+import hashlib
 import json
+import os
 from pathlib import Path
 import secrets
+import stat
 import threading
 import time
 from typing import Literal
@@ -14,7 +17,105 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 HERE = Path(__file__).parent
 URI = "ui://deltoryx/audit-v3.html"
 LIMIT = 64000
+MAX_SOURCE_FILE_BYTES = 64000
 MAX_CONCURRENT_SESSIONS = 32
+MODEL_COPIED_WARNING = "El modelo ha copiado esta fuente. Gate no puede comprobar que sea idéntica al original."
+
+
+def _read_safe_source_file(root: Path, ref: str) -> str:
+    """Safely read a UTF-8 text file strictly inside `root` without following symlinks."""
+    if not isinstance(ref, str) or not ref.strip():
+        raise ValueError("Source file reference must be a nonempty relative path")
+    if "\x00" in ref or ref.startswith(("/", "\\")):
+        raise ValueError(f"Absolute paths and NUL bytes are forbidden in source_refs: {ref!r}")
+    rel = Path(ref)
+    if rel.is_absolute() or any(part in ("..", "") for part in rel.parts):
+        raise ValueError(f"Path traversal is forbidden in source_refs: {ref!r}")
+
+    resolved_root = root.resolve()
+    cur = resolved_root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(f"Symlinks are forbidden in source_refs: {ref!r}")
+
+    target = cur.resolve()
+    if not target.is_relative_to(resolved_root):
+        raise ValueError(f"Source file escapes configured sources directory: {ref!r}")
+    if not target.exists():
+        raise ValueError(f"Source file not found: {ref!r}")
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(target, flags)
+    except OSError as exc:
+        raise ValueError(f"Cannot safely open source file {ref!r}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Source reference must be a regular file: {ref!r}")
+        if st.st_size > MAX_SOURCE_FILE_BYTES:
+            raise ValueError(f"Source file {ref!r} exceeds {MAX_SOURCE_FILE_BYTES} bytes ({st.st_size})")
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            raw = fh.read(MAX_SOURCE_FILE_BYTES + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    if len(raw) > MAX_SOURCE_FILE_BYTES:
+        raise ValueError(f"Source file {ref!r} exceeds {MAX_SOURCE_FILE_BYTES} bytes")
+    if b"\x00" in raw:
+        raise ValueError(f"Source file {ref!r} is not valid UTF-8 text")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Source file {ref!r} is not valid UTF-8 text") from exc
+    if not text.strip():
+        raise ValueError(f"Source file {ref!r} is empty")
+    return text
+
+
+def resolve_sources(
+    sources: dict[str, str] | None,
+    source_refs: dict[str, str] | None,
+    sources_dir: Path | None,
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """Merge inline `sources` and server-read `source_refs`, returning (texts, provenance)."""
+    inline = dict(sources or {})
+    refs = dict(source_refs or {})
+    if refs and sources_dir is None:
+        raise ValueError("source_refs is disabled: no sources directory is configured on this server")
+    overlap = set(inline) & set(refs)
+    if overlap:
+        raise ValueError(f"Duplicate source name(s) in both sources and source_refs: {sorted(overlap)}")
+
+    merged: dict[str, str] = {}
+    provenance: dict[str, dict[str, str]] = {}
+
+    for name, ref in refs.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Source names must be nonempty strings")
+        text = _read_safe_source_file(sources_dir, ref)
+        merged[name] = text
+        provenance[name] = {
+            "origin": "file",
+            "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "ref": ref,
+        }
+
+    for name, text in inline.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(text, str) or not text.strip():
+            raise ValueError("Inline sources must map nonempty names to nonempty strings")
+        merged[name] = text
+        provenance[name] = {
+            "origin": "model_copied",
+            "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        }
+
+    if not 1 <= len(merged) <= 12:
+        raise ValueError("Provide 1–12 nonempty sources via sources and/or source_refs")
+    return merged, provenance
 
 
 def validate(question, claim, sources, value_type):
@@ -35,22 +136,23 @@ class AuditHistory:
         now = time.monotonic()
         self.items = {k:v for k,v in self.items.items() if v[0] > now}
 
-    def remember(self, run, inputs):
+    def remember(self, run, inputs, source_provenance=None):
         self.prune()
         if run not in self.items:
             if len(self.items) >= 24:
                 self.items.pop(next(iter(self.items)))
-            self.items[run] = time.monotonic()+3600, deepcopy(inputs)
+            self.items[run] = time.monotonic()+3600, deepcopy(inputs), deepcopy(source_provenance)
 
     def alternative(self, run, claim):
         self.prune()
         if run not in self.items:
             raise ValueError("Unknown or expired audit. Ask for the original context. Never guess.")
         inputs = deepcopy(self.items[run][1])
+        prov = deepcopy(self.items[run][2])
         if claim.strip() == inputs["claim"].strip():
             raise ValueError("Supply a distinct proposed answer")
         validate(inputs["objective"]["question"],claim,inputs["sources"],inputs["objective"]["value_type"])
-        return dict(inputs, claim=claim, response_kind="answer")
+        return dict(inputs, claim=claim, response_kind="answer"), prov
 
 
 FINAL = ("This is the final Gate result. End your turn with the card or ONE brief sentence "
@@ -126,17 +228,25 @@ def report(batch):
                   assumptions=list(dict.fromkeys(g.get("assumptions") or [])),
                   proof=g.get("proof"), grade=(g.get("reliability") or {}).get("grade"),
                   confidence_interval=g.get("confidence_interval")) for g in v["goals"]]
+    prov = record.get("source_provenance") or {}
+    copied_sources = sorted(name for name, meta in prov.items() if isinstance(meta, dict) and meta.get("origin") == "model_copied")
+    source_warnings = [
+        {"source": name, "origin": "model_copied", "message": MODEL_COPIED_WARNING}
+        for name in copied_sources
+    ]
     return dict(state="complete", run=batch.run_id, parent_run=record.get("parent_run"),
                 inputs=record["inputs"], issues=v.get("issues",[]),
                 resolution=(d.get("answer_resolution") or {}).get("status"),
                 derivation_status=v["derivation_status"], goals=goals,
+                source_provenance=prov,
+                source_warnings=source_warnings,
                 **{k:d.get(k) for k in ("disposition","escalation_category","reasons",
                                         "semantic_review","review_context","human_summary",
                                         "quote_concept_pairs","unmentioned_assumptions",
                                         "conditioned_on_assumptions")})
 
 
-def register(server, Batch):
+def register(server, Batch, *, sources_dir: Path | None = None):
     sessions = {}
     session_cache = {}
     history = AuditHistory()
@@ -197,18 +307,24 @@ def register(server, Batch):
         return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
     @server.tool(structured_output=False, annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
-    def deltoryx_verify(question: str, claim: str, sources: dict[str, str],
+    def deltoryx_verify(question: str, claim: str,
                         value_type: Literal["number","date","boolean","text","weekday","structured"],
-                        ctx: Context, unit_profile: Literal["auto","physical"]="auto",
+                        ctx: Context,
+                        sources: dict[str, str] | None = None,
+                        source_refs: dict[str, str] | None = None,
+                        unit_profile: Literal["auto","physical"]="auto",
                         response_kind: Literal["answer","abstention"]="answer") -> str:
         """For 'verifica esto con Deltoryx' / 'verify this with Deltoryx'. Use the original
-        question, exact prior answer and only authorized verbatim evidence keyed by document name.
-        Ask for missing sources or ambiguous targets. Never use your answer as evidence.
+        question, exact prior answer and only authorized verbatim evidence keyed by document name
+        via `sources` (inline text) and/or `source_refs` (relative file identifiers inside the
+        server-configured sources directory, when enabled). Never supply the same source name in
+        both. Ask for missing sources or ambiguous targets. Never use your answer as evidence.
         Local receipts persist. Follow each planner request yourself via deltoryx_plan until done,
-        then call deltoryx_report. No files or API key. Never execute a proposed action."""
-        inputs = validate(question, claim, sources, value_type)
+        then call deltoryx_report. No API key. Never execute a proposed action."""
+        merged_sources, provenance = resolve_sources(sources, source_refs, sources_dir)
+        inputs = validate(question, claim, merged_sources, value_type)
         inputs.update(unit_profile=unit_profile, response_kind=response_kind)
-        return start(inputs,ctx)
+        return start(inputs, ctx, source_provenance=provenance)
 
     @server.tool(structured_output=False, annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
     def deltoryx_alternative(run: str, claim: str, ctx: Context) -> str:
@@ -219,16 +335,16 @@ def register(server, Batch):
         question, source texts and unit profile are fixed by the server. Answer each fresh
         deltoryx_plan request and finish with deltoryx_report. Never recursively retry."""
         with lock:
-            inputs = history.alternative(run,claim)
-        return start(inputs,ctx,"alternative",parent_run=run)
+            inputs, prov = history.alternative(run,claim)
+        return start(inputs, ctx, "alternative", parent_run=run, source_provenance=prov)
 
-    def start(inputs,ctx,name="chat",parent_run=None):
+    def start(inputs, ctx, name="chat", parent_run=None, source_provenance=None):
         with lock:
             prune_locked()
             active = sum(1 for b in sessions.values() if not b.finished)
             if active >= MAX_CONCURRENT_SESSIONS:
                 raise ValueError(f"Too many concurrent audits ({MAX_CONCURRENT_SESSIONS}). Finish one first.")
-            batch = Batch([name], inputs)
+            batch = Batch([name], inputs, source_provenance=source_provenance)
             sessions[batch.token] = batch
             session_cache[batch.token] = {}
             batch.parent_run = parent_run
@@ -274,7 +390,7 @@ def register(server, Batch):
         data = dict(language=language, **report(batch))
         if data["state"] == "complete":
             with lock:
-                history.remember(batch.run_id, batch.record["inputs"])
+                history.remember(batch.run_id, batch.record["inputs"], batch.record.get("source_provenance"))
                 session_cache.pop(batch.token, None)
         summary = {k:v for k,v in data.items() if k not in ("inputs","goals")}
         summary["comparisons"] = [dict(comparison=g["formal_comparison"], grade=g["grade"],

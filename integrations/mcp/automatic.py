@@ -10,9 +10,10 @@ from bridge import CASES, LiveModel, run
 
 
 class Batch:
-    def __init__(self, cases, inputs=None):
+    def __init__(self, cases, inputs=None, source_provenance=None):
         self.parent_run = None
         self.inputs = inputs
+        self.source_provenance = source_provenance
         self.record = None
         self.cases = cases
         self.token = secrets.token_hex(16)
@@ -72,7 +73,8 @@ class Batch:
         try:
             for case in self.cases:
                 if self.inputs is not None:
-                    path, record = run(case, "conversation", AutomaticModel, inputs=self.inputs, parent_run=self.parent_run)
+                    path, record = run(case, "conversation", AutomaticModel, inputs=self.inputs,
+                                       parent_run=self.parent_run, source_provenance=self.source_provenance)
                     self.record = record
                     self.run_id = path.name
                     break

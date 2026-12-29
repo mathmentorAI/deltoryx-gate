@@ -162,10 +162,15 @@ def sync_skill(host):
         shutil.copyfile(skill_src, dst)
 
 
-def install(host, migrate=False):
+def install(host, migrate=False, sources_dir=None):
     os.umask(0o077)
     python, entry = snapshot()
     args = ["-B", entry, "--host", host]
+    if sources_dir is not None:
+        sd = Path(sources_dir)
+        if sd.is_symlink() or not sd.is_dir():
+            raise ValueError(f"--sources-dir must be an existing non-symlink directory: {sources_dir}")
+        args.extend(["--sources-dir", str(sd.resolve())])
     if host == "codex":
         path = Path(os.environ.get("CODEX_HOME", HOME / ".codex")) / "config.toml"
         codex_client(path, python, args, migrate)
@@ -186,5 +191,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("host", choices=["claude", "antigravity", "codex"])
     parser.add_argument("--migrate-lab", action="store_true", help="Back up and replace a recognized legacy registration")
+    parser.add_argument("--sources-dir", type=Path, default=None, help="Optional fixed directory for server-read source_refs")
     args = parser.parse_args()
-    install(args.host, args.migrate_lab)
+    install(args.host, args.migrate_lab, args.sources_dir)

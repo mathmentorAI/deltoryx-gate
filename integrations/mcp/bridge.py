@@ -97,7 +97,7 @@ def submit(path, item):
         tmp.unlink()
 
 
-def run(case, transport, factory=LiveModel, *, inputs=None, parent_run=None):
+def run(case, transport, factory=LiveModel, *, inputs=None, parent_run=None, source_provenance=None):
     sys.path.insert(0, str(GATE / "src"))
     from claimlayer.v4.planner import verify_claim, DERIVATION_PLANNER_PROMPT_VERSION
 
@@ -113,6 +113,8 @@ def run(case, transport, factory=LiveModel, *, inputs=None, parent_run=None):
     record = dict(platform=revision(ROOT), gate=revision(GATE), prompt=DERIVATION_PLANNER_PROMPT_VERSION,
                   provider=model.identity, thinking=None, max_tokens=None, parameters=config,
                   schema_delivery="in prompt, no enforced decoding", inputs=inputs, calls=model.calls)
+    if source_provenance is not None:
+        record["source_provenance"] = source_provenance
     if parent_run:
         record["parent_run"] = parent_run
     save(path / "run.json", record)

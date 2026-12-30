@@ -448,6 +448,18 @@ def resolve_exact_quotient_unit(num_unit: str | None, den_unit: str | None, regi
     return u_comp.name if u_comp is not None else None
 
 
+def carried_scale(carried, target, registry):
+    """Exact scale from the unit an evaluated value already carries to the target unit.
+
+    Evaluation may rescale intermediate products. The carried unit records that,
+    whereas the operands' original units do not, so they cannot supply this scale.
+    """
+    have, want = dim_signature(carried, registry), dim_signature(target, registry)
+    if have.exponents != want.exponents:
+        raise ValueError('Incompatible product dimensions')
+    return rational(have.factor / want.factor)
+
+
 def product_scale(expr, units, target, registry):
     """Exact residual scale after the expression executor's same-dimension divisions."""
     from collections import Counter

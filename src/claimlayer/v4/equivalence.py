@@ -25,6 +25,7 @@ from .quantities import (
     div_signatures,
     is_dimensionless_unit,
     mul_signatures,
+    carried_scale,
     product_scale,
     quantity_key,
     resolve_exact_product_unit,
@@ -595,7 +596,8 @@ def signature(goal, facts, plan, registry):
             )
             if can_product_scale and st['details'].get('product_factor'):
                 bindings = {k:u for k,(_,u) in zip(spec['inputs'],args,strict=True)}
-                factor = product_scale(expr,bindings,unit,registry)
+                factor = (product_scale(expr,bindings,unit,registry) if inferred=='__compound__'
+                          else carried_scale(inferred,unit,registry))
                 if str(factor)!=st['details']['product_factor']:
                     raise ValueError('Product scale mismatch')
                 value, inferred = times(value,constant(factor)),unit
@@ -695,7 +697,8 @@ def signature(goal, facts, plan, registry):
                             )
                             if can_product_scale and details.get('product_factor'):
                                 unit_bindings = {f'_a{i}': u for i, (_, u) in enumerate(args)}
-                                factor = product_scale(synth_expr, unit_bindings, unit, registry)
+                                factor = (product_scale(synth_expr, unit_bindings, unit, registry)
+                                          if inferred == '__compound__' else carried_scale(inferred, unit, registry))
                                 if str(factor) != details['product_factor']:
                                     raise ValueError('Product scale mismatch')
                                 cand_value, inferred = times(cand_value, constant(factor)), unit

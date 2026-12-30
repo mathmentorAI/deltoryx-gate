@@ -24,6 +24,7 @@ import math
 from .quantities import (
     DimSignature,
     additive_scales,
+    carried_scale,
     dim_signature,
     div_signatures,
     is_dimensionless_unit,
@@ -1010,7 +1011,8 @@ def _make_executor(op: ProposedOperation):
         )
         if can_product_scale and unit and op.output_unit != 'inherit':
             try:
-                factor = product_scale(op.expression, units_env, unit, reg)
+                factor = (product_scale(op.expression, units_env, unit, reg) if compound
+                          else carried_scale(inferred, unit, reg))
             except LookupError:
                 pass  # An opaque label keeps the existing interpreted grade.
             except ValueError as exc:

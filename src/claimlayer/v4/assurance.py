@@ -1,0 +1,136 @@
+"""What can be claimed about a result, derived from the whole chain that supports it.
+
+A result is a chain: source text, readings taken from it, rules turned into formulas,
+the calculation and the comparison with the submitted answer. Each item in the chain has
+one support level, and a single rule sets the overall level: the weakest item decides.
+
+Levels, strongest first:
+- demonstrated: Gate checked it mechanically.
+- cited: the model declares it and points to text that Gate found in the source.
+- inferred: the model declares it as its own deduction or assumption, or cites nothing for it.
+- open: nothing in the sources settles it.
+
+New kinds of defect belong to a link. They never add a verdict of their own.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from decimal import Decimal
+from typing import Any
+
+LEVELS: tuple[str, ...] = ("demonstrated", "cited", "inferred", "open")
+LINKS: tuple[str, ...] = ("source", "reading", "rule", "calculation", "comparison")
+# Part of every chain that no current check examines. Reported, never assumed fulfilled.
+NOT_EXAMINED: tuple[str, ...] = ("completeness",)
+
+
+def weakest_level(levels: Sequence[str]) -> str:
+    return max(levels, key=LEVELS.index) if levels else "open"
+
+
+def _item(link: str, level: str, reason: str, **fields: Any) -> dict[str, Any]:
+    return {"link": link, "level": level, "reason": reason, **{k: v for k, v in fields.items() if v is not None}}
+
+
+def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
+    """Support of one reading: checked in the text, read from a real quote, or deduced by the model.
+
+    Gate records when the value itself is not in the quote. That alone does not make it a deduction:
+    a quote can state a fact in other words, and the schema asks for a declared basis only on yes/no facts.
+    """
+    evidence = record.get("evidence") if isinstance(record.get("evidence"), Mapping) else {}
+    checks = set(record.get("checks_passed") or ())
+    value, basis = record.get("value"), record.get("boolean_basis")
+    if basis == "not_mentioned":
+        level, reason = "open", "not_mentioned"
+    elif record.get("kind") == "interpreted" and isinstance(value, bool):
+        level, reason = ("cited", "stated") if basis == "stated" else ("inferred", basis or "undeclared")
+    elif record.get("unit_provenance") == "inferred":
+        level, reason = "inferred", "unit_inferred"
+    elif record.get("kind") == "literal":
+        level, reason = (("cited", "unit_shared") if record.get("unit_provenance") == "shared"
+                         else ("demonstrated", "value_in_source"))
+    elif "value_correspondence" in checks:
+        level, reason = "cited", "value_in_source"
+    else:
+        level, reason = "cited", "value_not_in_quote"
+    return _item("reading", level, reason, claim_id=premise_id,
+                 concept=str(record.get("concept") or record.get("predicate") or ""),
+                 value=value, unit=record.get("unit"), document_id=evidence.get("document_id"),
+                 quote=str(evidence.get("quote") or "") or None,
+                 note=str(record.get("basis_note") or "") or None)
+
+
+def rule_item(edge: Mapping[str, Any]) -> dict[str, Any]:
+    """Support of one step: a catalogue operation, a formula citing a rule, or a formula citing none."""
+    operation = str(edge.get("operation") or "")
+    if not operation.startswith("formula_"):
+        level, reason = "demonstrated", "catalog_operation"
+    elif edge.get("rule_sources"):
+        level, reason = "cited", "formula_from_cited_rule"
+    else:
+        level, reason = "inferred", "formula_without_rule"
+    return _item("rule", level, reason, step_id=edge.get("step_id"), operation=operation)
+
+
+def _asserted_and_derived(goal: Mapping[str, Any]) -> dict[str, Any]:
+    target, conclusion = goal.get("target") or {}, goal.get("conclusion") or {}
+    return dict(asserted=target.get("value"), asserted_unit=target.get("unit"),
+                derived=conclusion.get("value"), derived_unit=conclusion.get("unit"))
+
+
+def comparison_item(goal: Mapping[str, Any], chain_level: str) -> dict[str, Any]:
+    """A disagreement settles the matter only when everything else in the chain is demonstrated."""
+    outcome, relation = goal.get("formal_comparison"), (goal.get("precision") or {}).get("relation")
+    fields = dict(goal_id=goal.get("goal_id"), **_asserted_and_derived(goal))
+    if outcome == "satisfied":
+        return _item("comparison", "demonstrated", "equal", **fields)
+    if outcome == "contradicted" and relation == "compatible_if_rounded":
+        return _item("comparison", "cited", "equal_when_rounded", **fields)
+    if outcome == "contradicted":
+        return (_item("comparison", "demonstrated", "contradicted", **fields) if chain_level == "demonstrated"
+                else _item("comparison", "open", "disagreement", **fields))
+    return _item("comparison", "open", "not_compared", **fields)
+
+
+def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[str, Mapping[str, Any]]],
+                    *, is_question: bool = False) -> dict[str, Any]:
+    """Return every supporting item with its level, and the level of the whole chain."""
+    items = [reading_item(pid, record) for pid, record in leaves]
+    seen: set[str] = set()
+    for goal in goals:
+        for edge in (goal.get("proof") or {}).get("backward_edges") or ():
+            if str(edge.get("step_id")) not in seen:
+                seen.add(str(edge.get("step_id")))
+                items.append(rule_item(edge))
+        for text in dict.fromkeys(goal.get("assumptions") or ()):
+            # Machine codes have the form name:detail or a single token. Prose is the model's own assumption.
+            if isinstance(text, str) and any(c.isspace() for c in text) and ":" not in text.split()[0]:
+                items.append(_item("rule", "inferred", "declared_assumption", note=text))
+    items.append(_item("calculation", "demonstrated", "recomputed") if goals
+                 else _item("calculation", "open", "nothing_derived"))
+    chain = weakest_level([i["level"] for i in items])
+    if not is_question:
+        items.extend(comparison_item(goal, chain) for goal in goals)
+    level = weakest_level([i["level"] for i in items])
+    return dict(level=level, decided_by=[i for i in items if i["level"] == level] if level != "demonstrated" else [],
+                contradicted=any(i["reason"] == "contradicted" for i in items),
+                items=items, not_examined=list(NOT_EXAMINED))
+
+
+def with_source_origin(assurance: Mapping[str, Any], origins: Mapping[str, str]) -> dict[str, Any]:
+    """Add the source link when the caller knows whether Gate read the files itself.
+
+    A demonstrated contradiction stays one: it is a statement about the supplied text, whatever its origin.
+    """
+    extra = [_item("source", "demonstrated" if origin == "file" else "cited",
+                   "read_from_file" if origin == "file" else "text_supplied", document_id=name)
+             for name, origin in sorted(origins.items())]
+    items = extra + list(assurance["items"])
+    level = weakest_level([i["level"] for i in items])
+    return {**assurance, "level": level, "items": items,
+            "decided_by": [i for i in items if i["level"] == level] if level != "demonstrated" else []}
+
+
+__all__ = ["LEVELS", "LINKS", "NOT_EXAMINED", "build_assurance", "comparison_item", "reading_item",
+           "rule_item", "weakest_level", "with_source_origin"]

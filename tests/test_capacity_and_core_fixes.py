@@ -303,14 +303,15 @@ def test_human_summary_covers_planner_defect_capacity_and_verdicts() -> None:
         producer={"component": "test"},
         parents=[ctx],
     )
-    assert "satisfechas" in decide(ctx, None, v_sat).payload["human_summary"]
+    satisfied = decide(ctx, None, v_sat).payload["human_summary"]
+    assert satisfied.startswith("Demostrado con estas fuentes") and "No examinado" in satisfied
 
     v_con = VerificationReceipt.create(
         {"derivation_status": "valid", "goals": [{"formal_comparison": "contradicted"}]},
         producer={"component": "test"},
         parents=[ctx],
     )
-    assert "contradicción formal" in decide(ctx, None, v_con).payload["human_summary"]
+    assert "contradicen la respuesta" in decide(ctx, None, v_con).payload["human_summary"]
 
 
 def test_physical_unit_profile_conversions_and_standard_fingerprint_stability() -> None:
@@ -1213,7 +1214,7 @@ def test_decision_policy_exposes_contradiction_witnesses_for_boolean_refutation(
     ver = verify_derivation(ctx, task, prem, plan, profile=profile)
     dec = decide(ctx, task, ver).payload
 
-    assert "contradicción formal" in dec["human_summary"]
+    assert "contradicen la respuesta" in dec["human_summary"]
     assert "97 kg" in dec["human_summary"]
     witnesses = dec["contradiction_witnesses"]
     assert len(witnesses) == 1

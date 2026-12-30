@@ -337,7 +337,10 @@ def test_motivating_case_refutes_600_satisfies_560_and_certifies_equivalence() -
     assert not g_600["missing_premises"]
     assert all(ob["obligation_id"] != "mandatory::aggregations" for ob in g_600["formal_checks"]["pending_obligations"])
     assert dec_600.payload["disposition"] == "INFORM"
-    assert dec_600.payload["response_status"] == "refuted"
+    # The formula is the model's reading of the rule, so Gate reports both values and sides with neither.
+    assert dec_600.payload["response_status"] == "open"
+    comparison, = dec_600.payload["assurance"]["decided_by"]
+    assert (comparison["reason"], comparison["asserted"], comparison["derived"]) == ("disagreement", 600, 560)
 
     # B. 1-step formula against true claim 560 EUR -> formally SATISFIED
     _, _, _, _, ver_560, dec_560 = _run_named_plan(

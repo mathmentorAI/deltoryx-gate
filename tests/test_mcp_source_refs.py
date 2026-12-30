@@ -162,39 +162,29 @@ def test_overlap_rejected_and_model_copied_warning_in_report(tmp_path):
     ]
 
 
-def test_report_never_presents_assumed_data_as_supported():
+def _report(conv, assurance, provenance=None):
+    record = {"inputs": {}, "source_provenance": provenance or {}, "gate_result": {
+        "verification": {"payload": {"derivation_status": "valid", "goals": []}},
+        "decision": {"payload": {"disposition": "INFORM", "answer_resolution": {"status": "supported"},
+                                 "assurance": assurance}}}}
+    return conv.report(types.SimpleNamespace(record=record, run_id="chat-x", results=[]))
+
+
+@pytest.mark.parametrize("level", ["demonstrated", "cited", "inferred", "open"])
+def test_report_claims_exactly_the_level_of_the_chain(level):
     conv = _load_conversation()
-    assumed = [{"claim_id": "p1", "concept": "prior stroke", "assumed_value": False}]
-
-    def report(conditioned):
-        record = {"inputs": {}, "gate_result": {
-            "verification": {"payload": {"derivation_status": "valid", "goals": []}},
-            "decision": {"payload": {"disposition": "INFORM", "answer_resolution": {"status": "supported"},
-                                     "conditioned_on_assumptions": conditioned,
-                                     "unmentioned_assumptions": assumed if conditioned else []}}}}
-        return conv.report(types.SimpleNamespace(record=record, run_id="chat-x", results=[]))
-
-    assert report(False)["resolution"] == "supported"
-    conditional = report(True)
-    assert conditional["resolution"] == "conditional_on_assumptions"
-    assert conditional["unmentioned_assumptions"] == assumed
-    assert "conditioned_on_assumptions is true" in conv.FINAL
+    item = {"link": "reading", "level": level, "reason": "any"}
+    assurance = {"level": level, "contradicted": False, "items": [item], "decided_by": [item],
+                 "not_examined": ["completeness"]}
+    rep = _report(conv, assurance)
+    assert rep["resolution"] == level
+    assert rep["assurance"]["not_examined"] == ["completeness"]
+    assert "assurance.not_examined" in conv.FINAL
 
 
-def test_report_names_inferred_readings_and_unmentioned_data_takes_precedence():
+@pytest.mark.parametrize("origin,level", [("file", "demonstrated"), ("model_copied", "cited")])
+def test_a_source_copied_by_the_model_limits_what_the_report_claims(origin, level):
     conv = _load_conversation()
-    inferred = [{"claim_id": "p2", "concept": "elevated risk", "inferred_value": True, "basis_note": "enters the cavity"}]
-
-    def report(**flags):
-        record = {"inputs": {}, "gate_result": {
-            "verification": {"payload": {"derivation_status": "valid", "goals": []}},
-            "decision": {"payload": {"disposition": "INFORM", "answer_resolution": {"status": "supported"},
-                                     "inferred_readings": inferred, **flags}}}}
-        return conv.report(types.SimpleNamespace(record=record, run_id="chat-x", results=[]))
-
-    only = report(conditioned_on_interpretation=True)
-    assert only["resolution"] == "conditional_on_interpretation"
-    assert only["inferred_readings"] == inferred
-    both = report(conditioned_on_interpretation=True, conditioned_on_assumptions=True)
-    assert both["resolution"] == "conditional_on_assumptions"
-    assert "conditioned_on_interpretation is true" in conv.FINAL
+    item = {"link": "reading", "level": "demonstrated", "reason": "value_in_source"}
+    assurance = {"level": "demonstrated", "contradicted": False, "items": [item], "decided_by": [], "not_examined": []}
+    assert _report(conv, assurance, {"note": {"origin": origin}})["resolution"] == level

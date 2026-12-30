@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 import math
 from typing import Any, Mapping, Sequence
+from .assurance import build_assurance
 from ..semantic.models import digest
 from .conclusions import offer_conclusion, prior_answer_for_review, resolve_objective
 from .vocabulary import STANDARD_UNITS
@@ -359,40 +360,38 @@ def _format_unmentioned_assumptions(assumptions: Sequence[Mapping[str, Any]]) ->
     return " Resultado condicionado a suposiciones por datos no mencionados: " + "; ".join(items) + "."
 
 
-def _extract_inferred_readings(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Collect supporting yes/no readings that the cited text does not state by itself.
-
-    Covers readings declared as inferred and those whose basis was left undeclared,
-    so that omitting the declaration never hides an interpretation.
-    """
-    readings: list[dict[str, Any]] = []
-    for pid, rec in _supporting_leaf_records(vp):
-        basis = rec.get("boolean_basis")
-        if rec.get("kind") != "interpreted" or not isinstance(rec.get("value"), bool) or basis not in ("inferred", None):
-            continue
-        ev = rec.get("evidence") if isinstance(rec.get("evidence"), Mapping) else {}
-        readings.append({
-            "claim_id": pid,
-            "concept": str(rec.get("concept") or rec.get("predicate") or ""),
-            "entity": rec.get("entity"),
-            "inferred_value": rec.get("value"),
-            "document_id": ev.get("document_id"),
-            "quote": str(ev.get("quote") or ""),
-            "basis": basis or "undeclared",
-            "basis_note": str(rec.get("basis_note") or "") or None,
-        })
-    return readings
+_LEVEL_SUMMARY = {
+    "demonstrated": "Demostrado con estas fuentes: Gate ha comprobado los datos, el cálculo y la comparación.",
+    "cited": "Coherente con las fuentes citadas: Gate ha comprobado las citas y el cálculo. La lectura y la fórmula son del modelo.",
+    "inferred": "Depende de deducciones del modelo: Gate ha comprobado las citas y el cálculo, no que las deducciones sean correctas.",
+    "open": "Sin comprobar: queda algo que las fuentes no resuelven.",
+}
+_NOT_EXAMINED_SUMMARY = " No examinado: si a los documentos les falta alguna regla o algún dato importante."
 
 
-def _format_inferred_readings(readings: Sequence[Mapping[str, Any]]) -> str:
-    if not readings:
-        return ""
-    items = [
-        f"{r.get('concept') or r.get('claim_id')} = {_format_pair_value(r.get('inferred_value'), None)} "
-        f"({r.get('basis_note') or 'el modelo no ha explicado la deducción'})"
-        for r in readings
-    ]
-    return " Deducciones del modelo que Gate no comprueba: " + "; ".join(items) + "."
+def _format_assurance(assurance: Mapping[str, Any]) -> str:
+    """One sentence for the level, then every item that sets it. No defect has a sentence of its own."""
+    if assurance["contradicted"]:
+        head = "Demostrado con estas fuentes: contradicen la respuesta."
+    else:
+        head = _LEVEL_SUMMARY[assurance["level"]]
+    items: list[str] = []
+    for item in assurance["decided_by"] if assurance["level"] in ("inferred", "open") else ():
+        if item["link"] == "comparison":
+            text = (f"Gate llega a otro resultado ({_format_pair_value(item.get('derived'), item.get('derived_unit'))} "
+                    f"frente a {_format_pair_value(item.get('asserted'), item.get('asserted_unit'))})")
+        elif item["link"] == "reading":
+            text = f"{item.get('concept')} = {_format_pair_value(item.get('value'), item.get('unit'))}"
+            if item["level"] == "open":
+                text += " (la fuente no lo menciona)"
+            elif item["reason"] == "unit_inferred":
+                text += " (la unidad la ha deducido el modelo)"
+            elif item.get("note"):
+                text += f" ({item['note']})"
+        else:
+            text = item.get("note") or f"{item.get('operation')} (fórmula sin regla citada)"
+        items.append(text.rstrip("."))
+    return head + (" De ello depende: " + "; ".join(items) + "." if items else "") + _NOT_EXAMINED_SUMMARY
 
 
 def _build_human_summary(
@@ -403,8 +402,7 @@ def _build_human_summary(
     vp: Mapping[str, Any],
     capacity_advisories: Sequence[Mapping[str, Any]],
     contradiction_witnesses: Sequence[Mapping[str, Any]] = (),
-    conditioned_on_assumptions: bool = False,
-    conditioned_on_interpretation: bool = False,
+    assurance: Mapping[str, Any] | None = None,
 ) -> str:
     """Translate technical decision/verification codes into plain-language explanation."""
     if escalation_category == "capacity_limit":
@@ -460,43 +458,19 @@ def _build_human_summary(
             f"No autorizado por la política de aplicación ({', '.join(reasons) or 'criterio de política no satisfecho'})."
         )
     if disposition in ("INFORM", "PASS"):
-        if conditioned_on_assumptions:
-            return (
-                "Sin comprobar: el resultado depende de datos que la fuente no menciona y que el modelo ha supuesto. "
-                "Gate solo ha comprobado el cálculo hecho con esas suposiciones."
-            )
-        if conditioned_on_interpretation:
-            return (
-                "Depende de una interpretación: el modelo ha deducido datos que la fuente no dice expresamente. "
-                "Gate ha comprobado las citas y el cálculo, no que esas deducciones sean correctas."
-            )
-        goals = vp.get("goals") or []
-        if any(g.get("formal_comparison") == "contradicted" for g in goals):
-            base = "Verificación formal completada: se detectó una contradicción formal frente a las fuentes."
-            snippets: list[str] = []
-            for w in contradiction_witnesses:
-                for gp in w.get("grounded_premises") or ():
-                    if gp.get("value") is None and not gp.get("quote"):
-                        continue
-                    val_str = f"{gp.get('value')} {gp.get('unit')}".strip() if gp.get("value") is not None else ""
-                    q = str(gp.get("quote") or "").strip()
-                    q_short = (q[:140] + "...") if len(q) > 140 else q
-                    if val_str and q_short:
-                        snippets.append(f"{val_str} («{q_short}»)")
-                    elif val_str:
-                        snippets.append(val_str)
-                    elif q_short:
-                        snippets.append(f"«{q_short}»")
-                    if len(snippets) >= 2:
-                        break
-                if len(snippets) >= 2:
-                    break
-            if snippets:
-                return f"{base} Premisas citadas: {'; '.join(snippets)}."
+        if assurance is None:
+            return "Verificación formal completada en modo informativo."
+        base = _format_assurance(assurance)
+        if not any(i["reason"] in ("contradicted", "disagreement") for i in assurance["items"]):
             return base
-        if goals and all(g.get("formal_comparison") == "satisfied" for g in goals):
-            return "Verificación formal completada: todas las metas formales quedaron satisfechas por las fuentes."
-        return "Verificación formal completada en modo informativo."
+        snippets: list[str] = []
+        for gp in (gp for w in contradiction_witnesses for gp in w.get("grounded_premises") or ()):
+            q = str(gp.get("quote") or "").strip()
+            val_str = _format_pair_value(gp.get("value"), gp.get("unit")) if gp.get("value") is not None else ""
+            quoted = f"«{q[:140] + '...' if len(q) > 140 else q}»" if q else ""
+            if val_str or quoted:
+                snippets.append(f"{val_str} ({quoted})" if val_str and quoted else val_str or quoted)
+        return f"{base} Premisas citadas: {'; '.join(snippets[:2])}." if snippets else base
     return f"Resultado '{disposition}' ({', '.join(reasons)})."
 
 
@@ -641,12 +615,14 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     witnesses = _extract_contradiction_witnesses(vp)
     quote_concept_pairs = _extract_quote_concept_pairs(vp)
     unmentioned_assumptions = _extract_unmentioned_assumptions(vp)
-    inferred_readings = _extract_inferred_readings(vp)
     if eff_escalate_unmentioned and unmentioned_assumptions and disposition in ('INFORM', 'PASS'):
         disposition = 'ESCALATE'
         authorized = False
         escalation_category = 'unmentioned_assumptions'
         reasons.append('UNMENTIONED_ASSUMPTIONS_REQUIRE_REVIEW')
+    is_question = bool(state and state['response_kind'] == 'question')
+    assurance = (build_assurance(goals, _supporting_leaf_records(vp), is_question=is_question)
+                 if disposition in ('INFORM', 'PASS') and vp['derivation_status'] == 'valid' else None)
     semantic_review_val = vp.get('semantic_review', 'not_assessed')
     review_context_val = vp.get('review_context', 'unknown')
     if review_context_val not in ('isolated', 'shared', 'unknown'):
@@ -664,8 +640,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                  quote_concept_pairs=quote_concept_pairs,
                  unmentioned_assumptions=unmentioned_assumptions,
                  conditioned_on_assumptions=bool(unmentioned_assumptions),
-                 inferred_readings=inferred_readings,
-                 conditioned_on_interpretation=bool(inferred_readings),
+                 assurance=assurance,
                  human_summary=_build_human_summary(
                      disposition=disposition,
                      escalation_category=escalation_category,
@@ -673,8 +648,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                      vp=vp,
                      capacity_advisories=capacity_advisories,
                      contradiction_witnesses=witnesses,
-                     conditioned_on_assumptions=bool(unmentioned_assumptions),
-                     conditioned_on_interpretation=bool(inferred_readings),
+                     assurance=assurance,
                  ),
                  claim_coverage=dict(complete=coverage.get('complete'),coverage_ratio=coverage.get('coverage_ratio'),
                                      uncovered_spans=[sp['text'] for sp in coverage.get('uncovered_spans',[])]) if coverage else None,
@@ -682,14 +656,14 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                                + (f"; parts of the claim not covered by any goal: {[sp['text'] for sp in coverage.get('uncovered_spans',[])]}" if coverage.get('uncovered_spans') else '')))
     interpretations = sorted({item for g in vp.get('goals', []) for item in g.get('assumptions', [])
                               if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'unit_shared_by_model:', 'compound_unit_interpreted_by_model:'))})
-    if state and state['response_kind']=='question' and disposition=='INFORM' and not (unmentioned_assumptions or inferred_readings):
-        payload['human_summary']='Cálculo de la pregunta original bajo las premisas citadas. No hay un valor afirmado que contrastar.'
+    if is_question and disposition=='INFORM':
+        payload['human_summary'] = ('Cálculo de la pregunta original bajo las premisas citadas. No hay un valor afirmado que contrastar. '
+                                    + payload['human_summary'])
     payload['semantic_review']=semantic_review_val
     payload['review_context']=review_context_val
     if disposition in ('INFORM', 'PASS'):
         payload['human_summary'] += " " + _format_review_disclosure(vp, semantic_review_val, review_context_val)
         payload['human_summary'] += _format_unmentioned_assumptions(unmentioned_assumptions)
-        payload['human_summary'] += _format_inferred_readings(inferred_readings)
         payload['human_summary'] += _format_quote_concept_pairs(quote_concept_pairs)
     elif unmentioned_assumptions:
         payload['human_summary'] += _format_unmentioned_assumptions(unmentioned_assumptions)
@@ -707,16 +681,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
             dict(goal_id=g.get('goal_id'), asserted=(g.get('target') or {}).get('value'), derived=g.get('conclusion'),
                  grade=(g.get('reliability') or {}).get('grade'))
             for g in goals if g['formal_comparison']=='contradicted' and g.get('conclusion')]
-        if payload['discrepancies']:
-            payload['response_status'] = 'refuted'
-        elif all(g['formal_comparison']=='satisfied' for g in goals):
-            payload['response_status'] = 'supported_goals'
-        if unmentioned_assumptions:
-            # Neither support nor refutation: the sources do not settle the assumed data.
-            payload['response_status'] = 'conditional_on_assumptions'
-        elif inferred_readings:
-            # The citation exists, but the reading taken from it is the model's own.
-            payload['response_status'] = 'conditional_on_interpretation'
+        # The claim made to the reader is the level of the whole chain, not the comparison alone.
+        payload['response_status'] = 'refuted' if assurance['contradicted'] else assurance['level']
     if state:
         payload['objective_progress']=progress
     payload['answer_resolution']=answer_resolution(vp,disposition,progress,state)

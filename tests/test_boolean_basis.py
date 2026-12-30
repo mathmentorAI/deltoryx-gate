@@ -212,9 +212,9 @@ def test_verify_claim_not_mentioned_informs_by_default_and_escalates_by_policy()
 
     # Assumed data never reads as support, even though the arithmetic matches the claim.
     assert vp["goals"][0]["formal_comparison"] == "satisfied"
-    assert dec["response_status"] == "conditional_on_assumptions"
+    assert dec["response_status"] == dec["assurance"]["level"] == "open"
     assert dec["human_summary"].startswith("Sin comprobar:")
-    assert "satisfechas por las fuentes" not in dec["human_summary"]
+    assert {i["reason"] for i in dec["assurance"]["decided_by"]} == {"not_mentioned"}
 
     summary = dec["human_summary"]
     assert "Resultado condicionado a suposiciones por datos no mencionados:" in summary
@@ -234,6 +234,7 @@ def test_verify_claim_not_mentioned_informs_by_default_and_escalates_by_policy()
     )
     dec_esc = res_esc.decision.payload
     assert dec_esc["disposition"] == "ESCALATE"
+    assert dec_esc["assurance"] is None
     assert dec_esc["escalation_category"] == "unmentioned_assumptions"
     assert "UNMENTIONED_ASSUMPTIONS_REQUIRE_REVIEW" in dec_esc["reasons"]
 
@@ -734,12 +735,12 @@ def test_non_boolean_premise_ignores_boolean_basis_and_constant_step_allows_null
     assert used == {"pts": ["total"]}
 
 
-@pytest.mark.parametrize("basis,note,conditional", [
-    ("stated", None, False),
-    ("inferred", "The valve sits inside the pressure hull.", True),
-    (None, None, True),
+@pytest.mark.parametrize("basis,note,level", [
+    ("stated", None, "cited"),
+    ("inferred", "The valve sits inside the pressure hull.", "inferred"),
+    (None, None, "inferred"),
 ])
-def test_only_stated_readings_can_be_presented_as_supported(basis, note, conditional):
+def test_a_result_never_claims_more_than_its_weakest_reading(basis, note, level):
     docs = {"log": "The crew serviced the inner valve.", "rule": "Risk index: hull work adds 1 point."}
     empty = dict(anchor_reference=None, basis_note=None, boolean_basis=None, concept=None, conditions=[],
                  default_rule_id=None, direction=None, entity=None, event=None, measurement_group=None,
@@ -760,12 +761,10 @@ def test_only_stated_readings_can_be_presented_as_supported(basis, note, conditi
     decision = verify_claim(docs, "The risk index is 1 point.", model=_StubModel([plan, review]),
                             max_retries=0, structured_output=True).to_dict()["decision"]["payload"]
     assert decision["disposition"] == "INFORM"
-    assert decision["conditioned_on_interpretation"] is conditional
-    if not conditional:
-        assert decision["response_status"] == "supported_goals"
-        assert decision["inferred_readings"] == []
-        return
-    assert decision["response_status"] == "conditional_on_interpretation"
-    assert decision["human_summary"].startswith("Depende de una interpretación:")
-    reading, = decision["inferred_readings"]
-    assert (reading["quote"], reading["basis_note"], reading["basis"]) == (docs["log"], note, basis or "undeclared")
+    assurance = decision["assurance"]
+    assert decision["response_status"] == assurance["level"] == level
+    assert assurance["not_examined"] == ["completeness"]
+    assert "No examinado" in decision["human_summary"]
+    reading, = [i for i in assurance["items"] if i["link"] == "reading"]
+    assert (reading["quote"], reading.get("note"), reading["reason"]) == (docs["log"], note, basis or "undeclared")
+    assert (reading in assurance["decided_by"]) is True

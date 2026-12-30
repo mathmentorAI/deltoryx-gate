@@ -15,7 +15,7 @@ from mcp.server.fastmcp import Context
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 HERE = Path(__file__).parent
-URI = "ui://deltoryx/audit-v5.html"
+URI = "ui://deltoryx/audit-v6.html"
 LIMIT = 64000
 MAX_SOURCE_FILE_BYTES = 64000
 MAX_CONCURRENT_SESSIONS = 32
@@ -161,10 +161,11 @@ FINAL = ("This is the final Gate result. End your turn with the card or ONE brie
          "proves no answer. If Gate reports compatible_if_rounded, explicitly distinguish "
          "rounded agreement from exact disagreement. Explain unit issues only when reported. "
          "Grades describe dependencies, never probabilities. "
-         "If conditioned_on_assumptions is true, the answer is NOT verified: say so, name the data "
-         "the source does not mention, and never call it supported, confirmed, correct or refuted. "
-         "If conditioned_on_interpretation is true, the answer depends on what the model inferred: say so, "
-         "name each inferred reading, and never call it supported, confirmed, correct or refuted. "
+         "assurance.level states what can be claimed about the whole chain. demonstrated: say Gate demonstrated it "
+         "with these sources. cited: say it is consistent with the cited sources and that the reading and formula are "
+         "the model's. inferred: say it depends on the model's inferences. open: say it is not settled. For inferred "
+         "and open, name every item in assurance.decided_by. Below demonstrated, never call the answer supported, "
+         "confirmed, correct or refuted. Never imply that anything in assurance.not_examined was checked. "
          " A refuted abstention does not prove a score. If the user later asks "
          "for an alternative, call deltoryx_alternative for that exact run before presenting it.")
 
@@ -238,19 +239,23 @@ def report(batch):
         {"source": name, "origin": "model_copied", "message": MODEL_COPIED_WARNING}
         for name in copied_sources
     ]
+    # The core receives text. Only this server knows whether it read the original files itself.
+    assurance = d.get("assurance")
+    if assurance and prov:
+        from claimlayer.v4.assurance import with_source_origin
+        assurance = with_source_origin(assurance, {k: m.get("origin") for k, m in prov.items() if isinstance(m, dict)})
     return dict(state="complete", run=batch.run_id, parent_run=record.get("parent_run"),
                 inputs=record["inputs"], issues=v.get("issues",[]),
-                resolution=("conditional_on_assumptions" if d.get("conditioned_on_assumptions")
-                            else "conditional_on_interpretation" if d.get("conditioned_on_interpretation")
-                            else (d.get("answer_resolution") or {}).get("status")),
+                assurance=assurance,
+                resolution=((d.get("answer_resolution") or {}).get("status") if not assurance
+                            else "refuted" if assurance["contradicted"] else assurance["level"]),
                 derivation_status=v["derivation_status"], goals=goals,
                 source_provenance=prov,
                 source_warnings=source_warnings,
                 **{k:d.get(k) for k in ("disposition","escalation_category","reasons",
                                         "semantic_review","review_context","human_summary",
                                         "quote_concept_pairs","unmentioned_assumptions",
-                                        "conditioned_on_assumptions","inferred_readings",
-                                        "conditioned_on_interpretation")})
+                                        "conditioned_on_assumptions")})
 
 
 def register(server, Batch, *, sources_dir: Path | None = None):

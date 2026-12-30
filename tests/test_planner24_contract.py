@@ -48,3 +48,17 @@ def test_decimal_token_precision():
 def test_named_precision_schema():
     for item in build_named_schema([],[])['properties']['facts']['items']['anyOf']:
         assert 'measurement_group' in item['required']
+
+
+def test_rounding_is_recognized_in_every_decimal_notation():
+    exact = Fraction('22.4256')
+    for text in ('es de 22,43 euros.', 'is 22.43 EUR.'):
+        assert compare_display(exact, 22.43, text)['relation'] == 'compatible_if_rounded'
+    for text in ('1.234,57 euros', '1,234.57 USD', '1234,57 euros'):
+        assert compare_display(Fraction('1234.5678'), 1234.57, text)['relation'] == 'compatible_if_rounded'
+    assert compare_display(Fraction('23.4'), 22.43, 'es de 22,43 euros')['relation'] == 'different'
+    # The declared value settles whether a mark separates decimals or groups of three.
+    assert compare_display(Fraction('1234.4'), 1234, '1.234 euros')['quantum'] == '1'
+    assert compare_display(Fraction('1.2341'), 1.234, '1,234 kg')['quantum'] == '1/1000'
+    assert compare_display(Fraction(22), 22.43, '22,43 o 22.43')['relation'] == 'precision_unavailable'
+    assert compare_display(Fraction(1), 1234.5, '1.23.4,5')['relation'] == 'precision_unavailable'

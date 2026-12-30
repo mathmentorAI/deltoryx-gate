@@ -49,14 +49,33 @@ def round_half_up(value, places):
     return (-n if value < 0 else n) * quantum
 
 
-TOKEN = re.compile(r'(?<![\w.,+-])[+-]?\d+(?:\.\d+)?(?![\w]|[.,]\d)')
+TOKEN = re.compile(r'(?<![\w.,+-])[+-]?\d+(?:[.,]\d+)*(?![\w]|[.,]\d)')
+
+
+def written_as(token, target):
+    """Return the token as a plain decimal when one of its two notations equals the declared value.
+
+    The last separator is either the decimal mark or, like all the others, a mark between groups of three.
+    The declared value settles which one was meant. The notation is never guessed from the language.
+    """
+    parts = token.replace(',', '.').split('.')
+    marks = [c for c in token if c in ',.']
+    grouped = len(parts) > 1 and len(set(marks)) == 1 and all(len(p) == 3 for p in parts[1:])
+    decimal = len(parts) == 2 or (len(parts) > 2 and marks[-1] not in marks[:-1] and len(set(marks[:-1])) == 1
+                                  and all(len(p) == 3 for p in parts[1:-1]))
+    readings = [token] if len(parts) == 1 else []
+    if grouped:
+        readings.append(''.join(parts))
+    if decimal:
+        readings.append(''.join(parts[:-1]) + '.' + parts[-1])
+    return next((r for r in readings if rational(r) == target), None)
 
 
 def resolution(text, value):
     """Return a display quantum only for an unambiguous original decimal token."""
     try:
         target = rational(value)
-        tokens = [m.group() for m in TOKEN.finditer(text) if rational(m.group()) == target]
+        tokens = [w for w in (written_as(m.group(), target) for m in TOKEN.finditer(text)) if w is not None]
     except (ValueError, InvalidOperation):
         return None
     if len(tokens)!=1:

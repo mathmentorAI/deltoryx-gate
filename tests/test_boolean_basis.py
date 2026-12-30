@@ -732,3 +732,40 @@ def test_non_boolean_premise_ignores_boolean_basis_and_constant_step_allows_null
     bound, used = bind_quantities(steps)
     assert "pts" not in bound and "total" in bound
     assert used == {"pts": ["total"]}
+
+
+@pytest.mark.parametrize("basis,note,conditional", [
+    ("stated", None, False),
+    ("inferred", "The valve sits inside the pressure hull.", True),
+    (None, None, True),
+])
+def test_only_stated_readings_can_be_presented_as_supported(basis, note, conditional):
+    docs = {"log": "The crew serviced the inner valve.", "rule": "Risk index: hull work adds 1 point."}
+    empty = dict(anchor_reference=None, basis_note=None, boolean_basis=None, concept=None, conditions=[],
+                 default_rule_id=None, direction=None, entity=None, event=None, measurement_group=None,
+                 scope={}, shared_unit_span=None, unit=None, value=None)
+    plan = dict(
+        ambiguities=[], assumptions=[], reinterpretation=False,
+        facts=[dict(empty, name="hull_work", kind="interpreted", document_id="log", entity="ship", predicate="hull_work",
+                    concept="hull work", quote=docs["log"], value=True, boolean_basis=basis, basis_note=note),
+               dict(empty, name="rule", kind="quote", document_id="rule", predicate="rule", quote=docs["rule"])],
+        goals=[dict(subject="ship", predicate="risk_index", concept="risk index", kind="fact", polarity=1, value=1,
+                    unit="points", conditions=[], conversion_rule=None, direct=None, event=None, missing=[],
+                    requested_unit=None, revision="source", scope={}, witness=None,
+                    original_quote="The risk index is 1 point.",
+                    steps=[dict(name="total", unit="points", rule_sources=["rule"], applicability=[], assumptions=[],
+                                output=None, selector_source=None,
+                                formula="choose(hull_work, qty(1, 'points'), qty(0, 'points'))")])])
+    review = {"issues": []}
+    decision = verify_claim(docs, "The risk index is 1 point.", model=_StubModel([plan, review]),
+                            max_retries=0, structured_output=True).to_dict()["decision"]["payload"]
+    assert decision["disposition"] == "INFORM"
+    assert decision["conditioned_on_interpretation"] is conditional
+    if not conditional:
+        assert decision["response_status"] == "supported_goals"
+        assert decision["inferred_readings"] == []
+        return
+    assert decision["response_status"] == "conditional_on_interpretation"
+    assert decision["human_summary"].startswith("Depende de una interpretación:")
+    reading, = decision["inferred_readings"]
+    assert (reading["quote"], reading["basis_note"], reading["basis"]) == (docs["log"], note, basis or "undeclared")

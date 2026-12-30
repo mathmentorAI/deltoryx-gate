@@ -179,3 +179,22 @@ def test_report_never_presents_assumed_data_as_supported():
     assert conditional["resolution"] == "conditional_on_assumptions"
     assert conditional["unmentioned_assumptions"] == assumed
     assert "conditioned_on_assumptions is true" in conv.FINAL
+
+
+def test_report_names_inferred_readings_and_unmentioned_data_takes_precedence():
+    conv = _load_conversation()
+    inferred = [{"claim_id": "p2", "concept": "elevated risk", "inferred_value": True, "basis_note": "enters the cavity"}]
+
+    def report(**flags):
+        record = {"inputs": {}, "gate_result": {
+            "verification": {"payload": {"derivation_status": "valid", "goals": []}},
+            "decision": {"payload": {"disposition": "INFORM", "answer_resolution": {"status": "supported"},
+                                     "inferred_readings": inferred, **flags}}}}
+        return conv.report(types.SimpleNamespace(record=record, run_id="chat-x", results=[]))
+
+    only = report(conditioned_on_interpretation=True)
+    assert only["resolution"] == "conditional_on_interpretation"
+    assert only["inferred_readings"] == inferred
+    both = report(conditioned_on_interpretation=True, conditioned_on_assumptions=True)
+    assert both["resolution"] == "conditional_on_assumptions"
+    assert "conditioned_on_interpretation is true" in conv.FINAL

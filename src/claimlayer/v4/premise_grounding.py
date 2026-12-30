@@ -821,16 +821,16 @@ def _verify_entity_and_event_labels(
         if field == "entity":
             in_other_any = any(tokens <= set(_all_word_tokens(cl)) for cl in other_clauses)
             allowed = tag_tokens | own | headers
-            allow_init = bool(label[:1].isupper() and _fold_accents(label).casefold() not in _ENTITY_SKIP_CAPS)
-            competing_in_val = any(
-                _named_entity_phrases(vc, allowed, allow_initial_single=allow_init)
-                for vc in val_clauses
-            )
-            competing_in_doc = any(
-                _named_entity_phrases(cl, allowed, allow_initial_single=allow_init)
-                for cl in doc_clauses
-            )
-            competing = bool(in_other_any and (competing_in_val or competing_in_doc))
+            # Whose value it is stays the model's reading. Only another name in the value's own clause disproves it.
+            competing = in_other_any and any(_named_entity_phrases(vc, allowed) for vc in val_clauses)
+            if in_other_any and not competing:
+                # A single capitalized word that opens the clause may be a name or an ordinary word.
+                # It is ordinary if the document also writes it in lower case. Otherwise the owner is unclear.
+                openers = {w for vc in val_clauses for phrase in
+                           _named_entity_phrases(vc, allowed, allow_initial_single=True) for w in phrase}
+                unclear = label[:1].isupper() and any(
+                    not re.search(rf"\b{re.escape(w)}\b", _fold_accents(doc.text)) for w in openers)
+                checks_passed.append("owner_unclear" if unclear else "owner_declared_by_model")
         else:
             competing = any(
                 tokens <= set(_all_word_tokens(cl))

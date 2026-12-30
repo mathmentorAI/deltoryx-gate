@@ -15,7 +15,7 @@ from mcp.server.fastmcp import Context
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 HERE = Path(__file__).parent
-URI = "ui://deltoryx/audit-v6.html"
+URI = "ui://deltoryx/audit-v7.html"
 LIMIT = 64000
 MAX_SOURCE_FILE_BYTES = 64000
 MAX_CONCURRENT_SESSIONS = 32
@@ -163,8 +163,9 @@ FINAL = ("This is the final Gate result. End your turn with the card or ONE brie
          "Grades describe dependencies, never probabilities. "
          "assurance.level states what can be claimed about the whole chain. demonstrated: say Gate demonstrated it "
          "with these sources. cited: say it is consistent with the cited sources and that the reading and formula are "
-         "the model's. inferred: say it depends on the model's inferences. open: say it is not settled. For inferred "
-         "and open, name every item in assurance.decided_by. Below demonstrated, never call the answer supported, "
+         "the model's. inferred: say it depends on the model's inferences. unconfirmed: say it holds only if the user "
+         "confirms that the listed data are really absent from the documents, and never confirm it for the user. "
+         "open: say it is not settled. Name every item in assurance.pending. Below demonstrated, never call the answer supported, "
          "confirmed, correct or refuted. Never imply that anything in assurance.not_examined was checked. "
          " A refuted abstention does not prove a score. If the user later asks "
          "for an alternative, call deltoryx_alternative for that exact run before presenting it.")
@@ -186,7 +187,10 @@ PLANNER_HINTS = (
     "whenever both the number and its unit are written in the source; for interpreted boolean "
     "criteria, declare boolean_basis as 'stated' (with quote), 'inferred' (with quote and "
     "basis_note), or 'not_mentioned' (without quote, with optional default_rule_id referencing a "
-    "quote fact); copy goal.unit verbatim from the claim."
+    "quote fact); copy goal.unit verbatim from the claim; "
+    "write every concept as a short phrase in the language of the question, because the user reads it; "
+    "use assumptions only for what no fact, rule or missing entry already declares, and never to say that "
+    "something is not mentioned or that a rule does not apply."
 )
 
 
@@ -258,10 +262,31 @@ def report(batch):
                                         "conditioned_on_assumptions")})
 
 
+CONFIRMATION = {"es": "Has confirmado que esto no consta en los documentos: ",
+                "en": "You confirmed that the documents do not state this: "}
+
+
+def unconfirmed(data):
+    return [i for i in (data.get("assurance") or {}).get("pending", []) if i["level"] == "unconfirmed"]
+
+
+def confirmed_report(data):
+    """The same Gate result once a person has confirmed the absent data. Nothing is recalculated."""
+    from claimlayer.v4.assurance import with_confirmation
+    from claimlayer.v4.decision_policy import format_assurance
+    items = unconfirmed(data)
+    assurance = with_confirmation(data["assurance"])
+    names = "; ".join(str(i.get("concept") or i.get("claim_id")) for i in items)
+    return dict(data, assurance=assurance, confirmed_by_person=items,
+                resolution="refuted" if assurance["contradicted"] else assurance["level"],
+                human_summary=format_assurance(assurance) + " " + CONFIRMATION[data["language"]] + names + ".")
+
+
 def register(server, Batch, *, sources_dir: Path | None = None):
     sessions = {}
     session_cache = {}
     history = AuditHistory()
+    reports = {}
     lock = threading.Lock()
 
     def prune_locked():
@@ -391,6 +416,45 @@ def register(server, Batch, *, sources_dir: Path | None = None):
         logo = base64.b64encode((HERE/"logo.png").read_bytes()).decode()
         return (HERE/"card.html").read_text().replace("LOGO_DATA", logo)
 
+    def present(data, code=None):
+        summary = {k:v for k,v in data.items() if k not in ("inputs","goals")}
+        summary["comparisons"] = [dict(comparison=g["formal_comparison"], grade=g["grade"],
+                                       precision=g["precision"], issues=g["issues"],
+                                       missing=g["missing_premises"]) for g in data.get("goals",[])]
+        for goal, item in zip(data.get("goals", []), summary["comparisons"]):
+            if data["derivation_status"] == "valid" and goal["formal_comparison"] in ("satisfied","contradicted"):
+                conclusion = goal.get("conclusion") or {}
+                item["result"] = {k:conclusion.get(k) for k in ("predicate","value","unit")}
+            item["assumptions"] = goal["assumptions"]
+        summary["final_response"] = FINAL
+        # The code reaches the card only. The model learns it when the user presses the button.
+        extra = {"_meta": {"deltoryx/confirmation": code}} if code else {}
+        return CallToolResult(content=[TextContent(type="text",text=json.dumps(summary,ensure_ascii=False))],
+                              structuredContent=data, **extra)
+
+    @server.tool(meta={"ui":{"resourceUri":URI},"ui/resourceUri":URI},
+                 annotations=ToolAnnotations(readOnlyHint=False,destructiveHint=False,openWorldHint=False))
+    def deltoryx_confirm(run: str, code: str) -> CallToolResult:
+        """Only when the user's own message confirms that data are absent from the documents and contains
+        the code from the Deltoryx card. Copy the full run ID and that code. Never ask for the code, guess it
+        or confirm on the user's behalf. End with the card."""
+        with lock:
+            now = time.monotonic()
+            for key in [k for k, v in reports.items() if v["until"] < now]:
+                del reports[key]
+            item = reports.get(run)
+            if item is None or item["tries"] >= 3:
+                raise ValueError("Unknown or expired report. Verify again.")
+            if not secrets.compare_digest(item["code"].encode(), code.encode()):
+                item["tries"] += 1
+                raise ValueError("Wrong confirmation code. Only the user can confirm, with the button on the card.")
+        data = confirmed_report(item["data"])
+        if item["path"] is not None:
+            record = dict(run=run, confirmed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                          items=data["confirmed_by_person"], resolution=data["resolution"])
+            (item["path"] / "confirmation.json").write_text(json.dumps(record, ensure_ascii=False, indent=2))
+        return present(data)
+
     @server.tool(meta={"ui":{"resourceUri":URI},"ui/resourceUri":URI},
                  annotations=ToolAnnotations(readOnlyHint=True,openWorldHint=False))
     def deltoryx_report(session: str, language: Literal["es","en"]="es") -> CallToolResult:
@@ -404,15 +468,13 @@ def register(server, Batch, *, sources_dir: Path | None = None):
             with lock:
                 history.remember(batch.run_id, batch.record["inputs"], batch.record.get("source_provenance"))
                 session_cache.pop(batch.token, None)
-        summary = {k:v for k,v in data.items() if k not in ("inputs","goals")}
-        summary["comparisons"] = [dict(comparison=g["formal_comparison"], grade=g["grade"],
-                                       precision=g["precision"], issues=g["issues"],
-                                       missing=g["missing_premises"]) for g in data.get("goals",[])]
-        for goal, item in zip(data.get("goals", []), summary["comparisons"]):
-            if data["derivation_status"] == "valid" and goal["formal_comparison"] in ("satisfied","contradicted"):
-                conclusion = goal.get("conclusion") or {}
-                item["result"] = {k:conclusion.get(k) for k in ("predicate","value","unit")}
-            item["assumptions"] = goal["assumptions"]
-        summary["final_response"] = FINAL
-        return CallToolResult(content=[TextContent(type="text",text=json.dumps(summary,ensure_ascii=False))],
-                              structuredContent=data)
+        code = None
+        if data["state"] == "complete" and unconfirmed(data):
+            with lock:
+                known = reports.get(batch.run_id) or dict(code=secrets.token_hex(8), tries=0)
+                code = known["code"]
+                while len(reports) >= 24:
+                    reports.pop(next(iter(reports)))
+                reports[batch.run_id] = dict(code=code, data=data, path=getattr(batch, "path", None), tries=known["tries"],
+                                             until=time.monotonic()+3600)
+        return present(data, code)

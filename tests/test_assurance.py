@@ -3,7 +3,7 @@ import itertools
 
 import pytest
 
-from claimlayer.v4.assurance import LEVELS, LINKS, build_assurance, reading_item, rule_item, weakest_level
+from claimlayer.v4.assurance import LEVELS, LINKS, build_assurance, reading_item, rule_item, weakest_level, with_confirmation
 
 QUOTE = {"document_id": "log", "quote": "The tank holds 40 litres."}
 LITERAL = {"kind": "literal", "value": "40", "unit": "l", "evidence": QUOTE}
@@ -11,7 +11,7 @@ READING = {
     "demonstrated": LITERAL,
     "cited": {"kind": "interpreted", "value": True, "boolean_basis": "stated", "evidence": QUOTE},
     "inferred": {"kind": "interpreted", "value": True, "boolean_basis": "inferred", "evidence": QUOTE},
-    "open": {"kind": "interpreted", "value": False, "boolean_basis": "not_mentioned"},
+    "unconfirmed": {"kind": "interpreted", "value": False, "boolean_basis": "not_mentioned"},
 }
 STEP = {
     "demonstrated": {"step_id": "s", "operation": "add"},
@@ -75,3 +75,45 @@ def test_units_and_values_outside_the_quote_are_recorded():
     assert (text["level"], text["reason"]) == ("cited", "value_not_in_quote")
     assert rule_item(STEP["inferred"])["level"] == "inferred"
     assert LEVELS.index("open") == max(LEVELS.index(k) for k in LEVELS)
+
+
+def test_only_absent_data_can_be_confirmed_by_a_person():
+    absent = build_assurance([goal(STEP["cited"])], [("p", READING["unconfirmed"])])
+    assert with_confirmation(absent)["level"] == "cited" and not with_confirmation(absent)["pending"]
+    # Confirming an absence settles neither an inference, nor a missing rule, nor a disagreement.
+    both = build_assurance([goal(STEP["inferred"])], [("p", READING["unconfirmed"])])
+    assert {i["level"] for i in both["pending"]} == {"inferred", "unconfirmed"}
+    assert with_confirmation(both)["level"] == "inferred"
+    other = build_assurance([goal(STEP["cited"], "contradicted")], [("p", READING["unconfirmed"])])
+    assert with_confirmation(other)["level"] == "open" and not with_confirmation(other)["contradicted"]
+
+
+def test_a_missing_rule_leaves_the_result_open_and_an_unused_fact_is_only_shown():
+    row = {"document_id": "log", "quote": "The tank holds 40 litres.", "reason": "why"}
+    missing = build_assurance([goal(STEP["cited"])], [("p", LITERAL)], unused=[{**row, "status": "rule_missing"}])
+    assert (missing["level"], missing["decided_by"][0]["reason"]) == ("open", "rule_missing")
+    shown = build_assurance([goal(STEP["cited"])], [("p", LITERAL)], unused=[{**row, "status": "no_effect"}])
+    assert shown["level"] == "cited" and shown["unused"][0]["quote"] == row["quote"]
+
+
+def test_the_owner_of_a_value_is_read_by_the_model_unless_its_own_sentence_names_another():
+    from claimlayer.semantic.models import SourceDocument
+    from claimlayer.v4.premise_grounding import verify_premise_grounding
+    from claimlayer.v4.vocabulary import PHYSICAL_UNITS
+
+    def ground(text, quote, entity, value):
+        docs = {"n": SourceDocument(document_id="n", text=text)}
+        return verify_premise_grounding({"claim_id": "p", "kind": "literal", "document_id": "n", "quote": quote,
+                                         "entity": entity, "value": value, "unit": "kg"}, docs,
+                                        unit_registry=PHYSICAL_UNITS)
+
+    text = "Ana Ruiz lifts weights. The bar is 82 kg. Her coach is Leo Mora. Then Leo Mora lifts 90 kg."
+    hers = ground(text, "The bar is 82 kg.", "Ana Ruiz", 82)
+    assert hers.grounded and "owner_declared_by_model" in hers.checks_passed
+    item = reading_item("p", {**LITERAL, "checks_passed": hers.checks_passed})
+    assert (item["level"], item["reason"]) == ("cited", "owner_read_by_model")
+    # The sentence itself names another person.
+    assert not ground(text, "Then Leo Mora lifts 90 kg.", "Ana Ruiz", 90).grounded
+    # One capitalized opening word may be a name. Gate cannot tell, so the result is never presented as settled.
+    swapped = ground("Alice weighs 50 kg. Bob weighs 70 kg.", "Alice weighs 50 kg.", "Bob", 50)
+    assert reading_item("p", {**LITERAL, "checks_passed": swapped.checks_passed})["level"] == "inferred"

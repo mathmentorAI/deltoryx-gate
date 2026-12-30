@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 import secrets
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -141,6 +143,79 @@ class ContractTests(unittest.TestCase):
             self.assertIn("[mcp_servers.deltoryx-gate]", toml_p.read_text())
 
 
+class Confirmation(unittest.TestCase):
+    """Only the person can settle what the documents do not state."""
+    def setUp(self):
+        absent = {"link": "reading", "level": "unconfirmed", "reason": "not_mentioned", "concept": "saturday delivery"}
+        cited = {"link": "rule", "level": "cited", "reason": "formula_from_cited_rule"}
+        assurance = {"level": "unconfirmed", "decided_by": [absent], "pending": [absent], "contradicted": False,
+                     "items": [cited, absent], "unused": [], "not_examined": ["completeness"]}
+        tools = self.tools = {}
+
+        class Server:
+            def tool(self, **kwargs):
+                return lambda fn: tools.setdefault(fn.__name__, fn)
+            def resource(self, *args, **kwargs):
+                return lambda fn: fn
+
+        class Batch:
+            def __init__(self, cases, inputs=None, source_provenance=None):
+                self.token, self.run_id = secrets.token_hex(16), "chat-" + "a" * 32
+                self.deadline, self.finished, self.parent_run = time.monotonic() + 600, True, None
+                self.path = Path(tempfile.mkdtemp())
+                self.record = {"inputs": inputs, "gate_result": {
+                    "verification": {"payload": {"derivation_status": "valid", "issues": [], "goals": []}},
+                    "decision": {"payload": {"disposition": "INFORM", "assurance": assurance}}}}
+                Batch.last = self
+            def start(self):
+                pass
+            def envelope(self):
+                return json.dumps({"session": self.token, "state": "done", "results": []})
+
+        self.batch = Batch
+        register(Server(), Batch)
+        ctx = SimpleNamespace(session=SimpleNamespace(client_params=SimpleNamespace(
+            capabilities=SimpleNamespace(sampling=None, extensions=None))))
+        self.session = json.loads(tools["deltoryx_verify"]("q", "c", "number", ctx, sources={"d": "s"}))["session"]
+
+    def test_the_model_never_sees_the_code_and_cannot_confirm_without_it(self):
+        shown = self.tools["deltoryx_report"](self.session, "es")
+        code, run = shown.meta["deltoryx/confirmation"], shown.structuredContent["run"]
+        self.assertEqual(shown.structuredContent["resolution"], "unconfirmed")
+        self.assertNotIn(code, shown.content[0].text)
+        self.assertNotIn(code, json.dumps(shown.structuredContent))
+        with self.assertRaises(ValueError):
+            self.tools["deltoryx_confirm"](run, "0" * 16)
+        done = self.tools["deltoryx_confirm"](run, code)
+        self.assertEqual(done.structuredContent["resolution"], "cited")
+        self.assertEqual([i["concept"] for i in done.structuredContent["confirmed_by_person"]], ["saturday delivery"])
+        self.assertIsNone(done.meta)
+        saved = json.loads((self.batch.last.path / "confirmation.json").read_text())
+        self.assertEqual((saved["run"], saved["resolution"]), (run, "cited"))
+        # A new report of the same run starts from the Gate result, not from the confirmation.
+        self.assertEqual(self.tools["deltoryx_report"](self.session, "es").structuredContent["resolution"], "unconfirmed")
+
+    def test_guessing_the_code_is_blocked(self):
+        shown = self.tools["deltoryx_report"](self.session, "es")
+        for _ in range(3):
+            with self.assertRaises(ValueError):
+                self.tools["deltoryx_confirm"](shown.structuredContent["run"], "bad")
+        with self.assertRaises(ValueError):
+            self.tools["deltoryx_confirm"](shown.structuredContent["run"], shown.meta["deltoryx/confirmation"])
+
+
+class Card(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_the_card_script_parses(self):
+        page = (HERE / "card.html").read_text(encoding="utf-8")
+        start = page.index(">", page.index("<script")) + 1
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "card.js"
+            script.write_text(page[start:page.rindex("</script>")], encoding="utf-8")
+            done = subprocess.run(["node", "--check", str(script)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr[-300:])
+
+
 class StdioClients(unittest.IsolatedAsyncioTestCase):
     async def test_stdio_discovery(self):
         for host in ("codex", "antigravity", "claude"):
@@ -150,7 +225,7 @@ class StdioClients(unittest.IsolatedAsyncioTestCase):
                         info = await client.initialize()
                         tools = {t.name: t for t in (await client.list_tools()).tools}
                         self.assertEqual(info.serverInfo.name, "deltoryx-gate")
-                        self.assertEqual(sorted(tools), ["deltoryx_alternative", "deltoryx_plan", "deltoryx_report", "deltoryx_verify"])
+                        self.assertEqual(sorted(tools), ["deltoryx_alternative", "deltoryx_confirm", "deltoryx_plan", "deltoryx_report", "deltoryx_verify"])
                         uri = tools["deltoryx_report"].meta["ui"]["resourceUri"]
                         self.assertEqual(uri, URI)
                         page = (await client.read_resource(uri)).contents[0]

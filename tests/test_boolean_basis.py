@@ -212,8 +212,8 @@ def test_verify_claim_not_mentioned_informs_by_default_and_escalates_by_policy()
 
     # Assumed data never reads as support, even though the arithmetic matches the claim.
     assert vp["goals"][0]["formal_comparison"] == "satisfied"
-    assert dec["response_status"] == dec["assurance"]["level"] == "open"
-    assert dec["human_summary"].startswith("Sin comprobar:")
+    assert dec["response_status"] == dec["assurance"]["level"] == "unconfirmed"
+    assert dec["human_summary"].startswith("Pendiente de confirmar:")
     assert {i["reason"] for i in dec["assurance"]["decided_by"]} == {"not_mentioned"}
 
     summary = dec["human_summary"]
@@ -384,7 +384,7 @@ def test_empty_strings_treated_as_null_and_stray_note_ignored():
 def test_review_payload_carries_boolean_basis_fields():
     from claimlayer.v4.obligations import REVIEW_MODE, REVIEW_PROMPT, review_payload
 
-    assert REVIEW_MODE == "source_rule_review_v17"
+    assert REVIEW_MODE == "source_rule_review_v18"
     assert "boolean_basis='stated'" in REVIEW_PROMPT
     assert "boolean_basis='inferred'" in REVIEW_PROMPT
     assert "boolean_basis='not_mentioned'" in REVIEW_PROMPT
@@ -582,6 +582,7 @@ def test_unmet_inputs_partition_by_exact_semantic_id_and_escalate_cases():
     def _review_with_unmet(entity: str, concept: str, event: str):
         return {
             "issues": [],
+            "unused": [],
             "selectors": [],
             "answer_goals": ["g1"],
             "links": [],

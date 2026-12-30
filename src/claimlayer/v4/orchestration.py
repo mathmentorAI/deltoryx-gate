@@ -16,7 +16,7 @@ from .structural import normalize_named
 from .equivalence import certify
 from .continuity import bind_objective, progress, EXTRA_FIELDS
 from .selector_alignment import reviewed_readings
-from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, partition_assumed_inputs,
+from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, unused_evidence, partition_assumed_inputs,
                               repair_requirements, extend_registry, public_registry)
 from .obligations import selector_findings, review_findings, REVIEW_MODE, review_payload
 from .task_interpretation import capture_task
@@ -434,6 +434,7 @@ class ClaimVerifier:
                                     remaining_unmet, assumed_list = partition_assumed_inputs(validated_unmet, trial)
                                     trial['unmet_inputs']=remaining_unmet
                                     trial['assumed_inputs']=assumed_list
+                                    trial['unused']=unused_evidence(proposal['unused'],bundle.payload['sources'])
                                     certify(trial,plan.payload,profile.effective_unit_registry())
                                     trial['repair_checks']=list(pending)
                                     trial['objective_progress']=progress(continuity,trial,proposal,profile.effective_unit_registry())

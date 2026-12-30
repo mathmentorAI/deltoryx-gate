@@ -26,6 +26,20 @@ def unmet_inputs(items, sources):
     return result
 
 
+def unused_evidence(items, sources):
+    """Check that the account exists and that every quote is real. Whether a passage matters stays the model's claim."""
+    docs = {s['document']['document_id']:s['document']['text'] for s in sources}
+    if not isinstance(items, list) or len(items)>64:
+        raise ValueError('Expected unused list')
+    for row in items:
+        if (not isinstance(row, dict) or set(row)!={'document_id','quote','status','reason'}
+                or any(not isinstance(v,str) or not v.strip() for v in row.values())
+                or row['status'] not in ('no_effect','rule_missing')
+                or row['quote'] not in docs.get(row['document_id'], '')):
+            raise ValueError('Each unused passage needs an exact quote, a status and a reason')
+    return [dict(row) for row in items]
+
+
 def partition_assumed_inputs(items, verification):
     """Separate unmet_inputs whose exact semantic_id matches a used boolean_basis='not_mentioned' premise."""
     used_leaves = set()

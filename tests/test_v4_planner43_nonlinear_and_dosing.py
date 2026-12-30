@@ -214,7 +214,9 @@ def test_dosing_and_enzymology_units_and_product_scale() -> None:
         docs,
         unit_registry=PHYSICAL_UNITS,
     )
-    assert res_bad.grounded is False
+    # The quote is real and names no other owner, so the reading stands on the model's word: never as a stated unit.
+    assert "unit_inferred" in res_bad.checks_passed
+    assert "unit_correspondence" not in res_bad.checks_passed
 
     expr_mul, _ = formula_tree("dose * freq")
     assert product_scale(expr_mul, {"dose": "mg", "freq": "1/day"}, "mg/day", PHYSICAL_UNITS) == 1

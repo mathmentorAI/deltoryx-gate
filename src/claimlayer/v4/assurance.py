@@ -8,7 +8,8 @@ Levels, strongest first:
 - demonstrated: Gate checked it mechanically.
 - cited: the model declares it and points to text that Gate found in the source.
 - inferred: the model declares it as its own deduction or assumption, or cites nothing for it.
-- open: nothing in the sources settles it.
+- unconfirmed: the model found no mention of it. Only a person who knows the documents can confirm that.
+- open: nothing settles it.
 
 New kinds of defect belong to a link. They never add a verdict of their own.
 """
@@ -18,8 +19,9 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
-LEVELS: tuple[str, ...] = ("demonstrated", "cited", "inferred", "open")
-LINKS: tuple[str, ...] = ("source", "reading", "rule", "calculation", "comparison")
+LEVELS: tuple[str, ...] = ("demonstrated", "cited", "inferred", "unconfirmed", "open")
+SETTLED: tuple[str, ...] = ("demonstrated", "cited")
+LINKS: tuple[str, ...] = ("source", "reading", "rule", "completeness", "calculation", "comparison")
 # Part of every chain that no current check examines. Reported, never assumed fulfilled.
 NOT_EXAMINED: tuple[str, ...] = ("completeness",)
 
@@ -42,13 +44,16 @@ def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
     checks = set(record.get("checks_passed") or ())
     value, basis = record.get("value"), record.get("boolean_basis")
     if basis == "not_mentioned":
-        level, reason = "open", "not_mentioned"
+        level, reason = "unconfirmed", "not_mentioned"
     elif record.get("kind") == "interpreted" and isinstance(value, bool):
         level, reason = ("cited", "stated") if basis == "stated" else ("inferred", basis or "undeclared")
+    elif "owner_unclear" in checks:
+        level, reason = "inferred", "owner_unclear"
     elif record.get("unit_provenance") == "inferred":
         level, reason = "inferred", "unit_inferred"
     elif record.get("kind") == "literal":
         level, reason = (("cited", "unit_shared") if record.get("unit_provenance") == "shared"
+                         else ("cited", "owner_read_by_model") if "owner_declared_by_model" in checks
                          else ("demonstrated", "value_in_source"))
     elif "value_correspondence" in checks:
         level, reason = "cited", "value_in_source"
@@ -56,7 +61,9 @@ def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
         level, reason = "cited", "value_not_in_quote"
     return _item("reading", level, reason, claim_id=premise_id,
                  concept=str(record.get("concept") or record.get("predicate") or ""),
-                 value=value, unit=record.get("unit"), document_id=evidence.get("document_id"),
+                 value=value, unit=record.get("unit"),
+                 entity=str(record.get("entity") or "") or None if reason == "owner_unclear" else None,
+                 document_id=evidence.get("document_id"),
                  quote=str(evidence.get("quote") or "") or None,
                  note=str(record.get("basis_note") or "") or None)
 
@@ -94,7 +101,7 @@ def comparison_item(goal: Mapping[str, Any], chain_level: str) -> dict[str, Any]
 
 
 def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[str, Mapping[str, Any]]],
-                    *, is_question: bool = False) -> dict[str, Any]:
+                    *, unused: Sequence[Mapping[str, Any]] = (), is_question: bool = False) -> dict[str, Any]:
     """Return every supporting item with its level, and the level of the whole chain."""
     items = [reading_item(pid, record) for pid, record in leaves]
     seen: set[str] = set()
@@ -107,15 +114,25 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
             # Machine codes have the form name:detail or a single token. Prose is the model's own assumption.
             if isinstance(text, str) and any(c.isspace() for c in text) and ":" not in text.split()[0]:
                 items.append(_item("rule", "inferred", "declared_assumption", note=text))
+    # A passage that matters and has no rule leaves the chain open, whatever the passage is about.
+    items.extend(_item("completeness", "open", "rule_missing", document_id=row["document_id"],
+                       quote=row["quote"], note=row["reason"]) for row in unused if row["status"] == "rule_missing")
     items.append(_item("calculation", "demonstrated", "recomputed") if goals
                  else _item("calculation", "open", "nothing_derived"))
     chain = weakest_level([i["level"] for i in items])
     if not is_question:
         items.extend(comparison_item(goal, chain) for goal in goals)
+    return _summarize(items, unused=[dict(row) for row in unused if row["status"] == "no_effect"],
+                      not_examined=list(NOT_EXAMINED))
+
+
+def _summarize(items: Sequence[Mapping[str, Any]], **fields: Any) -> dict[str, Any]:
     level = weakest_level([i["level"] for i in items])
     return dict(level=level, decided_by=[i for i in items if i["level"] == level] if level != "demonstrated" else [],
-                contradicted=any(i["reason"] == "contradicted" for i in items),
-                items=items, not_examined=list(NOT_EXAMINED))
+                # Everything the reader still depends on, weakest first.
+                pending=sorted((i for i in items if i["level"] not in SETTLED),
+                               key=lambda i: -LEVELS.index(i["level"])),
+                contradicted=any(i["reason"] == "contradicted" for i in items), items=list(items), **fields)
 
 
 def with_source_origin(assurance: Mapping[str, Any], origins: Mapping[str, str]) -> dict[str, Any]:
@@ -126,11 +143,14 @@ def with_source_origin(assurance: Mapping[str, Any], origins: Mapping[str, str])
     extra = [_item("source", "demonstrated" if origin == "file" else "cited",
                    "read_from_file" if origin == "file" else "text_supplied", document_id=name)
              for name, origin in sorted(origins.items())]
-    items = extra + list(assurance["items"])
-    level = weakest_level([i["level"] for i in items])
-    return {**assurance, "level": level, "items": items,
-            "decided_by": [i for i in items if i["level"] == level] if level != "demonstrated" else []}
+    return {**assurance, **_summarize(extra + list(assurance["items"]))}
 
 
-__all__ = ["LEVELS", "LINKS", "NOT_EXAMINED", "build_assurance", "comparison_item", "reading_item",
-           "rule_item", "weakest_level", "with_source_origin"]
+def with_confirmation(assurance: Mapping[str, Any]) -> dict[str, Any]:
+    """Settle the unconfirmed items once a person has confirmed them. Nothing else changes level."""
+    items = [{**i, "level": "cited", "reason": "confirmed_by_person"} if i["level"] == "unconfirmed" else i
+             for i in assurance["items"]]
+    return {**assurance, **_summarize(items)}
+
+__all__ = ["LEVELS", "SETTLED", "LINKS", "NOT_EXAMINED", "build_assurance", "comparison_item", "reading_item",
+           "rule_item", "weakest_level", "with_confirmation", "with_source_origin"]

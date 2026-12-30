@@ -77,6 +77,7 @@ class Batch:
                                        parent_run=self.parent_run, source_provenance=self.source_provenance)
                     self.record = record
                     self.run_id = path.name
+                    self.path = path
                     break
                 path, record = run(case, "automatic", AutomaticModel)
                 if "infrastructure_block" in record:

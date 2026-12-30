@@ -364,34 +364,41 @@ _LEVEL_SUMMARY = {
     "demonstrated": "Demostrado con estas fuentes: Gate ha comprobado los datos, el cálculo y la comparación.",
     "cited": "Coherente con las fuentes citadas: Gate ha comprobado las citas y el cálculo. La lectura y la fórmula son del modelo.",
     "inferred": "Depende de deducciones del modelo: Gate ha comprobado las citas y el cálculo, no que las deducciones sean correctas.",
+    "unconfirmed": "Pendiente de confirmar: el modelo no ha encontrado en los documentos los datos que se indican.",
     "open": "Sin comprobar: queda algo que las fuentes no resuelven.",
 }
 _NOT_EXAMINED_SUMMARY = " No examinado: si a los documentos les falta alguna regla o algún dato importante."
 
 
-def _format_assurance(assurance: Mapping[str, Any]) -> str:
+def format_assurance(assurance: Mapping[str, Any]) -> str:
     """One sentence for the level, then every item that sets it. No defect has a sentence of its own."""
     if assurance["contradicted"]:
         head = "Demostrado con estas fuentes: contradicen la respuesta."
     else:
         head = _LEVEL_SUMMARY[assurance["level"]]
     items: list[str] = []
-    for item in assurance["decided_by"] if assurance["level"] in ("inferred", "open") else ():
+    for item in assurance["pending"]:
         if item["link"] == "comparison":
             text = (f"Gate llega a otro resultado ({_format_pair_value(item.get('derived'), item.get('derived_unit'))} "
                     f"frente a {_format_pair_value(item.get('asserted'), item.get('asserted_unit'))})")
         elif item["link"] == "reading":
             text = f"{item.get('concept')} = {_format_pair_value(item.get('value'), item.get('unit'))}"
-            if item["level"] == "open":
+            if item["reason"] == "not_mentioned":
                 text += " (la fuente no lo menciona)"
+            elif item["reason"] == "owner_unclear":
+                text += f" (el modelo lo atribuye a {item['entity']}; la frase no lo dice)"
             elif item["reason"] == "unit_inferred":
                 text += " (la unidad la ha deducido el modelo)"
             elif item.get("note"):
                 text += f" ({item['note']})"
+        elif item["reason"] == "rule_missing":
+            text = f"falta una regla para «{item['quote']}»: {item['note']}"
         else:
             text = item.get("note") or f"{item.get('operation')} (fórmula sin regla citada)"
         items.append(text.rstrip("."))
-    return head + (" De ello depende: " + "; ".join(items) + "." if items else "") + _NOT_EXAMINED_SUMMARY
+    unused = "; ".join(f"«{row['quote']}»" for row in assurance.get("unused") or ())
+    return (head + (" De ello depende: " + "; ".join(items) + "." if items else "")
+            + (f" Consta, pero ninguna regla lo usa: {unused}." if unused else "") + _NOT_EXAMINED_SUMMARY)
 
 
 def _build_human_summary(
@@ -460,7 +467,7 @@ def _build_human_summary(
     if disposition in ("INFORM", "PASS"):
         if assurance is None:
             return "Verificación formal completada en modo informativo."
-        base = _format_assurance(assurance)
+        base = format_assurance(assurance)
         if not any(i["reason"] in ("contradicted", "disagreement") for i in assurance["items"]):
             return base
         snippets: list[str] = []
@@ -621,7 +628,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         escalation_category = 'unmentioned_assumptions'
         reasons.append('UNMENTIONED_ASSUMPTIONS_REQUIRE_REVIEW')
     is_question = bool(state and state['response_kind'] == 'question')
-    assurance = (build_assurance(goals, _supporting_leaf_records(vp), is_question=is_question)
+    assurance = (build_assurance(goals, _supporting_leaf_records(vp), unused=vp.get('unused') or (),
+                                 is_question=is_question)
                  if disposition in ('INFORM', 'PASS') and vp['derivation_status'] == 'valid' else None)
     semantic_review_val = vp.get('semantic_review', 'not_assessed')
     review_context_val = vp.get('review_context', 'unknown')

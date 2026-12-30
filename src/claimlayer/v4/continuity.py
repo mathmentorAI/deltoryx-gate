@@ -30,9 +30,22 @@ including other inputs besides the one tested. Do not list unused branches, conv
 data, or inputs supplied by derivation. Each item must have entity, concept (resolved
 unit-neutral name, never @ref), event (empty string if none), description, document_id,
 quote (exact source substring requiring this input). If an answer omits a required
-available input, flag it in issues. For each preselected coefficient or rule branch list the actual selector in selectors with step_id, fact_id, document_id and quote (exact rule excerpt). Check even implicit default branches. Use the source observation fact ID (never a kind="quote" rule ID) in selectors and links, even if a separate literal mention exists. If the fact or guard is absent report a missing_selector issue. Do not list branches tested dynamically inside an expression. Always return all five arrays, for example
-{"issues":[],"answer_goals":[],"links":[],"unmet_inputs":[],"selectors":[]}."""
+available input, flag it in issues.
+Then look the other way: account for what the derivation leaves out. Compare the whole sources with the facts,
+rules and steps in paths. In unused list each source passage about the subject that could bear on the questioned
+quantity and that no step uses. Each item has document_id, quote (exact source substring), status and reason.
+Use status rule_missing when the passage states something that would normally change an input, a limit, a branch,
+a term or an adjustment of this quantity, but no rule in the sources says how to treat it. Name that rule in reason.
+Use your knowledge of how such quantities are determined. Use status no_effect when the passage does not change
+the result, and say why. Do not list passages that a step already uses, passages whose rule in the sources gives
+no change, general context, alternative methods, rounding or facts absent from the sources. Do not raise an issue for these
+passages. Use [] when nothing else could bear on the quantity. For each preselected coefficient or rule branch list the actual selector in selectors with step_id, fact_id, document_id and quote (exact rule excerpt). Check even implicit default branches. Use the source observation fact ID (never a kind="quote" rule ID) in selectors and links, even if a separate literal mention exists. If the fact or guard is absent report a missing_selector issue. Do not list branches tested dynamically inside an expression. Always return all six arrays, for example
+{"issues":[],"answer_goals":[],"links":[],"unmet_inputs":[],"selectors":[],"unused":[]}."""
 EXTRA_FIELDS = {
+    "unused": {"type":"array","items":{"type":"object","additionalProperties":False,
+        "required":["document_id","quote","status","reason"],
+        "properties":{"document_id":{"type":"string"},"quote":{"type":"string"},
+                      "status":{"type":"string","enum":["no_effect","rule_missing"]},"reason":{"type":"string"}}}},
     "unmet_inputs": INPUT_SCHEMA,
     "selectors": {"type":"array","items":{"type":"object","additionalProperties":False,
         "required":["step_id","fact_id","document_id","quote"],

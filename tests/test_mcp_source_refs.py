@@ -160,3 +160,22 @@ def test_overlap_rejected_and_model_copied_warning_in_report(tmp_path):
             "message": "El modelo ha copiado esta fuente. Gate no puede comprobar que sea idéntica al original.",
         }
     ]
+
+
+def test_report_never_presents_assumed_data_as_supported():
+    conv = _load_conversation()
+    assumed = [{"claim_id": "p1", "concept": "prior stroke", "assumed_value": False}]
+
+    def report(conditioned):
+        record = {"inputs": {}, "gate_result": {
+            "verification": {"payload": {"derivation_status": "valid", "goals": []}},
+            "decision": {"payload": {"disposition": "INFORM", "answer_resolution": {"status": "supported"},
+                                     "conditioned_on_assumptions": conditioned,
+                                     "unmentioned_assumptions": assumed if conditioned else []}}}}
+        return conv.report(types.SimpleNamespace(record=record, run_id="chat-x", results=[]))
+
+    assert report(False)["resolution"] == "supported"
+    conditional = report(True)
+    assert conditional["resolution"] == "conditional_on_assumptions"
+    assert conditional["unmentioned_assumptions"] == assumed
+    assert "conditioned_on_assumptions is true" in conv.FINAL

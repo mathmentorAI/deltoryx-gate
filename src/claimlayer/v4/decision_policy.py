@@ -367,6 +367,7 @@ def _build_human_summary(
     vp: Mapping[str, Any],
     capacity_advisories: Sequence[Mapping[str, Any]],
     contradiction_witnesses: Sequence[Mapping[str, Any]] = (),
+    conditioned_on_assumptions: bool = False,
 ) -> str:
     """Translate technical decision/verification codes into plain-language explanation."""
     if escalation_category == "capacity_limit":
@@ -422,6 +423,11 @@ def _build_human_summary(
             f"No autorizado por la política de aplicación ({', '.join(reasons) or 'criterio de política no satisfecho'})."
         )
     if disposition in ("INFORM", "PASS"):
+        if conditioned_on_assumptions:
+            return (
+                "Sin comprobar: el resultado depende de datos que la fuente no menciona y que el modelo ha supuesto. "
+                "Gate solo ha comprobado el cálculo hecho con esas suposiciones."
+            )
         goals = vp.get("goals") or []
         if any(g.get("formal_comparison") == "contradicted" for g in goals):
             base = "Verificación formal completada: se detectó una contradicción formal frente a las fuentes."
@@ -622,6 +628,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                      vp=vp,
                      capacity_advisories=capacity_advisories,
                      contradiction_witnesses=witnesses,
+                     conditioned_on_assumptions=bool(unmentioned_assumptions),
                  ),
                  claim_coverage=dict(complete=coverage.get('complete'),coverage_ratio=coverage.get('coverage_ratio'),
                                      uncovered_spans=[sp['text'] for sp in coverage.get('uncovered_spans',[])]) if coverage else None,
@@ -657,6 +664,9 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
             payload['response_status'] = 'refuted'
         elif all(g['formal_comparison']=='satisfied' for g in goals):
             payload['response_status'] = 'supported_goals'
+        if unmentioned_assumptions:
+            # Neither support nor refutation: the sources do not settle the assumed data.
+            payload['response_status'] = 'conditional_on_assumptions'
     if state:
         payload['objective_progress']=progress
     payload['answer_resolution']=answer_resolution(vp,disposition,progress,state)

@@ -34,10 +34,10 @@ class ContractTests(unittest.TestCase):
         inputs = validate("q", "a", {"note": "exact\ntext"}, "number")
         inputs.update(unit_profile="physical", response_kind="abstention")
         history.remember("first", inputs)
-        alternative = history.alternative("first", "b")
+        alternative, _ = history.alternative("first", "b")
         self.assertEqual(alternative, dict(inputs, response_kind="answer", claim="b"))
         alternative["sources"].clear()
-        self.assertEqual(history.alternative("first", "c")["sources"], inputs["sources"])
+        self.assertEqual(history.alternative("first", "c")[0]["sources"], inputs["sources"])
 
     def test_compaction_deduplicates_static_fields(self):
         cache = {}
@@ -68,7 +68,7 @@ class ContractTests(unittest.TestCase):
                 return lambda fn: fn
 
         class FakeBatch:
-            def __init__(self, cases, inputs=None):
+            def __init__(self, cases, inputs=None, source_provenance=None):
                 self.cases = cases
                 self.inputs = inputs
                 self.parent_run = None
@@ -107,8 +107,8 @@ class ContractTests(unittest.TestCase):
         ctx = SimpleNamespace(session=SimpleNamespace(client_params=SimpleNamespace(
             capabilities=SimpleNamespace(sampling=None, extensions={})
         )))
-        r1 = json.loads(server.tools["deltoryx_verify"]("q1", "c1", {"d": "src1"}, "number", ctx))
-        r2 = json.loads(server.tools["deltoryx_verify"]("q2", "c2", {"d": "src2"}, "number", ctx))
+        r1 = json.loads(server.tools["deltoryx_verify"]("q1", "c1", "number", ctx, sources={"d": "src1"}))
+        r2 = json.loads(server.tools["deltoryx_verify"]("q2", "c2", "number", ctx, sources={"d": "src2"}))
         self.assertNotEqual(r1["session"], r2["session"])
         p2 = json.loads(server.tools["deltoryx_plan"](r2["session"], "req-0", {"facts": [], "goals": []}, "flash"))
         p1 = json.loads(server.tools["deltoryx_plan"](r1["session"], "req-0", {"facts": [], "goals": []}, "flash"))
@@ -119,9 +119,9 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(server.tools["deltoryx_report"](r1["session"], "es").structuredContent["inputs"]["claim"], "c1")
         self.assertEqual(server.tools["deltoryx_report"](r2["session"], "es").structuredContent["inputs"]["claim"], "c2")
         for i in range(MAX_CONCURRENT_SESSIONS):
-            server.tools["deltoryx_verify"](f"qx{i}", f"cx{i}", {"d": "s"}, "number", ctx)
+            server.tools["deltoryx_verify"](f"qx{i}", f"cx{i}", "number", ctx, sources={"d": "s"})
         with self.assertRaisesRegex(ValueError, "Too many concurrent audits"):
-            server.tools["deltoryx_verify"]("q_over", "c_over", {"d": "s"}, "number", ctx)
+            server.tools["deltoryx_verify"]("q_over", "c_over", "number", ctx, sources={"d": "s"})
 
     def test_installer_migration(self):
         with tempfile.TemporaryDirectory() as tmp:

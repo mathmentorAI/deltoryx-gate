@@ -210,6 +210,12 @@ def test_verify_claim_not_mentioned_informs_by_default_and_escalates_by_policy()
     assert by_concept["corrosion"]["rule_check_scope"] == "no_rule_cited"
     assert by_concept["corrosion"]["default_rule_id"] is None
 
+    # Assumed data never reads as support, even though the arithmetic matches the claim.
+    assert vp["goals"][0]["formal_comparison"] == "satisfied"
+    assert dec["response_status"] == "conditional_on_assumptions"
+    assert dec["human_summary"].startswith("Sin comprobar:")
+    assert "satisfechas por las fuentes" not in dec["human_summary"]
+
     summary = dec["human_summary"]
     assert "Resultado condicionado a suposiciones por datos no mencionados:" in summary
     assert "Gate comprueba que la cita existe en la fuente, no que autorice la suposición" in summary

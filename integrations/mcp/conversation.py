@@ -15,7 +15,7 @@ from mcp.server.fastmcp import Context
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 HERE = Path(__file__).parent
-URI = "ui://deltoryx/audit-v3.html"
+URI = "ui://deltoryx/audit-v4.html"
 LIMIT = 64000
 MAX_SOURCE_FILE_BYTES = 64000
 MAX_CONCURRENT_SESSIONS = 32
@@ -161,6 +161,8 @@ FINAL = ("This is the final Gate result. End your turn with the card or ONE brie
          "proves no answer. If Gate reports compatible_if_rounded, explicitly distinguish "
          "rounded agreement from exact disagreement. Explain unit issues only when reported. "
          "Grades describe dependencies, never probabilities. "
+         "If conditioned_on_assumptions is true, the answer is NOT verified: say so, name the data "
+         "the source does not mention, and never call it supported, confirmed, correct or refuted. "
          " A refuted abstention does not prove a score. If the user later asks "
          "for an alternative, call deltoryx_alternative for that exact run before presenting it.")
 
@@ -236,7 +238,8 @@ def report(batch):
     ]
     return dict(state="complete", run=batch.run_id, parent_run=record.get("parent_run"),
                 inputs=record["inputs"], issues=v.get("issues",[]),
-                resolution=(d.get("answer_resolution") or {}).get("status"),
+                resolution=("conditional_on_assumptions" if d.get("conditioned_on_assumptions")
+                            else (d.get("answer_resolution") or {}).get("status")),
                 derivation_status=v["derivation_status"], goals=goals,
                 source_provenance=prov,
                 source_warnings=source_warnings,

@@ -123,7 +123,18 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
     # Something in the sources or in the known method would give a supporting item another value.
     known = {pid: record for pid, record in leaves}
     names = {goal.get("goal_id"): goal.get("target") or {} for goal in goals}
-    for row in challenged:
+    # Two values for one datum is a fact about the sources. Which one applies is the model's choice, however sure it is.
+    others = [dict(id=row["other_value_of"], status="other_value", document_id=row["document_id"], quote=row["quote"],
+                   reason=row["reason"]) for row in unused if row["other_value_of"]]
+    choices: list[Mapping[str, Any]] = []
+    for row in sorted([*challenged, *others], key=lambda row: row["id"] in names):
+        if row["status"] == "other_value":
+            # One passage is one choice for a datum. The result changes with that datum and is not a second choice.
+            if any(row["document_id"] == c["document_id"] and (row["quote"] in c["quote"] or c["quote"] in row["quote"])
+                   and (row["id"] == c["id"] or row["id"] in names) for c in choices):
+                continue
+            if row["id"] in known or row["id"] in names:
+                choices.append(row)
         # The review sees every admitted fact. Only those that support a goal belong to the chain.
         subject = known.get(row["id"]) or names.get(row["id"])
         if subject is None and row["status"] == "other_value":
@@ -139,7 +150,8 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
     chain = weakest_level([i["level"] for i in items])
     if not is_question:
         items.extend(comparison_item(goal, chain) for goal in goals)
-    return _summarize(items, unused=[dict(row) for row in unused if row["status"] == "no_effect"],
+    return _summarize(items, unused=[dict(row) for row in unused
+                                     if row["status"] == "no_effect" and row["other_value_of"] not in {**known, **names}],
                       not_examined=list(NOT_EXAMINED))
 
 

@@ -384,7 +384,7 @@ def test_empty_strings_treated_as_null_and_stray_note_ignored():
 def test_review_payload_carries_boolean_basis_fields():
     from claimlayer.v4.obligations import REVIEW_MODE, REVIEW_PROMPT, review_payload
 
-    assert REVIEW_MODE == "source_rule_review_v19"
+    assert REVIEW_MODE == "source_rule_review_v20"
     assert "boolean_basis='stated'" in REVIEW_PROMPT
     assert "boolean_basis='inferred'" in REVIEW_PROMPT
     assert "boolean_basis='not_mentioned'" in REVIEW_PROMPT

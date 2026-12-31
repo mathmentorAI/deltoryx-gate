@@ -436,7 +436,8 @@ class ClaimVerifier:
                                     trial['assumed_inputs']=assumed_list
                                     trial['challenged']=challenged_items(
                                         proposal['account'],review_input['account_ids'],bundle.payload['sources'])
-                                    trial['unused']=unused_evidence(proposal['unused'],bundle.payload['sources'])
+                                    trial['unused']=unused_evidence(
+                                        proposal['unused'],review_input['account_ids'],bundle.payload['sources'])
                                     certify(trial,plan.payload,profile.effective_unit_registry())
                                     trial['repair_checks']=list(pending)
                                     trial['objective_progress']=progress(continuity,trial,proposal,profile.effective_unit_registry())

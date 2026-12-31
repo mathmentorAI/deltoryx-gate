@@ -34,8 +34,11 @@ available input, flag it in issues.
 Then challenge every item. In account return exactly one entry for each ID in account_ids, which are the facts
 and the questions. Ask of each one: does anything in the sources, or in the established method for this quantity, give it
 another value? Each entry has id, status, document_id, quote and reason. Use status other_value when another passage
-gives a different value for the same datum, or states a datum that the derivation treats as not mentioned, and
-neither the question nor the sources settle which one applies. Use rule_missing when the established method would
+gives a different value for the same datum, or states a datum that the derivation treats as not mentioned. Report the
+other value even if you are sure that the value in use is the right one, and say in reason why it was chosen. That
+choice is a deduction, and the person decides. Two values belong to different data only when the sources state the
+difference in words: another subject, another moment, another property. A passage that does not say when or how its
+value was obtained does not state a difference. Use rule_missing when the established method would
 limit, adjust or replace this value for this subject and no rule in the sources says so. Use incomplete when the
 item lacks something that the question or the sources give it, such as a unit, a qualifier or a condition. For these
 three give document_id, an exact quote and a reason that names the other value, the missing rule or what is lacking.
@@ -43,10 +46,13 @@ Otherwise use settled and leave document_id, quote and reason empty. Do not chal
 alternative methods, and do not raise an issue for what you declare here.
 Then look the other way: account for what the derivation leaves out. Compare the whole sources with the facts,
 rules and steps in paths. In unused list each source passage about the subject that could bear on the questioned
-quantity and that no step uses. Each item has document_id, quote (exact source substring), status and reason.
+quantity and that no step uses. Each item has document_id, quote (exact source substring), other_value_of, status and
+reason. First state the fact in other_value_of: the ID in account_ids of the datum for which this passage gives a
+different value, by the same test as above, or an empty string. It does not matter there which value is right. Then judge the
+rest of the passage in status.
 Use status rule_missing when the passage states something that would normally change an input, a limit, a branch,
 a term or an adjustment of this quantity, but no rule in the sources says how to treat it. Name that rule in reason.
-Use your knowledge of how such quantities are determined. Use status no_effect when the passage does not change
+Use your knowledge of how such quantities are determined. The choice between two values is not a missing rule. Use status no_effect when the passage does not change
 the result, and say why. Do not list passages that a step already uses, passages whose rule in the sources gives
 no change, general context, alternative methods, rounding or facts absent from the sources. Do not raise an issue for these
 passages. Use [] when nothing else could bear on the quantity. For each preselected coefficient or rule branch list the actual selector in selectors with step_id, fact_id, document_id and quote (exact rule excerpt). Check even implicit default branches. Use the source observation fact ID (never a kind="quote" rule ID) in selectors and links, even if a separate literal mention exists. If the fact or guard is absent report a missing_selector issue. Do not list branches tested dynamically inside an expression. Always return all seven arrays, for example
@@ -58,8 +64,8 @@ EXTRA_FIELDS = {
                       "status":{"type":"string","enum":["settled","other_value","rule_missing","incomplete"]},
                       "document_id":{"type":"string"},"quote":{"type":"string"},"reason":{"type":"string"}}}},
     "unused": {"type":"array","items":{"type":"object","additionalProperties":False,
-        "required":["document_id","quote","status","reason"],
-        "properties":{"document_id":{"type":"string"},"quote":{"type":"string"},
+        "required":["document_id","quote","other_value_of","status","reason"],
+        "properties":{"document_id":{"type":"string"},"quote":{"type":"string"},"other_value_of":{"type":"string"},
                       "status":{"type":"string","enum":["no_effect","rule_missing"]},"reason":{"type":"string"}}}},
     "unmet_inputs": INPUT_SCHEMA,
     "selectors": {"type":"array","items":{"type":"object","additionalProperties":False,

@@ -46,17 +46,22 @@ def challenged_items(items, ids, sources):
     return [dict(row) for row in open_items]
 
 
-def unused_evidence(items, sources):
-    """Check that the account exists and that every quote is real. Whether a passage matters stays the model's claim."""
+def unused_evidence(items, ids, sources):
+    """Check that the account exists, that every quote is real and that every link points to an item of this review.
+
+    Whether a passage matters stays the model's claim. That it gives another value is a separate statement.
+    """
     docs = {s['document']['document_id']:s['document']['text'] for s in sources}
     if not isinstance(items, list) or len(items)>64:
         raise ValueError('Expected unused list')
     for row in items:
-        if (not isinstance(row, dict) or set(row)!={'document_id','quote','status','reason'}
-                or any(not isinstance(v,str) or not v.strip() for v in row.values())
+        if (not isinstance(row, dict) or set(row)!={'document_id','quote','other_value_of','status','reason'}
+                or any(not isinstance(v,str) or (k!='other_value_of' and not v.strip()) for k,v in row.items())
                 or row['status'] not in ('no_effect','rule_missing')
                 or row['quote'] not in docs.get(row['document_id'], '')):
             raise ValueError('Each unused passage needs an exact quote, a status and a reason')
+        if row['other_value_of'] and row['other_value_of'] not in ids:
+            raise ValueError(f'other_value_of must be empty or one of: {", ".join(sorted(ids))}')
     return [dict(row) for row in items]
 
 

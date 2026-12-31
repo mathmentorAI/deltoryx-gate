@@ -84,7 +84,7 @@ def test_a_person_confirms_readings_one_by_one_and_nothing_else():
     assert with_confirmation(both, [places["p"]])["level"] == "inferred"
     assert with_confirmation(both, list(places.values()))["level"] == "cited"
     # A formula with no rule, a missing rule or a different result stay as they are.
-    row = {"document_id": "log", "quote": "The tank holds 40 litres.", "reason": "why", "status": "rule_missing"}
+    row = {"document_id": "log", "quote": "The tank holds 40 litres.", "reason": "why", "status": "rule_missing", "other_value_of": ""}
     fixed = build_assurance([goal(STEP["inferred"], "contradicted")], [("p", LITERAL)], unused=[row])
     after = with_confirmation(fixed, range(len(fixed["items"])))
     assert after["items"] == fixed["items"] and after["level"] == "open" and not after["contradicted"]
@@ -111,11 +111,46 @@ def test_every_supporting_item_is_challenged_and_real_objections_lower_the_level
 
 
 def test_a_missing_rule_leaves_the_result_open_and_an_unused_fact_is_only_shown():
-    row = {"document_id": "log", "quote": "The tank holds 40 litres.", "reason": "why"}
+    row = {"document_id": "log", "quote": "The tank holds 40 litres.", "reason": "why", "other_value_of": ""}
     missing = build_assurance([goal(STEP["cited"])], [("p", LITERAL)], unused=[{**row, "status": "rule_missing"}])
     assert (missing["level"], missing["decided_by"][0]["reason"]) == ("open", "rule_missing")
     shown = build_assurance([goal(STEP["cited"])], [("p", LITERAL)], unused=[{**row, "status": "no_effect"}])
     assert shown["level"] == "cited" and shown["unused"][0]["quote"] == row["quote"]
+
+
+def test_a_second_value_is_the_models_choice_even_if_it_says_that_it_has_no_effect():
+    row = dict(document_id="log", quote="A later entry says 38 litres.", other_value_of="p", status="no_effect",
+               reason="The first entry is the right one.")
+    result = build_assurance([goal(STEP["cited"])], [("p", LITERAL)], unused=[row])
+    item, = result["pending"]
+    assert (result["level"], item["reason"], item["value"], item["note"]) == ("inferred", "other_value", "40", row["reason"])
+    assert result["unused"] == []
+    # A person can settle the choice, and saying it twice does not add a second item.
+    assert with_confirmation(result, [item["position"]])["level"] == "cited"
+    twice = build_assurance([goal(STEP["cited"])], [("p", LITERAL)], unused=[row], challenged=[
+        dict(id="p", status="other_value", document_id="log", quote=row["quote"], reason="38 litres")])
+    assert len(twice["pending"]) == 1
+    # A shorter quote of the passage, or the result that follows from the datum, is the same choice. Another datum is not.
+    same = [dict(id=i, status="other_value", document_id="log", quote=q, reason="38 litres")
+            for i, q in (("g", row["quote"]), ("p", "says 38 litres"), ("q", row["quote"]))]
+    many = build_assurance([goal(STEP["cited"])], [("p", LITERAL), ("q", LITERAL)], unused=[row], challenged=same)
+    assert sorted(i["claim_id"] for i in many["pending"]) == ["p", "q"]
+    alone = build_assurance([goal(STEP["cited"])], [("p", LITERAL)], challenged=same[:1])
+    assert (alone["level"], alone["pending"][0]["claim_id"]) == ("inferred", "g")
+    # A value of something that supports nothing stays visible as unused evidence.
+    aside = build_assurance([goal(STEP["cited"])], [("p", LITERAL)], unused=[{**row, "other_value_of": "z"}])
+    assert aside["level"] == "cited" and aside["unused"][0]["quote"] == row["quote"]
+
+
+def test_an_unused_passage_must_quote_a_source_and_link_to_an_item_of_the_review():
+    from claimlayer.v4.reasoning_state import unused_evidence
+    sources = [{"document": {"document_id": "log", "text": "The tank holds 40 litres. A later entry says 38 litres."}}]
+    row = dict(document_id="log", quote="A later entry says 38 litres.", other_value_of="p", status="no_effect", reason="why")
+    assert unused_evidence([row, {**row, "other_value_of": ""}], ["p", "g"], sources)[0]["other_value_of"] == "p"
+    for bad in ({**row, "other_value_of": "p9"}, {**row, "quote": "not there"}, {**row, "reason": ""},
+                {k: v for k, v in row.items() if k != "other_value_of"}):
+        with pytest.raises(ValueError):
+            unused_evidence([bad], ["p", "g"], sources)
 
 
 def test_the_owner_of_a_value_is_checked_against_the_names_the_model_declares():

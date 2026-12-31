@@ -31,6 +31,16 @@ data, or inputs supplied by derivation. Each item must have entity, concept (res
 unit-neutral name, never @ref), event (empty string if none), description, document_id,
 quote (exact source substring requiring this input). If an answer omits a required
 available input, flag it in issues.
+Then challenge every item. In account return exactly one entry for each ID in account_ids, which are the facts
+and the questions. Ask of each one: does anything in the sources, or in the established method for this quantity, give it
+another value? Each entry has id, status, document_id, quote and reason. Use status other_value when another passage
+gives a different value for the same datum, or states a datum that the derivation treats as not mentioned, and
+neither the question nor the sources settle which one applies. Use rule_missing when the established method would
+limit, adjust or replace this value for this subject and no rule in the sources says so. Use incomplete when the
+item lacks something that the question or the sources give it, such as a unit, a qualifier or a condition. For these
+three give document_id, an exact quote and a reason that names the other value, the missing rule or what is lacking.
+Otherwise use settled and leave document_id, quote and reason empty. Do not challenge an item for style, rounding or
+alternative methods, and do not raise an issue for what you declare here.
 Then look the other way: account for what the derivation leaves out. Compare the whole sources with the facts,
 rules and steps in paths. In unused list each source passage about the subject that could bear on the questioned
 quantity and that no step uses. Each item has document_id, quote (exact source substring), status and reason.
@@ -39,9 +49,14 @@ a term or an adjustment of this quantity, but no rule in the sources says how to
 Use your knowledge of how such quantities are determined. Use status no_effect when the passage does not change
 the result, and say why. Do not list passages that a step already uses, passages whose rule in the sources gives
 no change, general context, alternative methods, rounding or facts absent from the sources. Do not raise an issue for these
-passages. Use [] when nothing else could bear on the quantity. For each preselected coefficient or rule branch list the actual selector in selectors with step_id, fact_id, document_id and quote (exact rule excerpt). Check even implicit default branches. Use the source observation fact ID (never a kind="quote" rule ID) in selectors and links, even if a separate literal mention exists. If the fact or guard is absent report a missing_selector issue. Do not list branches tested dynamically inside an expression. Always return all six arrays, for example
-{"issues":[],"answer_goals":[],"links":[],"unmet_inputs":[],"selectors":[],"unused":[]}."""
+passages. Use [] when nothing else could bear on the quantity. For each preselected coefficient or rule branch list the actual selector in selectors with step_id, fact_id, document_id and quote (exact rule excerpt). Check even implicit default branches. Use the source observation fact ID (never a kind="quote" rule ID) in selectors and links, even if a separate literal mention exists. If the fact or guard is absent report a missing_selector issue. Do not list branches tested dynamically inside an expression. Always return all seven arrays, for example
+{"issues":[],"answer_goals":[],"links":[],"unmet_inputs":[],"selectors":[],"account":[],"unused":[]}."""
 EXTRA_FIELDS = {
+    "account": {"type":"array","items":{"type":"object","additionalProperties":False,
+        "required":["id","status","document_id","quote","reason"],
+        "properties":{"id":{"type":"string"},
+                      "status":{"type":"string","enum":["settled","other_value","rule_missing","incomplete"]},
+                      "document_id":{"type":"string"},"quote":{"type":"string"},"reason":{"type":"string"}}}},
     "unused": {"type":"array","items":{"type":"object","additionalProperties":False,
         "required":["document_id","quote","status","reason"],
         "properties":{"document_id":{"type":"string"},"quote":{"type":"string"},

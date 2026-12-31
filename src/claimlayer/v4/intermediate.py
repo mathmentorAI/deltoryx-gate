@@ -310,9 +310,16 @@ def substitute_quantities(node, literals):
 
 
 def compile_named(raw, context):
-    if set(raw)-{'facts','goals','assumptions','ambiguities','reinterpretation','patch'}:
+    if set(raw)-{'facts','goals','assumptions','ambiguities','reinterpretation','patch','subjects'}:
         fail('Expected facts and goals with nested steps')
     facts, names = compile_facts(raw.get('facts'),context['sources'])
+    if raw.get('subjects') is not None:
+        subjects = sequence(raw['subjects'],64)
+        if any(not isinstance(x,str) or not x.strip() for x in subjects):
+            fail('subjects must be a list of names written in the sources')
+        for fact in facts:
+            if fact.get('kind','literal') in ('literal','interpreted'):
+                fact['subjects'] = list(subjects)
     goals, plans, operations, trace = [], [], [], {}
     for pos, entry in enumerate(sequence(raw.get('goals'),64),1):
         if not isinstance(entry,dict) or 'goal_id' in entry:
@@ -461,7 +468,7 @@ def compile_named(raw, context):
 
 def merge_named(base, patch):
     """An explicit patch may reference only previously checked source facts."""
-    if set(patch)-{'patch','reuse_facts','facts','goals','assumptions','ambiguities','reinterpretation'}:
+    if set(patch)-{'patch','reuse_facts','facts','goals','assumptions','ambiguities','reinterpretation','subjects'}:
         fail('A repair patch requires complete goals and a list of validated fact names')
     available = index(base['facts'])
     names = [symbol(n) for n in sequence(patch.get('reuse_facts'))]

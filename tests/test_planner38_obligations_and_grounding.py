@@ -422,6 +422,7 @@ def test_multivalue_clause_grounding_and_competing_entity_rejection() -> None:
             "kind": "literal",
             "quote": "Batch Q has 10 m",
             "entity": "Batch R",
+            "subjects": ["Batch Q", "Batch R"],
             "event": "has",
             "predicate": "length",
             "value": 10,
@@ -2024,7 +2025,7 @@ def test_planner39_prompt_includes_cases_and_selector_guidance() -> None:
     from claimlayer.v4 import DERIVATION_PLANNER_PROMPT_VERSION
     from claimlayer.v4.plan_synthesis import DERIVATION_PLANNER_PROMPT
 
-    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-52"
+    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-53"
     assert "cases(c1,v1" in DERIVATION_PLANNER_PROMPT
     assert "step.applicability" in DERIVATION_PLANNER_PROMPT
     assert "valence" in DERIVATION_PLANNER_PROMPT

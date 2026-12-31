@@ -281,7 +281,7 @@ def test_omitted_boolean_basis_stays_undetermined_without_repair():
 
 
 def test_prompt_version_bumped_and_schema_supports_not_mentioned():
-    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-52"
+    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-53"
     schema = build_named_schema(["doc_1"], ["kg"])
     variants = schema["properties"]["facts"]["items"]["anyOf"]
     assert len(variants) == 3
@@ -384,7 +384,7 @@ def test_empty_strings_treated_as_null_and_stray_note_ignored():
 def test_review_payload_carries_boolean_basis_fields():
     from claimlayer.v4.obligations import REVIEW_MODE, REVIEW_PROMPT, review_payload
 
-    assert REVIEW_MODE == "source_rule_review_v18"
+    assert REVIEW_MODE == "source_rule_review_v19"
     assert "boolean_basis='stated'" in REVIEW_PROMPT
     assert "boolean_basis='inferred'" in REVIEW_PROMPT
     assert "boolean_basis='not_mentioned'" in REVIEW_PROMPT
@@ -582,6 +582,7 @@ def test_unmet_inputs_partition_by_exact_semantic_id_and_escalate_cases():
     def _review_with_unmet(entity: str, concept: str, event: str):
         return {
             "issues": [],
+            "account": [dict(id=i, status="settled", document_id="", quote="", reason="") for i in ("p1", "p3", "g1")],
             "unused": [],
             "selectors": [],
             "answer_goals": ["g1"],

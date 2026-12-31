@@ -47,8 +47,9 @@ def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
         level, reason = "unconfirmed", "not_mentioned"
     elif record.get("kind") == "interpreted" and isinstance(value, bool):
         level, reason = ("cited", "stated") if basis == "stated" else ("inferred", basis or "undeclared")
-    elif "owner_unclear" in checks:
-        level, reason = "inferred", "owner_unclear"
+    elif checks & {"owner_unclear", "subjects_undeclared", "event_unclear"}:
+        level = "inferred"
+        reason = "event_unclear" if not checks & {"owner_unclear", "subjects_undeclared"} else "owner_unclear"
     elif record.get("unit_provenance") == "inferred":
         level, reason = "inferred", "unit_inferred"
     elif record.get("kind") == "literal":
@@ -63,6 +64,7 @@ def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
                  concept=str(record.get("concept") or record.get("predicate") or ""),
                  value=value, unit=record.get("unit"),
                  entity=str(record.get("entity") or "") or None if reason == "owner_unclear" else None,
+                 event=str(record.get("event") or "") or None if reason == "event_unclear" else None,
                  document_id=evidence.get("document_id"),
                  quote=str(evidence.get("quote") or "") or None,
                  note=str(record.get("basis_note") or "") or None)
@@ -101,7 +103,8 @@ def comparison_item(goal: Mapping[str, Any], chain_level: str) -> dict[str, Any]
 
 
 def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[str, Mapping[str, Any]]],
-                    *, unused: Sequence[Mapping[str, Any]] = (), is_question: bool = False) -> dict[str, Any]:
+                    *, challenged: Sequence[Mapping[str, Any]] = (),
+                    unused: Sequence[Mapping[str, Any]] = (), is_question: bool = False) -> dict[str, Any]:
     """Return every supporting item with its level, and the level of the whole chain."""
     items = [reading_item(pid, record) for pid, record in leaves]
     seen: set[str] = set()
@@ -117,6 +120,20 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
     # A passage that matters and has no rule leaves the chain open, whatever the passage is about.
     items.extend(_item("completeness", "open", "rule_missing", document_id=row["document_id"],
                        quote=row["quote"], note=row["reason"]) for row in unused if row["status"] == "rule_missing")
+    # Something in the sources or in the known method would give a supporting item another value.
+    known = {pid: record for pid, record in leaves}
+    names = {goal.get("goal_id"): goal.get("target") or {} for goal in goals}
+    for row in challenged:
+        # The review sees every admitted fact. Only those that support a goal belong to the chain.
+        subject = known.get(row["id"]) or names.get(row["id"])
+        if subject is None and row["status"] == "other_value":
+            continue
+        subject = subject or {}
+        fields = dict(claim_id=row["id"], document_id=row["document_id"], quote=row["quote"], note=row["reason"],
+                      concept=str(subject.get("concept") or subject.get("predicate") or "") or None,
+                      value=subject.get("value"), unit=subject.get("unit"))
+        items.append(_item("reading", "inferred", "other_value", **fields) if row["status"] == "other_value"
+                     else _item("completeness", "open", row["status"], **fields))
     items.append(_item("calculation", "demonstrated", "recomputed") if goals
                  else _item("calculation", "open", "nothing_derived"))
     chain = weakest_level([i["level"] for i in items])
@@ -130,7 +147,7 @@ def _summarize(items: Sequence[Mapping[str, Any]], **fields: Any) -> dict[str, A
     level = weakest_level([i["level"] for i in items])
     return dict(level=level, decided_by=[i for i in items if i["level"] == level] if level != "demonstrated" else [],
                 # Everything the reader still depends on, weakest first.
-                pending=sorted((i for i in items if i["level"] not in SETTLED),
+                pending=sorted(({**i, "position": n} for n, i in enumerate(items) if i["level"] not in SETTLED),
                                key=lambda i: -LEVELS.index(i["level"])),
                 contradicted=any(i["reason"] == "contradicted" for i in items), items=list(items), **fields)
 
@@ -146,11 +163,18 @@ def with_source_origin(assurance: Mapping[str, Any], origins: Mapping[str, str])
     return {**assurance, **_summarize(extra + list(assurance["items"]))}
 
 
-def with_confirmation(assurance: Mapping[str, Any]) -> dict[str, Any]:
-    """Settle the unconfirmed items once a person has confirmed them. Nothing else changes level."""
-    items = [{**i, "level": "cited", "reason": "confirmed_by_person"} if i["level"] == "unconfirmed" else i
-             for i in assurance["items"]]
+def confirmable(item: Mapping[str, Any]) -> bool:
+    """A person can settle a reading or an assumption. Nobody can confirm a missing rule or a disagreement away."""
+    return item["level"] in ("inferred", "unconfirmed") and (
+        item["link"] == "reading" or item["reason"] == "declared_assumption")
+
+
+def with_confirmation(assurance: Mapping[str, Any], positions: Sequence[int]) -> dict[str, Any]:
+    """Settle the items a person has confirmed, one by one. Every other item keeps its level."""
+    chosen = set(positions)
+    items = [{**item, "level": "cited", "reason": "confirmed_by_person"} if n in chosen and confirmable(item) else item
+             for n, item in enumerate(assurance["items"])]
     return {**assurance, **_summarize(items)}
 
-__all__ = ["LEVELS", "SETTLED", "LINKS", "NOT_EXAMINED", "build_assurance", "comparison_item", "reading_item",
+__all__ = ["confirmable", "LEVELS", "SETTLED", "LINKS", "NOT_EXAMINED", "build_assurance", "comparison_item", "reading_item",
            "rule_item", "weakest_level", "with_confirmation", "with_source_origin"]

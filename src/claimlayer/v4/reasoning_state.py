@@ -26,6 +26,26 @@ def unmet_inputs(items, sources):
     return result
 
 
+def challenged_items(items, ids, sources):
+    """Check that every item was challenged once and that the passages against it are real.
+
+    Whether another passage or a known rule changes an item stays the model's claim.
+    """
+    docs = {s['document']['document_id']:s['document']['text'] for s in sources}
+    if not isinstance(items, list) or any(not isinstance(row, dict) or set(row)!={
+            'id','status','document_id','quote','reason'} or any(not isinstance(v, str) for v in row.values())
+            for row in items):
+        raise ValueError('account needs entries with id, status, document_id, quote and reason')
+    if sorted(row['id'] for row in items) != sorted(ids):
+        raise ValueError(f'account needs exactly one entry for each of: {", ".join(sorted(ids))}')
+    open_items = [row for row in items if row['status'] != 'settled']
+    for row in open_items:
+        if (row['status'] not in ('other_value','rule_missing','incomplete') or not row['reason'].strip()
+                or not row['quote'].strip() or row['quote'] not in docs.get(row['document_id'], '')):
+            raise ValueError(f'{row["id"]}: a challenged item needs an exact quote and a reason')
+    return [dict(row) for row in open_items]
+
+
 def unused_evidence(items, sources):
     """Check that the account exists and that every quote is real. Whether a passage matters stays the model's claim."""
     docs = {s['document']['document_id']:s['document']['text'] for s in sources}

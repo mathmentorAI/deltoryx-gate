@@ -77,15 +77,37 @@ def test_units_and_values_outside_the_quote_are_recorded():
     assert LEVELS.index("open") == max(LEVELS.index(k) for k in LEVELS)
 
 
-def test_only_absent_data_can_be_confirmed_by_a_person():
-    absent = build_assurance([goal(STEP["cited"])], [("p", READING["unconfirmed"])])
-    assert with_confirmation(absent)["level"] == "cited" and not with_confirmation(absent)["pending"]
-    # Confirming an absence settles neither an inference, nor a missing rule, nor a disagreement.
-    both = build_assurance([goal(STEP["inferred"])], [("p", READING["unconfirmed"])])
-    assert {i["level"] for i in both["pending"]} == {"inferred", "unconfirmed"}
-    assert with_confirmation(both)["level"] == "inferred"
-    other = build_assurance([goal(STEP["cited"], "contradicted")], [("p", READING["unconfirmed"])])
-    assert with_confirmation(other)["level"] == "open" and not with_confirmation(other)["contradicted"]
+def test_a_person_confirms_readings_one_by_one_and_nothing_else():
+    both = build_assurance([goal(STEP["cited"])], [("p", READING["unconfirmed"]), ("q", READING["inferred"])])
+    places = {i["claim_id"]: i["position"] for i in both["pending"]}
+    assert with_confirmation(both, [])["level"] == "unconfirmed"
+    assert with_confirmation(both, [places["p"]])["level"] == "inferred"
+    assert with_confirmation(both, list(places.values()))["level"] == "cited"
+    # A formula with no rule, a missing rule or a different result stay as they are.
+    row = {"document_id": "log", "quote": "The tank holds 40 litres.", "reason": "why", "status": "rule_missing"}
+    fixed = build_assurance([goal(STEP["inferred"], "contradicted")], [("p", LITERAL)], unused=[row])
+    after = with_confirmation(fixed, range(len(fixed["items"])))
+    assert after["items"] == fixed["items"] and after["level"] == "open" and not after["contradicted"]
+
+
+def test_every_supporting_item_is_challenged_and_real_objections_lower_the_level():
+    from claimlayer.v4.reasoning_state import challenged_items
+    sources = [{"document": {"document_id": "log", "text": "The tank holds 40 litres. A later entry says 38 litres."}}]
+    calm = dict(status="settled", document_id="", quote="", reason="")
+    doubt = dict(status="other_value", document_id="log", quote="A later entry says 38 litres.", reason="38 litres")
+    assert challenged_items([dict(calm, id="p"), dict(calm, id="g")], ["p", "g"], sources) == []
+    for bad in ([dict(calm, id="p")], [dict(calm, id="p"), dict(calm, id="p"), dict(calm, id="g")],
+                [dict(doubt, id="p", quote="not there"), dict(calm, id="g")], [dict(doubt, id="p", reason=" "), dict(calm, id="g")]):
+        with pytest.raises(ValueError):
+            challenged_items(bad, ["p", "g"], sources)
+    rows = challenged_items([dict(doubt, id="p"), dict(calm, id="g")], ["p", "g"], sources)
+    result = build_assurance([goal(STEP["cited"])], [("p", LITERAL)], challenged=rows)
+    assert (result["level"], result["decided_by"][0]["reason"], result["decided_by"][0]["value"]) == ("inferred", "other_value", "40")
+    for status in ("rule_missing", "incomplete"):
+        result = build_assurance([goal(STEP["cited"])], [("p", LITERAL)], challenged=[dict(doubt, id="g", status=status)])
+        assert (result["level"], result["decided_by"][0]["reason"]) == ("open", status)
+    # A fact that supports nothing cannot lower the result because of another value.
+    assert build_assurance([goal(STEP["cited"])], [("p", LITERAL)], challenged=[dict(doubt, id="z")])["level"] == "cited"
 
 
 def test_a_missing_rule_leaves_the_result_open_and_an_unused_fact_is_only_shown():
@@ -96,24 +118,28 @@ def test_a_missing_rule_leaves_the_result_open_and_an_unused_fact_is_only_shown(
     assert shown["level"] == "cited" and shown["unused"][0]["quote"] == row["quote"]
 
 
-def test_the_owner_of_a_value_is_read_by_the_model_unless_its_own_sentence_names_another():
+def test_the_owner_of_a_value_is_checked_against_the_names_the_model_declares():
     from claimlayer.semantic.models import SourceDocument
     from claimlayer.v4.premise_grounding import verify_premise_grounding
     from claimlayer.v4.vocabulary import PHYSICAL_UNITS
 
-    def ground(text, quote, entity, value):
-        docs = {"n": SourceDocument(document_id="n", text=text)}
-        return verify_premise_grounding({"claim_id": "p", "kind": "literal", "document_id": "n", "quote": quote,
-                                         "entity": entity, "value": value, "unit": "kg"}, docs,
-                                        unit_registry=PHYSICAL_UNITS)
+    def ground(text, quote, entity, value, subjects):
+        raw = {"claim_id": "p", "kind": "literal", "document_id": "n", "quote": quote, "entity": entity,
+               "value": value, "unit": "kg", "subjects": subjects}
+        return verify_premise_grounding(raw, {"n": SourceDocument(document_id="n", text=text)}, unit_registry=PHYSICAL_UNITS)
 
-    text = "Ana Ruiz lifts weights. The bar is 82 kg. Her coach is Leo Mora. Then Leo Mora lifts 90 kg."
-    hers = ground(text, "The bar is 82 kg.", "Ana Ruiz", 82)
-    assert hers.grounded and "owner_declared_by_model" in hers.checks_passed
-    item = reading_item("p", {**LITERAL, "checks_passed": hers.checks_passed})
-    assert (item["level"], item["reason"]) == ("cited", "owner_read_by_model")
-    # The sentence itself names another person.
-    assert not ground(text, "Then Leo Mora lifts 90 kg.", "Ana Ruiz", 90).grounded
-    # One capitalized opening word may be a name. Gate cannot tell, so the result is never presented as settled.
-    swapped = ground("Alice weighs 50 kg. Bob weighs 70 kg.", "Alice weighs 50 kg.", "Bob", 50)
-    assert reading_item("p", {**LITERAL, "checks_passed": swapped.checks_passed})["level"] == "inferred"
+    def level(result):
+        item = reading_item("p", {**LITERAL, "checks_passed": result.checks_passed})
+        return item["level"], item["reason"]
+
+    text = "Ana Ruiz lifts weights. The bar is 82 kg. Her coach is Leo Mora. The other bar is 90 kg."
+    people = ["Ana Ruiz", "Leo Mora"]
+    assert level(ground(text, "The bar is 82 kg.", "Ana Ruiz", 82, people)) == ("cited", "owner_read_by_model")
+    # Another declared name was written last, or nobody declared the names: never presented as settled.
+    assert level(ground(text, "The other bar is 90 kg.", "Ana Ruiz", 90, people)) == ("inferred", "owner_unclear")
+    assert level(ground(text, "The bar is 82 kg.", "Ana Ruiz", 82, None)) == ("inferred", "owner_unclear")
+    # The sentence itself names another declared person. Case, accents and language are irrelevant.
+    assert not ground("alice pesa 50 kg. bob pesa 70 kg.", "alice pesa 50 kg.", "bob", 50, ["alice", "bob"]).grounded
+    # A capitalized word is never taken for a name.
+    assert ground("The patient fell. Weight, SCr and Caucasian Male BP: 50 kg.", "Weight, SCr and Caucasian Male BP: 50 kg.",
+                  "The patient", 50, ["The patient"]).grounded

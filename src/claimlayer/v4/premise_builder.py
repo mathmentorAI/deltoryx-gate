@@ -91,6 +91,10 @@ def _shared_unit_reference(span, quote, value, unit, registry):
 
 
 
+# The number is in the source, but not whose it is or which moment it belongs to.
+UNCLEAR = frozenset({'owner_unclear', 'event_unclear'})
+
+
 def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], registry: Any) -> dict[str,Any]:
     """Pure source checks. Values interpreted by the model remain explicitly unverified."""
     pid=str(raw.get('claim_id') or '')
@@ -181,6 +185,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
             isinstance(value, (int, float, Decimal))
             and gr.grounded
             and 'unit_explicit' in gr.checks_passed
+            and not UNCLEAR & set(gr.checks_passed)
             and premise_fidelity(gr.normalized_value) == 'literal'
         ):
             value,unit=gr.normalized_value,gr.normalized_unit
@@ -222,7 +227,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
                   revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=ev_dict,
                   checks_passed=list(dict.fromkeys(checks)),value_fixed_by_source=fixed,
                   semantic_origin='source_procedure' if kind in ('quote','diff_presence') else 'model',
-                  grade='A' if fixed and origin not in ('inferred','shared') else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
+                  grade='A' if fixed and origin not in ('inferred','shared') and not UNCLEAR & set(checks) else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
                   event=raw.get('event',''),direction=raw.get('direction'),anchor_reference=raw.get('anchor_reference'))
     if reclassified_by_gate is not None:
         result['model_declared_kind'] = kind

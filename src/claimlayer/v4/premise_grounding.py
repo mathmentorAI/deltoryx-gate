@@ -729,52 +729,18 @@ class PremiseGroundingResult:
         }
 
 
-_ENTITY_SKIP_CAPS = _FUNCTION_STOPWORDS | frozenset({
-    "usd", "eur", "gbp", "cad", "mg", "kg", "cm", "mm", "ml", "dl", "bp", "bmi",
-    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
-    "lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo",
-    "section", "article", "clause", "item", "table", "note", "notes",
-})
-
-
-def _entity_tag_tokens(text: str) -> set[str]:
-    """Include content words plus single-char designators (e.g. 'Q' in 'Batch Q', 'C' in 'Class C')."""
-    base = set(_content_tokens(text))
-    for m in re.finditer(r"\b([A-Za-z0-9]+)[_\s]+([A-Za-z0-9])\b", _fold_accents(text or "")):
-        tag = m.group(2).casefold()
-        if tag not in _FUNCTION_STOPWORDS:
-            base.add(tag)
-    return base
-
-
-def _named_entity_phrases(
-    clause_text: str,
-    allowed_tokens: set[str],
-    *,
-    allow_initial_single: bool = False,
-) -> list[tuple[str, ...]]:
-    """Extract capitalized entity phrases not in *allowed_tokens* without falsely flagging sentence-case openers."""
-    phrases: list[tuple[str, ...]] = []
-    stripped = (clause_text or "").lstrip(" \t-*•")
-    offset_adjust = len(clause_text or "") - len(stripped)
-    for m in re.finditer(
-        r"\b[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9_-]*(?:\s+[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9_-]*)*\b",
-        clause_text or "",
-    ):
-        words = m.group().split()
-        is_initial_single = (
-            m.start() <= offset_adjust
-            and len(words) == 1
-            and not (len(words[0]) >= 2 and words[0].isupper())
-        )
-        if is_initial_single and not allow_initial_single:
-            continue
-        toks = tuple(_fold_accents(w).casefold() for w in words if _fold_accents(w).casefold() not in _ENTITY_SKIP_CAPS)
-        if not toks:
-            continue
-        if any(t not in allowed_tokens for t in toks):
-            phrases.append(toks)
-    return phrases
+def _mentions(text: str, name: str) -> list[int]:
+    """Positions where a declared name is written, ignoring case and accents."""
+    # Accents fold to one character each, so positions keep pointing at the original text.
+    folded = "".join((_fold_accents(c) or c)[:1] for c in text).casefold()
+    wanted = "".join((_fold_accents(c) or c)[:1] for c in name.strip()).casefold()
+    found, pos = [], folded.find(wanted) if wanted else -1
+    while pos >= 0:
+        before, after = folded[pos - 1:pos], folded[pos + len(wanted):pos + len(wanted) + 1]
+        if not before.isalnum() and not after.isalnum():
+            found.append(pos)
+        pos = folded.find(wanted, pos + 1)
+    return found
 
 
 def _verify_entity_and_event_labels(
@@ -787,63 +753,74 @@ def _verify_entity_and_event_labels(
     val_clauses: Sequence[str],
     checks_passed: list[str],
     defects: list[FidelityFinding],
+    unit_registry: UnitRegistry,
 ) -> None:
+    """Compare the declared owner and event of a value with where the names are written.
+
+    Which people and things the documents talk about is the model's reading, declared in subjects.
+    Gate only compares positions of those names. It never decides that a word is a name.
+    """
     own = set(_content_tokens(doc.document_id))
     for file in diff_files or ():
         own.update(_content_tokens(file))
-    headers = _preceding_block_header_tokens(doc.text, start)
+    local = own | _preceding_block_header_tokens(doc.text, start)
     if ":" in sent_text:
-        headers.update(_all_word_tokens(sent_text.split(":", 1)[0]))
-    local = own | headers
+        local.update(_all_word_tokens(sent_text.split(":", 1)[0]))
+    # The quote may cut its clause short. Whoever the rest of that clause names is named here too.
+    around = [clause for clause in _split_clauses(doc.text) if any(part in clause for part in val_clauses)]
+    val_clauses = [*val_clauses, *(clause for clause in around if clause not in val_clauses)]
+    elsewhere = [clause for clause in _split_clauses(doc.text) if clause not in val_clauses]
     for clause in val_clauses:
         local.update(_all_word_tokens(clause))
-    doc_clauses = _split_clauses(doc.text)
-    other_clauses = [cl for cl in doc_clauses if cl not in val_clauses]
-    for field in ("entity", "event"):
-        label = str(raw_premise.get(field) or (raw_premise.get("subject") if field == "entity" else "") or "").strip()
-        tokens = set(_content_tokens(label))
-        if not tokens:
-            continue
-        tag_tokens = _entity_tag_tokens(label) if field == "entity" else tokens
-        local_match = tokens <= local and (
-            field != "entity"
-            or not (tag_tokens - tokens)
-            or (tag_tokens - tokens) <= local
-            or not _named_entity_phrases(" ".join(val_clauses), tag_tokens | own | headers)
-        )
-        if local_match:
-            checks_passed.append(field + "_source_overlap")
-            continue
-        foreign = field == "entity" and any(
-            (ids := set(_content_tokens(other)) - own) and ids <= tokens and not ids <= local
-            for other in documents if other != doc.document_id
-        )
-        if field == "entity":
-            in_other_any = any(tokens <= set(_all_word_tokens(cl)) for cl in other_clauses)
-            allowed = tag_tokens | own | headers
-            # Whose value it is stays the model's reading. Only another name in the value's own clause disproves it.
-            competing = in_other_any and any(_named_entity_phrases(vc, allowed) for vc in val_clauses)
-            if in_other_any and not competing:
-                # A single capitalized word that opens the clause may be a name or an ordinary word.
-                # It is ordinary if the document also writes it in lower case. Otherwise the owner is unclear.
-                openers = {w for vc in val_clauses for phrase in
-                           _named_entity_phrases(vc, allowed, allow_initial_single=True) for w in phrase}
-                unclear = label[:1].isupper() and any(
-                    not re.search(rf"\b{re.escape(w)}\b", _fold_accents(doc.text)) for w in openers)
-                checks_passed.append("owner_unclear" if unclear else "owner_declared_by_model")
+
+    def next_to_similar_value(tokens: set[str]) -> bool:
+        """The label is written in another clause, with another value of the same kind."""
+        def kinds(clause: str) -> set[str]:
+            return {row[1] for row in _quantity_spans(clause, unit_registry)}
+        here = {kind for clause in val_clauses for kind in kinds(clause)}
+        return bool(here) and any(tokens <= set(_all_word_tokens(clause)) and here & kinds(clause)
+                                  for clause in elsewhere)
+
+    def mismatch(field: str, label: str) -> None:
+        defects.append(FidelityFinding(
+            code="ENTITY_VALUE_CLAUSE_MISMATCH" if field == "entity" else "EVENT_VALUE_CLAUSE_MISMATCH",
+            message=f"{field} {label!r} identifies a competing source or quantity clause.",
+            field=field, detail={field: label, "matched_clauses": list(val_clauses)},
+        ))
+
+    label = str(raw_premise.get("entity") or raw_premise.get("subject") or "").strip()
+    tokens = set(_all_word_tokens(label))
+    if set(_content_tokens(label)):
+        declared = raw_premise.get("subjects")
+        others = [name for name in declared or () if isinstance(name, str) and name.strip()
+                  and not set(_all_word_tokens(name)) <= tokens]
+        named_here = [name for name in others if any(_mentions(clause, name) for clause in val_clauses)]
+        foreign = any((ids := set(_content_tokens(other)) - own) and ids <= tokens and not ids <= local
+                      for other in documents if other != doc.document_id)
+        if tokens <= local:
+            checks_passed.append("entity_source_overlap")
+        elif foreign or named_here:
+            mismatch("entity", label)
         else:
-            competing = any(
-                tokens <= set(_all_word_tokens(cl))
-                for cl in other_clauses if any(ch.isdigit() for ch in cl)
-            )
-        if foreign or competing:
-            defects.append(FidelityFinding(
-                code="ENTITY_VALUE_CLAUSE_MISMATCH" if field == "entity" else "EVENT_VALUE_CLAUSE_MISMATCH",
-                message=f"{field} {label!r} identifies a competing source or quantity clause.",
-                field=field, detail={field: label, "matched_clauses": val_clauses},
-            ))
-        else:
-            checks_passed.append(field + "_interpreted")
+            checks_passed.append("entity_interpreted")
+            first = min((p for clause in val_clauses for p in [doc.text.find(clause)] if p >= 0), default=start)
+            last = {name: max((p for p in _mentions(doc.text, name) if p < first), default=-1) for name in [label, *others]}
+            nearest = max(last, key=last.get)
+            # Another declared name is the last one written before the value.
+            unclear = last[nearest] >= 0 and nearest != label
+            checks_passed.append("owner_unclear" if unclear else "owner_declared_by_model")
+            if declared is None:
+                checks_passed.append("subjects_undeclared")
+
+    label = str(raw_premise.get("event") or "").strip()
+    tokens = set(_content_tokens(label))
+    if tokens:
+        if tokens <= local:
+            checks_passed.append("event_source_overlap")
+            return
+        checks_passed.append("event_interpreted")
+        if next_to_similar_value(tokens):
+            checks_passed.append("event_unclear")
 
 
 def verify_premise_grounding(
@@ -1072,7 +1049,8 @@ def verify_premise_grounding(
     # Labels belong to the planner. Reject positive evidence of a swap,
     # never require its internal role names to occur in the source.
     _verify_entity_and_event_labels(
-        raw_premise, doc, documents, diff_files, start, sent_text, val_clauses, checks_passed, defects
+        raw_premise, doc, documents, diff_files, start, sent_text, val_clauses, checks_passed, defects,
+        unit_registry,
     )
 
     explicit_anchor = None

@@ -148,8 +148,12 @@ class Confirmation(unittest.TestCase):
     def setUp(self):
         absent = {"link": "reading", "level": "unconfirmed", "reason": "not_mentioned", "concept": "saturday delivery"}
         cited = {"link": "rule", "level": "cited", "reason": "formula_from_cited_rule"}
-        assurance = {"level": "unconfirmed", "decided_by": [absent], "pending": [absent], "contradicted": False,
-                     "items": [cited, absent], "unused": [], "not_examined": ["completeness"]}
+        guess = {"link": "reading", "level": "inferred", "reason": "inferred", "concept": "elevated risk", "quote": "x"}
+        gap = {"link": "completeness", "level": "open", "reason": "rule_missing", "quote": "y", "note": "z"}
+        self.items = [cited, absent, guess]
+        assurance = {"level": "unconfirmed", "decided_by": [absent], "pending": [absent, guess], "contradicted": False,
+                     "items": self.items, "unused": [], "not_examined": ["completeness"]}
+        self.gap = gap
         tools = self.tools = {}
 
         class Server:
@@ -178,30 +182,44 @@ class Confirmation(unittest.TestCase):
             capabilities=SimpleNamespace(sampling=None, extensions=None))))
         self.session = json.loads(tools["deltoryx_verify"]("q", "c", "number", ctx, sources={"d": "s"}))["session"]
 
-    def test_the_model_never_sees_the_code_and_cannot_confirm_without_it(self):
+    def test_each_item_needs_its_own_code_and_the_model_never_sees_one(self):
         shown = self.tools["deltoryx_report"](self.session, "es")
-        code, run = shown.meta["deltoryx/confirmation"], shown.structuredContent["run"]
+        codes, run = shown.meta["deltoryx/confirmation"], shown.structuredContent["run"]
         self.assertEqual(shown.structuredContent["resolution"], "unconfirmed")
-        self.assertNotIn(code, shown.content[0].text)
-        self.assertNotIn(code, json.dumps(shown.structuredContent))
+        self.assertEqual(len(codes), 2)
+        for code in codes.values():
+            self.assertNotIn(code, shown.content[0].text)
+            self.assertNotIn(code, json.dumps(shown.structuredContent))
         with self.assertRaises(ValueError):
-            self.tools["deltoryx_confirm"](run, "0" * 16)
-        done = self.tools["deltoryx_confirm"](run, code)
+            self.tools["deltoryx_confirm"](run, ["0" * 8])
+        absent, guess = sorted(codes, key=int)
+        first = self.tools["deltoryx_confirm"](run, [codes[absent]])
+        self.assertEqual(first.structuredContent["resolution"], "inferred")
+        self.assertEqual(list(first.meta["deltoryx/confirmation"]), [guess])
+        done = self.tools["deltoryx_confirm"](run, [first.meta["deltoryx/confirmation"][guess]])
         self.assertEqual(done.structuredContent["resolution"], "cited")
-        self.assertEqual([i["concept"] for i in done.structuredContent["confirmed_by_person"]], ["saturday delivery"])
+        self.assertEqual([i["concept"] for i in done.structuredContent["confirmed_by_person"]],
+                         ["saturday delivery", "elevated risk"])
         self.assertIsNone(done.meta)
         saved = json.loads((self.batch.last.path / "confirmation.json").read_text())
-        self.assertEqual((saved["run"], saved["resolution"]), (run, "cited"))
-        # A new report of the same run starts from the Gate result, not from the confirmation.
-        self.assertEqual(self.tools["deltoryx_report"](self.session, "es").structuredContent["resolution"], "unconfirmed")
+        self.assertEqual((saved["run"], saved["resolution"], len(saved["items"])), (run, "cited", 2))
 
-    def test_guessing_the_code_is_blocked(self):
+    def test_a_missing_rule_cannot_be_confirmed_away(self):
+        self.items.append(self.gap)
+        shown = self.tools["deltoryx_report"](self.session, "es")
+        codes = shown.meta["deltoryx/confirmation"]
+        self.assertEqual(len(codes), 2)
+        done = self.tools["deltoryx_confirm"](shown.structuredContent["run"], list(codes.values()))
+        self.assertEqual(done.structuredContent["resolution"], "open")
+        self.assertEqual([i["reason"] for i in done.structuredContent["assurance"]["pending"]], ["rule_missing"])
+
+    def test_guessing_a_code_is_blocked(self):
         shown = self.tools["deltoryx_report"](self.session, "es")
         for _ in range(3):
             with self.assertRaises(ValueError):
-                self.tools["deltoryx_confirm"](shown.structuredContent["run"], "bad")
+                self.tools["deltoryx_confirm"](shown.structuredContent["run"], ["bad"])
         with self.assertRaises(ValueError):
-            self.tools["deltoryx_confirm"](shown.structuredContent["run"], shown.meta["deltoryx/confirmation"])
+            self.tools["deltoryx_confirm"](shown.structuredContent["run"], list(shown.meta["deltoryx/confirmation"].values()))
 
 
 class Card(unittest.TestCase):

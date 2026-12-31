@@ -15,7 +15,7 @@ from mcp.server.fastmcp import Context
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 HERE = Path(__file__).parent
-URI = "ui://deltoryx/audit-v7.html"
+URI = "ui://deltoryx/audit-v8.html"
 LIMIT = 64000
 MAX_SOURCE_FILE_BYTES = 64000
 MAX_CONCURRENT_SESSIONS = 32
@@ -163,8 +163,8 @@ FINAL = ("This is the final Gate result. End your turn with the card or ONE brie
          "Grades describe dependencies, never probabilities. "
          "assurance.level states what can be claimed about the whole chain. demonstrated: say Gate demonstrated it "
          "with these sources. cited: say it is consistent with the cited sources and that the reading and formula are "
-         "the model's. inferred: say it depends on the model's inferences. unconfirmed: say it holds only if the user "
-         "confirms that the listed data are really absent from the documents, and never confirm it for the user. "
+         "the model's. inferred: say it depends on the model's inferences. unconfirmed: say it holds only if the "
+         "listed data are really absent from the documents. The user can confirm items on the card. Never confirm for the user. "
          "open: say it is not settled. Name every item in assurance.pending. Below demonstrated, never call the answer supported, "
          "confirmed, correct or refuted. Never imply that anything in assurance.not_examined was checked. "
          " A refuted abstention does not prove a score. If the user later asks "
@@ -262,24 +262,24 @@ def report(batch):
                                         "conditioned_on_assumptions")})
 
 
-CONFIRMATION = {"es": "Has confirmado que esto no consta en los documentos: ",
-                "en": "You confirmed that the documents do not state this: "}
+def open_to_confirmation(data):
+    """Positions of the items that a person can still settle in this report."""
+    from claimlayer.v4.assurance import confirmable
+    return [n for n, item in enumerate((data.get("assurance") or {}).get("items", [])) if confirmable(item)]
 
 
-def unconfirmed(data):
-    return [i for i in (data.get("assurance") or {}).get("pending", []) if i["level"] == "unconfirmed"]
-
-
-def confirmed_report(data):
-    """The same Gate result once a person has confirmed the absent data. Nothing is recalculated."""
+def confirmed_report(data, positions):
+    """The same Gate result with the items a person has confirmed. Nothing is recalculated."""
     from claimlayer.v4.assurance import with_confirmation
     from claimlayer.v4.decision_policy import format_assurance
-    items = unconfirmed(data)
-    assurance = with_confirmation(data["assurance"])
-    names = "; ".join(str(i.get("concept") or i.get("claim_id")) for i in items)
-    return dict(data, assurance=assurance, confirmed_by_person=items,
+    items = [data["assurance"]["items"][n] for n in positions]
+    done = [*data.get("confirmed_by_person", []), *items]
+    assurance = with_confirmation(data["assurance"], positions)
+    names = "; ".join(str(i.get("concept") or i.get("note") or i.get("claim_id")) for i in done)
+    lead = "Has confirmado: " if data["language"] == "es" else "You confirmed: "
+    return dict(data, assurance=assurance, confirmed_by_person=done,
                 resolution="refuted" if assurance["contradicted"] else assurance["level"],
-                human_summary=format_assurance(assurance) + " " + CONFIRMATION[data["language"]] + names + ".")
+                human_summary=format_assurance(assurance) + " " + lead + names + ".")
 
 
 def register(server, Batch, *, sources_dir: Path | None = None):
@@ -416,7 +416,7 @@ def register(server, Batch, *, sources_dir: Path | None = None):
         logo = base64.b64encode((HERE/"logo.png").read_bytes()).decode()
         return (HERE/"card.html").read_text().replace("LOGO_DATA", logo)
 
-    def present(data, code=None):
+    def present(data, codes=None):
         summary = {k:v for k,v in data.items() if k not in ("inputs","goals")}
         summary["comparisons"] = [dict(comparison=g["formal_comparison"], grade=g["grade"],
                                        precision=g["precision"], issues=g["issues"],
@@ -427,17 +427,27 @@ def register(server, Batch, *, sources_dir: Path | None = None):
                 item["result"] = {k:conclusion.get(k) for k in ("predicate","value","unit")}
             item["assumptions"] = goal["assumptions"]
         summary["final_response"] = FINAL
-        # The code reaches the card only. The model learns it when the user presses the button.
-        extra = {"_meta": {"deltoryx/confirmation": code}} if code else {}
+        # One code per item, for the card only. The model learns a code when the user ticks that item and sends it.
+        extra = {"_meta": {"deltoryx/confirmation": {str(n): c for n, c in codes.items()}}} if codes else {}
         return CallToolResult(content=[TextContent(type="text",text=json.dumps(summary,ensure_ascii=False))],
                               structuredContent=data, **extra)
 
+    def offer(run, data, path):
+        """Keep the report and one secret per item that is still open to confirmation. Call with the lock held."""
+        known = reports.get(run)
+        codes = {n: (known or {}).get("codes", {}).get(n) or secrets.token_hex(4) for n in open_to_confirmation(data)}
+        while run not in reports and len(reports) >= 24:
+            reports.pop(next(iter(reports)))
+        reports[run] = dict(codes=codes, data=data, path=path, tries=(known or {}).get("tries", 0),
+                            until=time.monotonic()+3600)
+        return codes
+
     @server.tool(meta={"ui":{"resourceUri":URI},"ui/resourceUri":URI},
                  annotations=ToolAnnotations(readOnlyHint=False,destructiveHint=False,openWorldHint=False))
-    def deltoryx_confirm(run: str, code: str) -> CallToolResult:
-        """Only when the user's own message confirms that data are absent from the documents and contains
-        the code from the Deltoryx card. Copy the full run ID and that code. Never ask for the code, guess it
-        or confirm on the user's behalf. End with the card."""
+    def deltoryx_confirm(run: str, codes: list[str]) -> CallToolResult:
+        """Only when the user's own message confirms items of a Deltoryx report and contains the codes from
+        its card. Copy the full run ID and exactly those codes. Never ask for a code, guess one or confirm on
+        the user's behalf. End with the card."""
         with lock:
             now = time.monotonic()
             for key in [k for k, v in reports.items() if v["until"] < now]:
@@ -445,15 +455,18 @@ def register(server, Batch, *, sources_dir: Path | None = None):
             item = reports.get(run)
             if item is None or item["tries"] >= 3:
                 raise ValueError("Unknown or expired report. Verify again.")
-            if not secrets.compare_digest(item["code"].encode(), code.encode()):
+            positions = [n for n, c in item["codes"].items() if any(
+                secrets.compare_digest(c.encode(), given.encode()) for given in codes)]
+            if not codes or len(positions) != len(set(codes)):
                 item["tries"] += 1
                 raise ValueError("Wrong confirmation code. Only the user can confirm, with the button on the card.")
-        data = confirmed_report(item["data"])
-        if item["path"] is not None:
-            record = dict(run=run, confirmed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                          items=data["confirmed_by_person"], resolution=data["resolution"])
-            (item["path"] / "confirmation.json").write_text(json.dumps(record, ensure_ascii=False, indent=2))
-        return present(data)
+            data = confirmed_report(item["data"], positions)
+            left = offer(run, data, item["path"])
+            if item["path"] is not None:
+                record = dict(run=run, confirmed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                              items=data["confirmed_by_person"], resolution=data["resolution"])
+                (item["path"] / "confirmation.json").write_text(json.dumps(record, ensure_ascii=False, indent=2))
+        return present(data, left)
 
     @server.tool(meta={"ui":{"resourceUri":URI},"ui/resourceUri":URI},
                  annotations=ToolAnnotations(readOnlyHint=True,openWorldHint=False))
@@ -468,13 +481,8 @@ def register(server, Batch, *, sources_dir: Path | None = None):
             with lock:
                 history.remember(batch.run_id, batch.record["inputs"], batch.record.get("source_provenance"))
                 session_cache.pop(batch.token, None)
-        code = None
-        if data["state"] == "complete" and unconfirmed(data):
+        codes = None
+        if data["state"] == "complete":
             with lock:
-                known = reports.get(batch.run_id) or dict(code=secrets.token_hex(8), tries=0)
-                code = known["code"]
-                while len(reports) >= 24:
-                    reports.pop(next(iter(reports)))
-                reports[batch.run_id] = dict(code=code, data=data, path=getattr(batch, "path", None), tries=known["tries"],
-                                             until=time.monotonic()+3600)
-        return present(data, code)
+                codes = offer(batch.run_id, data, getattr(batch, "path", None))
+        return present(data, codes)

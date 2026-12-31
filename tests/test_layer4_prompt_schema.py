@@ -17,7 +17,7 @@ def schema():
 
 def test_schema_is_json_with_named_facts_and_nested_steps():
     document = schema()
-    assert list(document) == ['facts', 'goals']
+    assert list(document) == ['facts', 'goals', 'subjects']
     assert all('name' in fact for fact in document['facts'])
     assert all('steps' in goal for goal in document['goals'])
     assert all(key not in json.dumps(document) for key in ('claim_id','goal_id','step_id','conclusion_id'))

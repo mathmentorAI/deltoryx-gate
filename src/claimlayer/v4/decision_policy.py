@@ -387,12 +387,17 @@ def format_assurance(assurance: Mapping[str, Any]) -> str:
                 text += " (la fuente no lo menciona)"
             elif item["reason"] == "owner_unclear":
                 text += f" (el modelo lo atribuye a {item['entity']}; la frase no lo dice)"
+            elif item["reason"] == "other_value":
+                text += f" (la fuente también dice «{item['quote']}»: {item['note']})"
+            elif item["reason"] == "event_unclear":
+                text += f" (el modelo lo sitúa en «{item['event']}»; la frase no lo dice)"
             elif item["reason"] == "unit_inferred":
                 text += " (la unidad la ha deducido el modelo)"
             elif item.get("note"):
                 text += f" ({item['note']})"
-        elif item["reason"] == "rule_missing":
-            text = f"falta una regla para «{item['quote']}»: {item['note']}"
+        elif item["reason"] in ("rule_missing", "incomplete"):
+            what = "falta una regla" if item["reason"] == "rule_missing" else "falta completar un dato"
+            text = f"{what} para «{item['quote']}»: {item['note']}"
         else:
             text = item.get("note") or f"{item.get('operation')} (fórmula sin regla citada)"
         items.append(text.rstrip("."))
@@ -628,7 +633,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         escalation_category = 'unmentioned_assumptions'
         reasons.append('UNMENTIONED_ASSUMPTIONS_REQUIRE_REVIEW')
     is_question = bool(state and state['response_kind'] == 'question')
-    assurance = (build_assurance(goals, _supporting_leaf_records(vp), unused=vp.get('unused') or (),
+    assurance = (build_assurance(goals, _supporting_leaf_records(vp), challenged=vp.get('challenged') or (), unused=vp.get('unused') or (),
                                  is_question=is_question)
                  if disposition in ('INFORM', 'PASS') and vp['derivation_status'] == 'valid' else None)
     semantic_review_val = vp.get('semantic_review', 'not_assessed')

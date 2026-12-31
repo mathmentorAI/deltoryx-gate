@@ -465,6 +465,7 @@ def test_layer3_inline_key_value_comma_and_same_line_header_grounding() -> None:
             "kind": "literal",
             "quote": "Alice earns $100, Bob earns $200.",
             "entity": "Bob",
+            "subjects": ["Alice", "Bob"],
             "event": "Alice earns",
             "value": 200,
             "unit": "USD",
@@ -472,8 +473,9 @@ def test_layer3_inline_key_value_comma_and_same_line_header_grounding() -> None:
         docs,
         unit_registry=PHYSICAL_UNITS,
     )
-    assert res_neg.grounded is False
-    assert "EVENT_VALUE_CLAUSE_MISMATCH" in [f.code for f in res_neg.defects]
+    # The event is written next to the other salary. The reading is admitted and never presented as settled.
+    assert res_neg.grounded is True
+    assert "event_unclear" in res_neg.checks_passed
 
 
 def test_adapter_retries_on_transient_connection_reset_error(monkeypatch) -> None:
@@ -864,6 +866,7 @@ def test_layer3_entity_block_header_and_shorthand_ast_normalization() -> None:
             "kind": "literal",
             "quote": "- Male IBW (kg) = 50 kg + 2.3 kg * ((height - 60 in) / 1 in)",
             "entity": "Other Formula",
+            "subjects": ["Male IBW", "Other Formula"],
             "event": "Male IBW",
             "value": 50,
             "unit": "kg",

@@ -75,7 +75,7 @@ def presence_signature(record):
                 revision=record['revision_mode'], conditions=record['conditions'], scope=record['scope'])
 
 
-REVIEW_MODE = 'source_rule_review_v18'
+REVIEW_MODE = 'source_rule_review_v19'
 REVIEW_KINDS = ['source_mapping', 'rule_mapping', 'missing_selector', 'unit_mapping', 'scope']
 REVIEW_FIELDS = ['kind', 'field', 'document_id', 'quote', 'description']
 
@@ -121,6 +121,9 @@ def review_payload(context, task, premises, plan):
         candidates = [p for p,_,_ in pairs(context['continuity'],premises['admitted'])]
         if candidates:
             extra['selector_pairs'] = candidates
+    if 'objective' in extra:
+        # Observations and results are challenged one by one. A quoted rule has no value of its own.
+        extra['account_ids'] = [*(f['claim_id'] for f in facts if f.get('kind') != 'quote'), *(g['goal_id'] for g in goals)]
     if 'objective' in extra and plan.get('repair_checks'):
         extra['prior_obligations'].extend(plan['repair_checks'])
     return dict(**extra, sources=context['sources'], questions=goals, facts=facts,

@@ -96,7 +96,8 @@ def test_negative_cases_stay_grade_e_or_rejected():
     # 5. Quote with multiple competing entities/numbers (mismatched entity) stays Grade E
     q_multi = "Reactor Alpha mass was 70 kg and Reactor Beta mass was 85 kg."
     r_multi = bind_premise(
-        _raw("interpreted", 70, "kg", q_multi, entity="Reactor Beta", predicate="mass"),
+        {**_raw("interpreted", 70, "kg", q_multi, entity="Reactor Beta", predicate="mass"),
+         "subjects": ["Reactor Alpha", "Reactor Beta"]},
         _docs(q_multi),
         PHYSICAL_UNITS,
     )

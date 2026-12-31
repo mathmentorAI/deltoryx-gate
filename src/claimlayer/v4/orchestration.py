@@ -16,7 +16,7 @@ from .structural import normalize_named
 from .equivalence import certify
 from .continuity import bind_objective, progress, EXTRA_FIELDS
 from .selector_alignment import reviewed_readings
-from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, unused_evidence, partition_assumed_inputs,
+from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, challenged_items, unused_evidence, partition_assumed_inputs,
                               repair_requirements, extend_registry, public_registry)
 from .obligations import selector_findings, review_findings, REVIEW_MODE, review_payload
 from .task_interpretation import capture_task
@@ -434,6 +434,8 @@ class ClaimVerifier:
                                     remaining_unmet, assumed_list = partition_assumed_inputs(validated_unmet, trial)
                                     trial['unmet_inputs']=remaining_unmet
                                     trial['assumed_inputs']=assumed_list
+                                    trial['challenged']=challenged_items(
+                                        proposal['account'],review_input['account_ids'],bundle.payload['sources'])
                                     trial['unused']=unused_evidence(proposal['unused'],bundle.payload['sources'])
                                     certify(trial,plan.payload,profile.effective_unit_registry())
                                     trial['repair_checks']=list(pending)
@@ -451,7 +453,7 @@ class ClaimVerifier:
                         event.setdefault('rejected_reviews',[]).append(event['review'])
                     if findings is None:
                         issues.append(problem(review.error_kind or 'INVALID_SEMANTIC_REVIEW',
-                            review.error_message or 'Malformed review findings',
+                            review.error_message or event['review'].get('validation_error') or 'Malformed review findings',
                             stage='infrastructure' if infrastructure else 'planning',detected_by='semantic_review',
                             repair_owner='infrastructure' if infrastructure else 'planning',
                             required_change='Return a complete proposal for a fresh review.'))

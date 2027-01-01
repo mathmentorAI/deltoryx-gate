@@ -117,6 +117,32 @@ def _collect_expr_ops(expr: Any) -> tuple[str, ...]:
     return tuple(sorted(ops))
 
 
+def _expression_numbers(node: Any) -> list[Any]:
+    """Every number written in a proposed expression."""
+    if isinstance(node, Mapping):
+        return ([node['const']] if 'const' in node else []) + [n for v in node.values() for n in _expression_numbers(v)]
+    if isinstance(node, (list, tuple)):
+        return [n for v in node for n in _expression_numbers(v)]
+    return []
+
+
+def _undone_scale(row, records, operations):
+    """The declared scale of a datum that the derivation removes again, when the answer states no scale.
+
+    The result then depends on a multiplier that a reader of the answer cannot see. Gate compares two declarations of
+    the model, the scale of the datum and the numbers in its own formula. It reads no words.
+    """
+    if row['target'].get('scale') or row['derivation_status'] != 'valid':
+        return None
+    leaves = [records[pid] for pid in (row.get('proof') or {}).get('operand_leaves') or () if pid in records]
+    numbers = [r['value'] for r in leaves if not r.get('scale')]
+    for step in row['verified_steps']:
+        numbers += _expression_numbers(getattr(operations.get(step['operation']), 'expression', None))
+    numbers = {rational(n) for n in numbers if isinstance(n, (int, float)) and not isinstance(n, bool)}
+    return next((r['scale'] for r in leaves if r.get('scale')
+                 and {rational(r['scale']['factor']), 1/rational(r['scale']['factor'])} & numbers), None)
+
+
 def _signature(node, predicate):
     return (node.subject, predicate, canonical(node.scope), canonical(node.conditions))
 
@@ -228,6 +254,9 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
         results.append(row)
     for row in results:
         row['proof_verdict'] = proof_verdict(row)
+        undone = _undone_scale(row, records, opmap)
+        if undone:
+            row['undone_scale'] = undone
         if row['target']['predicate'].startswith('present:') and row['derivation_status']!='valid':
             row['availability'] = dict(status='unresolved' if row['proof_verdict']=='undetermined' else 'unverified',
                                        requested_unit=row['target'].get('requested_unit'))

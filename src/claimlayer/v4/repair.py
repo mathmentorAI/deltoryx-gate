@@ -8,7 +8,8 @@ from .intermediate import index, sequence
 
 ANCHOR = ('quote', 'line_start', 'line_end')
 SIGNATURE = ('subject', 'predicate', 'value', 'unit', 'original_quote', 'scope',
-             'conditions', 'polarity', 'revision', 'kind', 'requested_unit', 'concept', 'event')
+             'conditions', 'polarity', 'revision', 'kind', 'requested_unit', 'concept', 'event',
+             'scale_factor', 'scale_quote')
 
 
 def reject(message):
@@ -40,7 +41,7 @@ def retain_fact(old, new, restored):
         if all(new.get(k) in (None, old.get(k)) for k in ANCHOR):
             inherit(old, new, ANCHOR, name, restored)
     if old.get('unit') == new.get('unit') and all(old.get(k)==new.get(k) for k in ANCHOR):
-        inherit(old, new, ('shared_unit_span',), name, restored)
+        inherit(old, new, ('shared_unit_span', 'scale_factor', 'scale_quote'), name, restored)
 
 
 def obligations(goal):
@@ -156,6 +157,10 @@ def validation_state(event):
     for goal in captured:
         row = rows.get(goal['goal_id'], {})
         signature = {k:deepcopy(goal[k]) for k in SIGNATURE if k in goal}
+        if (goal.get('scale') or {}).get('factor'):
+            # The model declares the number as written. Show it the goal in that form.
+            signature.update(value=goal['scale']['written'], scale_factor=goal['scale']['factor'],
+                             scale_quote=goal['scale']['quote'])
         # A registered unit alone does not establish that the claim uses it.
         if signature.get('unit') and (
                 any('goal_unit' in i for i in row.get('issues', []))
@@ -173,7 +178,7 @@ def validation_state(event):
             continue
         if rec['kind'] not in ('literal', 'quote') or rec['unit_provenance'] not in ('none', 'explicit'):
             continue
-        if item.get('measurement_group') or item.get('shared_unit_span'):
+        if item.get('measurement_group') or item.get('shared_unit_span') or item.get('scale_factor'):
             continue
         if rec['kind']=='quote' and (item.get('unit') or item.get('value') not in (None, rec['value'])):
             continue

@@ -8,6 +8,7 @@ from ..semantic.models import EvidenceRef, SourceDocument
 from .contracts import ContextBundle, TaskSpec, PremiseSet, ContractError, problem
 from .context import documents
 from .diff_evidence import parse_unified_diff, verify_diff_presence, diff_premise_metadata, find_revision_pair
+from .precision import declared_scale, display, enclosures, is_written, rational
 from .premise_grounding import verify_premise_grounding, _quantity_spans
 from .reconstruction import premise_fidelity
 from .semantic_identity import property_identity
@@ -24,6 +25,11 @@ class PremiseBindingError(ValueError):
 # reason and made repairs repeat the same defect in the 23-nov run.
 REPAIR_GUIDANCE={
     'INVALID_SHARED_UNIT_SPAN':'Use null unless the cited text contains the exact pair and trailing unit. Only the earlier value can share the trailing unit.',
+    'INCOMPLETE_SCALE':'Declare scale_factor and scale_quote together, or leave both null.',
+    'INVALID_SCALE_FACTOR':'scale_factor is the power of ten that multiplies the number as written, for example 1000 for a table in thousands. Use null when the number has no scale.',
+    'SCALE_QUOTE_NOT_FOUND':'scale_quote must be an exact substring of the same document, the words that state the scale.',
+    'SCALE_ALREADY_APPLIED':'With a scale, value is the number exactly as written in the cited text. Gate multiplies it.',
+    'SCALE_NEEDS_LITERAL':'A scale applies only to a literal number written in the source.',
     'DIRECTION_SIGN_MISMATCH':'Offsets toward the past (before, earlier, ago, antes, hace) must be NEGATIVE numbers with direction="before"; toward the future POSITIVE with direction="after".',
     'EVENT_VALUE_MISMATCH':'Check the referenced event against the competing source clause.',
     'ENTITY_VALUE_CLAUSE_MISMATCH':'Check which entity owns this value in the cited source.',
@@ -93,6 +99,12 @@ def _shared_unit_reference(span, quote, value, unit, registry):
 
 # The number is in the source, but not whose it is or which moment it belongs to.
 UNCLEAR = frozenset({'owner_unclear', 'event_unclear'})
+# The number stands between parentheses, which can mean that it is negative.
+SIGN_READ = frozenset({'sign_unclear', 'sign_read_by_model'})
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value,(int,float,Decimal)) and not isinstance(value,bool)
 
 
 def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], registry: Any) -> dict[str,Any]:
@@ -159,6 +171,14 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     subject=str(raw.get('entity') or raw.get('subject') or '')
     predicate=str(raw.get('predicate') or '')
     value=raw.get('value');unit=raw.get('unit');fixed=False
+    factor=declared_scale(raw.get('scale_factor'),raw.get('scale_quote'),doc.text)
+    scale=None
+    if factor is not None:
+        if kind!='literal' or not _is_number(value):
+            raise ValueError('SCALE_NEEDS_LITERAL')
+        if not is_written(ref.quote,value):
+            raise ValueError('SCALE_ALREADY_APPLIED')
+        scale=dict(factor=factor,quote=raw['scale_quote'],written=value)
     reclassified_by_gate=None
     if kind=='diff_presence':
         defects,presence=verify_diff_presence(raw,doc.text,dmap,find_revision_pair(d.text for d in docs.values()))
@@ -169,10 +189,23 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
         subject=next(iter(dmap.files()),doc.document_id) if dmap is not None else doc.document_id
         predicate='text_span';value=ref.quote;unit=None;fixed=True
     elif kind=='literal':
-        gr=verify_premise_grounding({**raw,'quote':ref.quote,'revision':doc.revision,'_reference_start':ref.start+len(ref.quote)-len(ref.quote.lstrip())},docs,unit_registry=registry,diff_files=(binding.get('files') if isinstance(binding,Mapping) else None))
-        if not gr.grounded:raise PremiseBindingError([dict(code=d.code,message=d.message,detail=d.detail) for d in gr.defects])
-        value,unit=gr.normalized_value,gr.normalized_unit
+        def ground(candidate):
+            return verify_premise_grounding({**raw,'value':candidate,'quote':ref.quote,'revision':doc.revision,'_reference_start':ref.start+len(ref.quote)-len(ref.quote.lstrip())},docs,unit_registry=registry,diff_files=(binding.get('files') if isinstance(binding,Mapping) else None))
+        # "(598)" does not say whether it is a negative number. The model reads the sign.
+        signs=(1,-1) if _is_number(value) and value<0 and any(enclosures(ref.quote,value)) else (1,)
+        full=None if scale is None else display(rational(value)*factor)
+        # The words of the scale can stand between the number and its unit, as in "$ 385 million".
+        first=None
+        for candidate,sign in [(v,s) for v in (value,full) if v is not None for s in signs]:
+            gr=ground(candidate if sign>0 else display(-rational(candidate)))
+            first=first or gr
+            if gr.grounded:break
+        # A second attempt never hides what was wrong with the number as declared.
+        if not gr.grounded:raise PremiseBindingError([dict(code=d.code,message=d.message,detail=d.detail) for d in first.defects])
+        value,unit=full if scale is not None else gr.normalized_value if sign>0 else display(-rational(gr.normalized_value)),gr.normalized_unit
         checks.extend(gr.checks_passed)
+        if scale is not None:checks.append('scale_declared_by_model')
+        if sign<0:checks.append('sign_read_by_model')
         fixed=premise_fidelity(value)=='literal'
     elif kind=='interpreted' and not isinstance(value,bool):
         # Changing the label to interpreted cannot bypass explicit registered source units.
@@ -196,6 +229,9 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
         elif unit and gr.grounded:
             unit=gr.normalized_unit
             checks.extend(c for c in gr.checks_passed if c in ('unit_explicit','unit_converted','unit_inferred'))
+    if kind in ('literal','interpreted') and _is_number(raw.get('value')) and raw['value']>0:
+        enclosed=enclosures(ref.quote,raw['value'])
+        if enclosed and all(enclosed):checks.append('sign_unclear')
     if not subject:
         subject=doc.document_id
     if not predicate:raise ValueError('MISSING_PREMISE_SUBJECT_OR_PREDICATE')
@@ -211,7 +247,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     shared = raw.get('shared_unit_span')
     if shared is not None:
         if kind != 'literal' or origin != 'inferred' or not _shared_unit_reference(
-                shared, ref.quote, value, unit, registry):
+                shared, ref.quote, value if scale is None else scale['written'], unit, registry):
             raise ValueError('INVALID_SHARED_UNIT_SPAN')
         origin = 'shared'
         checks.append('shared_unit_span_bound')
@@ -227,8 +263,10 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
                   revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=ev_dict,
                   checks_passed=list(dict.fromkeys(checks)),value_fixed_by_source=fixed,
                   semantic_origin='source_procedure' if kind in ('quote','diff_presence') else 'model',
-                  grade='A' if fixed and origin not in ('inferred','shared') and not UNCLEAR & set(checks) else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
+                  grade='A' if fixed and scale is None and origin not in ('inferred','shared') and not (UNCLEAR | SIGN_READ) & set(checks) else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
                   event=raw.get('event',''),direction=raw.get('direction'),anchor_reference=raw.get('anchor_reference'))
+    if scale is not None:
+        result['scale'] = scale
     if reclassified_by_gate is not None:
         result['model_declared_kind'] = kind
         result['reclassified_by_gate'] = reclassified_by_gate

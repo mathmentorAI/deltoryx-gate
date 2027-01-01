@@ -75,7 +75,7 @@ def presence_signature(record):
                 revision=record['revision_mode'], conditions=record['conditions'], scope=record['scope'])
 
 
-REVIEW_MODE = 'source_rule_review_v20'
+REVIEW_MODE = 'source_rule_review_v21'
 REVIEW_KINDS = ['source_mapping', 'rule_mapping', 'missing_selector', 'unit_mapping', 'scope']
 REVIEW_FIELDS = ['kind', 'field', 'document_id', 'quote', 'description']
 
@@ -107,7 +107,7 @@ def review_payload(context, task, premises, plan):
     }
     facts = []
     for f in premises['admitted']:
-        entry = select(f, 'claim_id concept event measurement_group kind entity subject predicate value unit polarity conditions scope evidence grade unit_provenance boolean_basis basis_note default_rule_id')
+        entry = select(f, 'claim_id concept event measurement_group kind entity subject predicate value unit polarity conditions scope evidence grade unit_provenance scale boolean_basis basis_note default_rule_id')
         prop_u = proposed_units.get(f.get('claim_id'))
         if prop_u is not None and f.get('unit') is not None and prop_u != f['unit']:
             entry['proposed_unit'] = prop_u

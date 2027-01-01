@@ -50,8 +50,14 @@ def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
     elif checks & {"owner_unclear", "subjects_undeclared", "event_unclear"}:
         level = "inferred"
         reason = "event_unclear" if not checks & {"owner_unclear", "subjects_undeclared"} else "owner_unclear"
+    elif "sign_unclear" in checks:
+        level, reason = "inferred", "sign_unclear"
     elif record.get("unit_provenance") == "inferred":
         level, reason = "inferred", "unit_inferred"
+    elif record.get("scale"):
+        level, reason = "cited", "scale_read_by_model"
+    elif "sign_read_by_model" in checks:
+        level, reason = "cited", "sign_read_by_model"
     elif record.get("kind") == "literal":
         level, reason = (("cited", "unit_shared") if record.get("unit_provenance") == "shared"
                          else ("cited", "owner_read_by_model") if "owner_declared_by_model" in checks
@@ -62,7 +68,7 @@ def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
         level, reason = "cited", "value_not_in_quote"
     return _item("reading", level, reason, claim_id=premise_id,
                  concept=str(record.get("concept") or record.get("predicate") or ""),
-                 value=value, unit=record.get("unit"),
+                 value=value, unit=record.get("unit"), scale=record.get("scale"),
                  entity=str(record.get("entity") or "") or None if reason == "owner_unclear" else None,
                  event=str(record.get("event") or "") or None if reason == "event_unclear" else None,
                  document_id=evidence.get("document_id"),
@@ -108,15 +114,25 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
     """Return every supporting item with its level, and the level of the whole chain."""
     items = [reading_item(pid, record) for pid, record in leaves]
     seen: set[str] = set()
+    told: set[str] = set()
     for goal in goals:
         for edge in (goal.get("proof") or {}).get("backward_edges") or ():
             if str(edge.get("step_id")) not in seen:
                 seen.add(str(edge.get("step_id")))
                 items.append(rule_item(edge))
-        for text in dict.fromkeys(goal.get("assumptions") or ()):
+        # The model can declare an assumption for one step or for the whole proposal. The reader depends on both.
+        declared = [*(goal.get("assumptions") or ()), *((goal.get("proof") or {}).get("declared_assumptions") or ())]
+        for text in dict.fromkeys(t for t in declared if isinstance(t, str) and t not in told):
+            told.add(text)
             # Machine codes have the form name:detail or a single token. Prose is the model's own assumption.
-            if isinstance(text, str) and any(c.isspace() for c in text) and ":" not in text.split()[0]:
+            if any(c.isspace() for c in text) and ":" not in text.split()[0]:
                 items.append(_item("rule", "inferred", "declared_assumption", note=text))
+        target = goal.get("target") or {}
+        if (target.get("scale") or {}).get("supposed") or goal.get("undone_scale"):
+            shown = target if target.get("value") is not None else goal.get("conclusion") or {}
+            items.append(_item("reading", "inferred", "scale_undeclared", goal_id=goal.get("goal_id"),
+                               concept=str(target.get("concept") or target.get("predicate") or ""),
+                               value=shown.get("value"), unit=shown.get("unit"), left_out=goal.get("undone_scale")))
     # A passage that matters and has no rule leaves the chain open, whatever the passage is about.
     items.extend(_item("completeness", "open", "rule_missing", document_id=row["document_id"],
                        quote=row["quote"], note=row["reason"]) for row in unused if row["status"] == "rule_missing")

@@ -393,6 +393,11 @@ def format_assurance(assurance: Mapping[str, Any]) -> str:
                 text += f" (el modelo lo sitúa en «{item['event']}»; la frase no lo dice)"
             elif item["reason"] == "unit_inferred":
                 text += " (la unidad la ha deducido el modelo)"
+            elif item["reason"] == "scale_undeclared":
+                text += (f" (la fuente da la cifra «{item['left_out']['quote']}» y la respuesta no lo dice)" if item.get("left_out")
+                         else " (la respuesta no dice esa escala; la supone el modelo)")
+            elif item["reason"] == "sign_unclear":
+                text += " (en la fuente está entre paréntesis, que puede significar negativo)"
             elif item.get("note"):
                 text += f" ({item['note']})"
         elif item["reason"] in ("rule_missing", "incomplete"):
@@ -402,7 +407,8 @@ def format_assurance(assurance: Mapping[str, Any]) -> str:
             text = item.get("note") or f"{item.get('operation')} (fórmula sin regla citada)"
         items.append(text.rstrip("."))
     unused = "; ".join(f"«{row['quote']}»" for row in assurance.get("unused") or ())
-    return (head + (" De ello depende: " + "; ".join(items) + "." if items else "")
+    scales = dict.fromkeys(f"«{i['scale']['quote']}» como × {i['scale']['factor']}" for i in assurance["items"] if i.get("scale"))
+    return (head + (f" Escala leída por el modelo: {'; '.join(scales)}." if scales else "") + (" De ello depende: " + "; ".join(items) + "." if items else "")
             + (f" Consta, pero ninguna regla lo usa: {unused}." if unused else "") + _NOT_EXAMINED_SUMMARY)
 
 

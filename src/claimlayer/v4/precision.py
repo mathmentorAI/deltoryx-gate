@@ -71,6 +71,71 @@ def written_as(token, target):
     return next((r for r in readings if rational(r) == target), None)
 
 
+def power_of_ten(value):
+    """The exponent of an exact power of ten, or None."""
+    try:
+        f = rational(value)
+    except (ValueError, InvalidOperation, TypeError):
+        return None
+    if f <= 0:
+        return None
+    n = Decimal(f.numerator).normalize().as_tuple()
+    d = Decimal(f.denominator).normalize().as_tuple()
+    return n.exponent - d.exponent if n.digits == d.digits == (1,) else None
+
+
+def declared_scale(factor, quote, text):
+    """Check a multiplier that the model declares, such as a table given in thousands.
+
+    Gate checks that it is a power of ten and that the quote is in the text. That the words of the quote mean this
+    multiplier, and that they govern this number, is the model's reading. Gate has no list of scale words here.
+    """
+    if (factor is None) != (quote is None):
+        raise ValueError('INCOMPLETE_SCALE')
+    if factor is None:
+        return None
+    exponent = power_of_ten(factor)
+    if exponent is None or exponent < 1:
+        raise ValueError('INVALID_SCALE_FACTOR')
+    if not isinstance(quote, str) or not quote.strip() or quote not in text:
+        raise ValueError('SCALE_QUOTE_NOT_FOUND')
+    return 10 ** exponent
+
+
+def is_written(text, value):
+    """Whether the text contains this number in digits, with either notation and any sign."""
+    target = abs(rational(value))
+    for m in TOKEN.finditer(text):
+        try:
+            if written_as(m.group().lstrip('+-'), target) is not None:
+                return True
+        except (ValueError, InvalidOperation):
+            continue
+    return False
+
+
+def enclosures(text, value):
+    """For each place where the text writes this number, whether parentheses enclose it and nothing else."""
+    target, found = abs(rational(value)), []
+    for m in TOKEN.finditer(text):
+        try:
+            if written_as(m.group().lstrip('+-'), target) is None:
+                continue
+        except (ValueError, InvalidOperation):
+            continue
+        before, after = '', ''
+        for c in reversed(text[:m.start()]):
+            if c.isalnum() or c in '()':
+                before = c
+                break
+        for c in text[m.end():]:
+            if c.isalnum() or c in '()':
+                after = c
+                break
+        found.append(before == '(' and after == ')')
+    return found
+
+
 def resolution(text, value):
     """Return a display quantum only for an unambiguous original decimal token."""
     try:
@@ -83,9 +148,22 @@ def resolution(text, value):
     return Fraction(10) ** Decimal(tokens[0]).as_tuple().exponent
 
 
+def scaled_resolution(text, value):
+    """The display step when the text writes the value with a scale: 382.67 million has a step of 0.01 million."""
+    steps = set()
+    for m in TOKEN.finditer(text):
+        parts = m.group().lstrip('+-').replace(',', '.').split('.')
+        for reading in {''.join(parts), '.'.join((''.join(parts[:-1]), parts[-1])) if len(parts) > 1 else parts[0]}:
+            written = rational(reading)
+            exponent = power_of_ten(abs(rational(value)) / written) if written else None
+            if exponent is not None and exponent > 0:
+                steps.add(Fraction(10) ** (Decimal(reading).as_tuple().exponent + exponent))
+    return steps.pop() if len(steps) == 1 else None
+
+
 def compare_display(value, asserted, original):
     """Half-away-from-zero is a diagnostic hypothesis, never an equality policy."""
-    step = resolution(original, asserted)
+    step = resolution(original, asserted) or scaled_resolution(original, asserted)
     if not step:
         return {'relation':'precision_unavailable'}
     x, y = rational(value), rational(asserted)

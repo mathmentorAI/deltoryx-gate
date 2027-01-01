@@ -1184,6 +1184,9 @@ def compute_reliability(
 GRADE_E_REASON_CODES: tuple[str, ...] = (
     "owner_unclear",
     "event_unclear",
+    "sign_unclear",
+    "sign_read",
+    "scale_declared",
     "unit_shared",
     "unit_inferred",
     "unit_converted",
@@ -1218,6 +1221,12 @@ def _classify_grade_e_premise(premise_id: str, record: Mapping[str, Any]) -> dic
     unclear = next((c for c in ("owner_unclear", "event_unclear") if c in checks), None)
     if unclear and kind == "literal":
         code, priority = unclear, "high"
+    elif "sign_unclear" in checks:
+        code, priority = "sign_unclear", "high"
+    elif record.get("scale") and u_origin != "inferred":
+        code, priority = "scale_declared", "low"
+    elif "sign_read_by_model" in checks and u_origin != "inferred":
+        code, priority = "sign_read", "low"
     elif kind == "literal":
         if u_origin == "shared" or "shared_unit_span_bound" in checks:
             code, priority = "unit_shared", "low"

@@ -6,6 +6,8 @@ import re
 from .semantic_identity import property_identity
 from .contracts import ContextBundle, TaskSpec, ContractError
 from .fidelity import _extract_typed_v4_quantity_details, base_quantities_equivalent
+from .precision import declared_scale, display, is_written, rational, scaled_resolution
+from .premise_grounding import verify_claim_target_correspondence
 from .reconstruction import content_tokens
 from .vocabulary import PHYSICAL_UNITS, UnitRegistry, label_key
 
@@ -140,6 +142,33 @@ def claim_coverage(claim: str, goals) -> dict:
 _ISO_DAY = re.compile(r'(?<![\w-])\d{4}-\d{2}-\d{2}(?![\w-])')
 
 
+def _goal_scale(goal):
+    """Apply the scale that the answer itself states. The value is the number as the answer writes it."""
+    try:
+        factor=declared_scale(goal.get('scale_factor'),goal.get('scale_quote'),goal['original_quote'])
+    except ValueError as exc:
+        raise ContractError(str(exc),'In a goal, scale_factor is a power of ten and scale_quote the exact words of '
+                            'original_quote that state it. Leave both null when the claim states no scale.','interpretation') from exc
+    if factor is None:
+        return None
+    value=goal.get('value')
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or not is_written(goal['original_quote'],value):
+        raise ContractError('SCALE_ALREADY_APPLIED','With a scale, goal.value is the number exactly as written in '
+                            'original_quote. Gate multiplies it.','interpretation')
+    goal['value']=display(rational(value)*factor)
+    return dict(factor=factor,quote=goal['scale_quote'],written=value)
+
+
+def _supposed_scale(goal, claim, registry):
+    """Whether the value is the written number times a power of ten that the answer does not state."""
+    value=goal['value']
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or is_written(claim,value):
+        return False
+    if scaled_resolution(goal['original_quote'],value) is None:
+        return False
+    return bool(verify_claim_target_correspondence(claim,goal,unit_registry=registry))
+
+
 def validate_asserted_value(goal, claim, state):
     """Check wire-level identity before a proposed answer can become a frozen goal."""
     value = goal.get('value')
@@ -187,6 +216,7 @@ def capture_task(
         if 'value' not in g or type(g.get('polarity',1)) is not int or g.get('polarity',1) not in (1,-1):
             raise ContractError('INVALID_GOAL','value and polarity are required','interpretation')
         validate_asserted_value(g,claim,state)
+        scale=_goal_scale(g)
         if g.get('unit') is not None and not isinstance(g['unit'],str):
             raise ContractError('INVALID_GOAL','unit must be text or null','interpretation')
         if g.get('unit') is not None and g.get('value') is not None:
@@ -213,6 +243,7 @@ def capture_task(
             if (
                 dec_val is not None
                 and dec_val.is_finite()
+                and scale is None
                 and not _numeric_goal_matches_claim(
                     dec_val,
                     g['original_quote'],
@@ -239,6 +270,8 @@ def capture_task(
             if not g['predicate'].startswith('present:') or type(g['value']) is not bool or g.get('unit') is not None:
                 raise ContractError('INVALID_MEASUREMENT_REQUEST','requested_unit is reserved for Boolean presence goals','interpretation')
             requested = (unit_registry or PHYSICAL_UNITS).lookup(requested).name
+        if g.get('value') is not None and scale is None and _supposed_scale(g,claim,unit_registry or PHYSICAL_UNITS):
+            scale=dict(supposed=True)
         goals.append({k:g.get(k,default) for k,default in dict(goal_id=None,subject=None,predicate=None,value=None,
                       unit=None,polarity=1,revision='source',scope={},conditions=[],kind=kind,original_quote=None).items()})
         try:
@@ -247,6 +280,8 @@ def capture_task(
             raise ContractError('INVALID_SEMANTIC_IDENTITY',str(exc),'interpretation') from exc
         if requested is not None:
             goals[-1]['requested_unit'] = requested
+        if scale is not None:
+            goals[-1]['scale'] = scale
     return TaskSpec.create(dict(goals=goals,ambiguities=raw.get('ambiguities',[]),
                                 claim_coverage=claim_coverage(claim,goals),
                                 semantic_responsibility='model',semantic_review='not_assessed',

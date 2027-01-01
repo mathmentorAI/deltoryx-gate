@@ -40,7 +40,10 @@ choice is a deduction, and the person decides. Two values belong to different da
 difference in words: another subject, another moment, another property. A passage that does not say when or how its
 value was obtained does not state a difference. Use rule_missing when the established method would
 limit, adjust or replace this value for this subject and no rule in the sources says so. Use incomplete when the
-item lacks something that the question or the sources give it, such as a unit, a qualifier or a condition. For these
+item lacks something that the question or the sources give it, such as a unit, a scale, a qualifier or a condition. When a
+fact has scale, its value is the written number times factor. Check that quote means that factor and governs this row and
+column of the source. If another scale governs it, use other_value. A result computed from
+such facts is already in whole units and lacks no scale. For these
 three give document_id, an exact quote and a reason that names the other value, the missing rule or what is lacking.
 Otherwise use settled and leave document_id, quote and reason empty. Do not challenge an item for style, rounding or
 alternative methods, and do not raise an issue for what you declare here.

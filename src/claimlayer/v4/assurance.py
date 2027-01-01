@@ -26,6 +26,10 @@ LINKS: tuple[str, ...] = ("source", "reading", "rule", "completeness", "calculat
 NOT_EXAMINED: tuple[str, ...] = ("completeness",)
 
 
+# The suffix of a question about a whole sum, not about one datum.
+PARTS = ":parts"
+
+
 def weakest_level(levels: Sequence[str]) -> str:
     return max(levels, key=LEVELS.index) if levels else "open"
 
@@ -155,6 +159,8 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
     others = [dict(id=row["other_value_of"], status="other_value", document_id=row["document_id"], quote=row["quote"],
                    reason=row["reason"]) for row in unused if row["other_value_of"]]
     choices: list[Mapping[str, Any]] = []
+    # Any other answer about the parts is an answer about the result.
+    challenged = [row if row["status"] == "incomplete" else {**row, "id": row["id"].removesuffix(PARTS)} for row in challenged]
     for row in sorted([*challenged, *others], key=lambda row: row["id"] in names):
         if row["status"] == "other_value":
             # One passage is one choice for a datum. The result changes with that datum and is not a second choice.
@@ -168,6 +174,10 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
         if subject is None and row["status"] == "other_value":
             continue
         subject = subject or {}
+        if row["id"].endswith(PARTS) and row["status"] == "incomplete":
+            items.append(_item("completeness", "open", "parts_missing", claim_id=row["id"], document_id=row["document_id"],
+                               quote=row["quote"], note=row["reason"]))
+            continue
         fields = dict(claim_id=row["id"], document_id=row["document_id"], quote=row["quote"], note=row["reason"],
                       concept=str(subject.get("concept") or subject.get("predicate") or "") or None,
                       value=subject.get("value"), unit=subject.get("unit"))

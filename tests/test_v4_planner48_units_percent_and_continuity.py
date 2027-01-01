@@ -206,21 +206,20 @@ def test_percent_double_scaling_guard() -> None:
         _node("urine_cr", 43, "mg/dL"),
     ]
 
-    # Bare '* 100' with output_unit='percent' MUST be blocked (100x double-scaling).
-    expr_bad, _ = formula_tree("((serum_cr * urine_na) / (serum_na * urine_cr)) * 100")
-    op_bad = ProposedOperation(
-        name="fena_bad",
-        description="FENa bad",
+    # Bare '* 100' with output_unit='percent' is the percentage already. It is never scaled twice.
+    expr_hundred, _ = formula_tree("((serum_cr * urine_na) / (serum_na * urine_cr)) * 100")
+    op_hundred = ProposedOperation(
+        name="fena_hundred",
+        description="FENa times 100",
         inputs=inputs,
-        expression=expr_bad,
+        expression=expr_hundred,
         output_type="number",
         output_unit="percent",
         grade="C",
     )
-    out_bad = _make_executor(op_bad)(prems, {}, profile)
-    assert out_bad.ok is False
-    assert out_bad.error_code == "PROPOSED_EXPRESSION_UNIT_MISMATCH:fena_bad"
-    assert "double-scaling" in out_bad.details["detail"]
+    out_hundred = _make_executor(op_hundred)(prems, {}, profile)
+    assert out_hundred.ok is True and out_hundred.unit == "percent"
+    assert out_hundred.details["exact_ratio"] == "8000/2967"
 
     # Omitting bare '* 100' scales once to 2.696326...%.
     expr_clean, _ = formula_tree("(serum_cr * urine_na) / (serum_na * urine_cr)")

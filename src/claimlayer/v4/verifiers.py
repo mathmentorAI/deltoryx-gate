@@ -16,7 +16,7 @@ from __future__ import annotations
 from calendar import monthrange
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, getcontext
 import re
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
@@ -642,8 +642,11 @@ class ArithmeticVerifier:
             tol = Decimal(0)
 
         diff = abs(expected_cmp - compare_conc)
-        if diff <= tol:
-            if diff > 0:
+        # A derived operand arrives as a decimal cut at the working precision. Its last digit is not evidence.
+        size = max([abs(expected_cmp), *(abs(v) for v in converted_vals if v is not None)], default=Decimal(0))
+        written = size * Decimal(10) ** (2 - getcontext().prec) if diff else Decimal(0)
+        if diff <= max(tol, written):
+            if diff > written:
                 assumptions.append(f"within_declared_tolerance:{str(tol)}")
             return VerifierResult(
                 obligation_id=obligation.obligation_id,

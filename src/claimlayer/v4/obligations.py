@@ -1,5 +1,6 @@
 """Planner 24 contracts for evidence gaps, branch selection and semantic review."""
 from decimal import Decimal
+from .assurance import PARTS
 from .contracts import ContractError
 from .continuity import reminders
 from .selector_alignment import pairs
@@ -75,13 +76,25 @@ def presence_signature(record):
                 revision=record['revision_mode'], conditions=record['conditions'], scope=record['scope'])
 
 
-REVIEW_MODE = 'source_rule_review_v22'
+REVIEW_MODE = 'source_rule_review_v23'
 REVIEW_KINDS = ['source_mapping', 'rule_mapping', 'missing_selector', 'unit_mapping', 'scope']
 REVIEW_FIELDS = ['kind', 'field', 'document_id', 'quote', 'description']
 
 
 def select(record, fields):
     return {key: record[key] for key in fields.split() if key in record}
+
+
+def adds_parts(path, operations):
+    """Whether a derivation adds data, so that its result can claim to cover a whole."""
+    def adds(node):
+        if isinstance(node, dict):
+            return node.get('op') == 'add' or any(adds(v) for v in node.values())
+        return isinstance(node, list) and any(adds(v) for v in node)
+    expressions = {op['name']: op.get('expression') for op in operations}
+    return any(len(set(step.get('premises') or ())) > 1
+               and (step['operation'] == 'add' or adds(expressions.get(step['operation'])))
+               for step in path.get('steps') or ())
 
 
 def review_payload(context, task, premises, plan):
@@ -123,7 +136,8 @@ def review_payload(context, task, premises, plan):
             extra['selector_pairs'] = candidates
     if 'objective' in extra:
         # Observations and results are challenged one by one. A quoted rule has no value of its own.
-        extra['account_ids'] = [*(f['claim_id'] for f in facts if f.get('kind') != 'quote'), *(g['goal_id'] for g in goals)]
+        extra['account_ids'] = [*(f['claim_id'] for f in facts if f.get('kind') != 'quote'), *(g['goal_id'] for g in goals),
+                                *(p['goal_id'] + PARTS for p in plan['goals'] if adds_parts(p, operations))]
     if 'objective' in extra and plan.get('repair_checks'):
         extra['prior_obligations'].extend(plan['repair_checks'])
     return dict(**extra, sources=context['sources'], questions=goals, facts=facts,

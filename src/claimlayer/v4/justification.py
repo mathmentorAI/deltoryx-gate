@@ -946,19 +946,6 @@ def infer_conclusion_semantic_domain(
         conc_has_duration_unit
         or any(n.unit and label_key(n.unit) in _DURATION_COMPUTABLE_UNITS for n in anc_nodes)
     )
-    has_temporal_question = bool(_AGE_DURATION_TEXT_RE.search(q_text) or _AGE_DURATION_TEXT_RE.search(c_text))
-    conc_is_temporal_pred = conc_pred_key in _TEMPORAL_PREDICATES
-    anc_has_temporal_pred = any(
-        label_key(n.predicate).replace(" ", "_") in _TEMPORAL_PREDICATES for n in anc_nodes
-    )
-    has_temporal_pred = bool(
-        conc_is_temporal_pred
-        or (
-            anc_has_temporal_pred
-            and not conc_has_non_temporal_unit
-            and (conc_has_duration_unit or generic_label or has_date_premises or has_temporal_question)
-        )
-    )
     has_temporal_params = any(
         any(k in st.parameters for k in ("start_date", "birth_date", "reference_date", "end_date", "anchor_age", "anchor_date"))
         for st in inc_steps
@@ -968,14 +955,8 @@ def infer_conclusion_semantic_domain(
         not has_calendar_shift_op
         and (
             has_temporal_op
-            or has_temporal_pred
             or has_temporal_params
-            or (has_date_premises and (has_duration_unit or has_temporal_question))
-            or (
-                has_temporal_question
-                and not conc_has_non_temporal_unit
-                and (isinstance(conc.value, (int, float)) or isinstance(conc.value, Mapping) or has_date_premises)
-            )
+            or (has_date_premises and has_duration_unit)
         )
     )
 
@@ -1003,53 +984,14 @@ def infer_conclusion_semantic_domain(
         or "population_complete" in st.parameters
         for st in inc_steps
     )
-    has_non_agg_scalar_step = any(
-        label_key(st.operation).replace(" ", "_") in _NON_AGG_SCALAR_OPS
-        or any(eo in _NON_ADDITIVE_EXPR_OPS for eo in st.expression_ops)
-        for st in inc_steps
-    )
-    has_pure_additive_step = any(
-        label_key(st.operation).replace(" ", "_") in {"add", "sum"}
-        or (bool(st.expression_ops) and set(st.expression_ops) <= {"add"})
-        for st in inc_steps
-    )
     direct_premises = [graph.claims[pid] for st in inc_steps for pid in st.premises if pid in graph.claims]
     has_event_premises = any(n.event_id is not None for n in direct_premises)
-    eff_reg = domain_profile.effective_unit_registry() if (domain_profile is not None and hasattr(domain_profile, "effective_unit_registry")) else None
-    premises_dimensionally_homogeneous = False
-    if len(direct_premises) >= 2 and all(
-        not isinstance(n.value, bool) and isinstance(n.value, (int, float))
-        for n in direct_premises
-    ):
-        from .quantities import dim_signature
-        try:
-            if eff_reg is not None:
-                dim_keys = {dim_signature(n.unit, eff_reg).exponents for n in direct_premises}
-            else:
-                dim_keys = {n.unit for n in direct_premises}
-            premises_dimensionally_homogeneous = len(dim_keys) == 1
-        except (ValueError, LookupError):
-            premises_dimensionally_homogeneous = False
-    has_agg_pred = conc_pred_key in _AGGREGATION_PREDICATES or "total" in conc_pred_key or "subtotal" in conc_pred_key
-    has_nl_agg_context = bool(
-        (q_text or c_text)
-        and (_AGGREGATION_TEXT_RE.search(q_text) or _AGGREGATION_TEXT_RE.search(c_text))
-    )
     is_aggregation = bool(
         not is_comparison_conc
         and not (is_age_or_duration and not has_agg_op and not has_event_premises)
         and (
             has_agg_op
             or has_event_premises
-            or (
-                has_pure_additive_step
-                and not has_non_agg_scalar_step
-                and premises_dimensionally_homogeneous
-                and (
-                    (has_agg_pred and len(direct_premises) >= 3)
-                    or (has_nl_agg_context and (len(anc_nodes) >= 2 or has_agg_pred))
-                )
-            )
         )
     )
 

@@ -405,6 +405,8 @@ def format_assurance(assurance: Mapping[str, Any]) -> str:
                 text += " (en la fuente está entre paréntesis, que puede significar negativo)"
             elif item.get("note"):
                 text += f" ({item['note']})"
+        elif item["reason"] == "parts_missing":
+            text = f"a la suma le falta «{item['quote']}»: {item['note']}"
         elif item["reason"] in ("rule_missing", "incomplete"):
             what = "falta una regla" if item["reason"] == "rule_missing" else "falta completar un dato"
             text = f"{what} para «{item['quote']}»: {item['note']}"

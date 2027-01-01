@@ -503,7 +503,7 @@ def test_motivating_case_refutes_600_satisfies_560_and_certifies_equivalence() -
 # 3. Genuine aggregations stay strictly enforced + honest escalation category
 # ---------------------------------------------------------------------------
 
-def test_genuine_incomplete_aggregation_still_blocks_and_routes_to_insufficient_evidence() -> None:
+def test_the_word_total_does_not_block_a_sum_of_every_part() -> None:
     src = {"ledger": "Invoice 1 is 100 EUR. Invoice 2 is 200 EUR. Invoice 3 is 300 EUR."}
     facts = [
         {"name": "inv1", "kind": "literal", "document_id": "ledger", "quote": "Invoice 1 is 100 EUR.", "entity": "Inv1", "concept": "invoice_amount", "predicate": "amount", "value": 100, "unit": "EUR"},
@@ -540,15 +540,9 @@ def test_genuine_incomplete_aggregation_still_blocks_and_routes_to_insufficient_
         },
         unit_profile="standard",
     )
-    g = ver["goals"][0]
-    assert g["derivation_status"] == "incomplete"
-    pending_ids = [ob["obligation_id"] for ob in g["formal_checks"]["pending_obligations"]]
-    assert "mandatory::aggregations" in pending_ids
-    assert proof_verdict(g) == "undetermined"
-    assert dec.payload["disposition"] == "ESCALATE"
-    assert dec.payload["escalation_category"] == "insufficient_evidence"
-    assert "UNVERIFIED_POPULATION_COMPLETENESS" in dec.payload["reasons"]
-    assert "SUBTOTAL_PRESENTED_AS_TOTAL" in dec.payload["reasons"]
+    # Whether a part is missing is asked in the review, with a quote. Words in the claim decide nothing.
+    assert ver["goals"][0]["derivation_status"] == "valid" and ver["goals"][0]["formal_comparison"] == "satisfied", dec.payload["reasons"]
+    assert "SUBTOTAL_PRESENTED_AS_TOTAL" not in dec.payload["reasons"], dec.payload["reasons"]
 
 
 def test_complete_aggregation_and_qualified_subtotal_verify() -> None:

@@ -81,6 +81,30 @@ def additive_scales(units, registry, preferred=None):
     return target, [scale(u,target,registry) for u in units]
 
 
+def difference_scales(op, units, registry, preferred=None):
+    """Units of a sum or difference between a level and a change of that level, such as percent and points.
+
+    A level minus a level is a change, if the declared unit is one. A level plus or minus a change is a level.
+    The registry names the dimension of a change after the dimension of its level. Returns None for other units.
+    """
+    found = [registry.resolve_optional(u) if isinstance(u, str) else None for u in units]
+    target = registry.resolve_optional(preferred) if isinstance(preferred, str) else None
+    if len(found) != 2 or None in found:
+        return None
+    first, second = (u.dimension for u in found)
+    if op == 'sub' and first == second and target is not None and target.dimension == first + '_difference':
+        pass
+    elif second == first + '_difference' or (op == 'add' and first == second + '_difference'):
+        level = found[0] if second == first + '_difference' else found[1]
+        if target is None:
+            target = level
+        elif target.dimension != level.dimension:
+            return None
+    else:
+        return None
+    return target.name, [rational(_reg_factor(u, registry) / _reg_factor(target, registry)) for u in found]
+
+
 def exact_quantity(item):
     if item.get('exact_ratio'):
         return rational(Fraction(item['exact_ratio']))

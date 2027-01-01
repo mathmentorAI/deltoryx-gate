@@ -22,8 +22,10 @@ from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 import math
 from .quantities import (
+    _reg_factor,
     DimSignature,
     additive_scales,
+    difference_scales,
     carried_scale,
     dim_signature,
     div_signatures,
@@ -422,7 +424,8 @@ def evaluate_expression(
                         if (len(resolved)==len(pairs) and op in ('add','sub')
                                 and (len(set(names)) > 1 or (preferred and preferred != names[0]))):
                             try:
-                                target, factors = additive_scales(names,unit_registry,preferred)
+                                target, factors = (difference_scales(op,names,unit_registry,preferred)
+                                                   or additive_scales(names,unit_registry,preferred))
                                 vals = [rational(_num(v)*f) for v,f in zip(vals,factors,strict=True)]
                             except ValueError as exc:
                                 raise ExpressionError(f"UNIT_MISMATCH_IN_PROPOSED_EXPRESSION: {exc}") from exc
@@ -1019,25 +1022,21 @@ def _make_executor(op: ProposedOperation):
                 return OperationOutput(ok=False, error_code=f'PROPOSED_EXPRESSION_UNIT_MISMATCH:{op.name}',
                                        error_kind='formal_error',details={'detail':str(exc)})
             else:
-                if (
-                    unit == "percent"
-                    and factor == 100
-                    and _has_bare_mul_const(op.expression, Fraction(100))
-                ):
-                    return OperationOutput(
-                        ok=False,
-                        error_code=f"PROPOSED_EXPRESSION_UNIT_MISMATCH:{op.name}",
-                        error_kind="formal_error",
-                        details={
-                            "detail": (
-                                "Expression multiplies a dimensionless ratio by bare 100 while "
-                                "output_unit='percent' already scales ratios by 100 (100x double-scaling). "
-                                "Omit the bare '* 100' when output_unit='percent', or write '* qty(100, \"percent\")'."
-                            )
-                        },
-                    )
+                if unit == "percent" and factor == 100 and _has_bare_mul_const(op.expression, Fraction(100)):
+                    # "a / b * 100" in percent is the usual way to write it. The formula already gives the percentage.
+                    factor = rational(1)
                 value = rational(_num(value)*factor)
                 inferred, compound, product_factor = unit, False, str(factor)
+        declared = reg.resolve_optional(unit) if isinstance(unit, str) and unit != "inherit" else None
+        if (
+            inferred is None and declared is not None and declared.dimension in ("ratio", "ratio_difference")
+            and op.expression.get("op") in ("add", "sub")
+        ):
+            # A sum or difference of ratios. Every term writes its own "* 100", or none does.
+            written = {_has_bare_mul_const(arg, Fraction(100)) for arg in op.expression.get("args") or ()}
+            if len(written) == 1 and not (declared.dimension == "ratio_difference" and op.expression["op"] != "sub"):
+                product = rational((1 if True in written else 100) / _reg_factor(declared, reg))
+                value, inferred, product_factor = rational(_num(value)*product), unit, str(product)
         if (compound and (not unit or op.output_unit == "inherit")) or (
             not compound
             and inferred != unit

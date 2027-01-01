@@ -46,6 +46,10 @@ column of the source. If another scale governs it, use other_value. Do the
 same with unit_quote and the unit. A result computed from
 such facts is already in whole units and lacks no scale. For these
 three give document_id, an exact quote and a reason that names the other value, the missing rule or what is lacking.
+An ID that ends in :parts asks about a sum
+or an average: is there another part of the same whole in the sources that the derivation leaves out? If so, use
+incomplete and quote that part. A part that the question excludes is not missing. Parts that add up to a total that
+the sources state are complete.
 Otherwise use settled and leave document_id, quote and reason empty. Do not challenge an item for style, rounding or
 alternative methods, and do not raise an issue for what you declare here.
 Then look the other way: account for what the derivation leaves out. Compare the whole sources with the facts,

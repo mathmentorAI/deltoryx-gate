@@ -197,7 +197,7 @@ def _summarize_premise_grounding(vp: Mapping[str, Any]) -> str:
         u_origin = str(up.get("origin") or "") if isinstance(up, Mapping) else str(up or "")
         checks = set(rec.get("checks_passed") or ())
         has_inferred_or_shared_unit = (
-            u_origin in ("inferred", "shared")
+            u_origin in ("inferred", "shared", "quoted")
             or "unit_inferred" in checks
             or "shared_unit_span_bound" in checks
         )
@@ -392,10 +392,15 @@ def format_assurance(assurance: Mapping[str, Any]) -> str:
             elif item["reason"] == "event_unclear":
                 text += f" (el modelo lo sitúa en «{item['event']}»; la frase no lo dice)"
             elif item["reason"] == "unit_inferred":
-                text += " (la unidad la ha deducido el modelo)"
+                text += (f" (el modelo lee la unidad en «{item['unit_quote']}»)" if item.get("unit_quote")
+                         else " (la unidad la ha deducido el modelo)")
             elif item["reason"] == "scale_undeclared":
                 text += (f" (la fuente da la cifra «{item['left_out']['quote']}» y la respuesta no lo dice)" if item.get("left_out")
                          else " (la respuesta no dice esa escala; la supone el modelo)")
+            elif item["reason"] == "unit_undeclared":
+                text += " (la respuesta no dice esa unidad)"
+            elif item["reason"] == "unit_left_out":
+                text += " (la respuesta lleva una unidad o una escala que el modelo no ha declarado, y Gate no la ha comparado)"
             elif item["reason"] == "sign_unclear":
                 text += " (en la fuente está entre paréntesis, que puede significar negativo)"
             elif item.get("note"):
@@ -408,7 +413,8 @@ def format_assurance(assurance: Mapping[str, Any]) -> str:
         items.append(text.rstrip("."))
     unused = "; ".join(f"«{row['quote']}»" for row in assurance.get("unused") or ())
     scales = dict.fromkeys(f"«{i['scale']['quote']}» como × {i['scale']['factor']}" for i in assurance["items"] if i.get("scale"))
-    return (head + (f" Escala leída por el modelo: {'; '.join(scales)}." if scales else "") + (" De ello depende: " + "; ".join(items) + "." if items else "")
+    units = dict.fromkeys(f"«{i['unit_quote']}» como {i['unit']}" for i in assurance["items"] if i["reason"] != "unit_inferred" and i.get("unit_quote"))
+    return (head + (f" Unidad leída por el modelo: {'; '.join(units)}." if units else "") + (f" Escala leída por el modelo: {'; '.join(scales)}." if scales else "") + (" De ello depende: " + "; ".join(items) + "." if items else "")
             + (f" Consta, pero ninguna regla lo usa: {unused}." if unused else "") + _NOT_EXAMINED_SUMMARY)
 
 
@@ -479,7 +485,7 @@ def _build_human_summary(
         if assurance is None:
             return "Verificación formal completada en modo informativo."
         base = format_assurance(assurance)
-        if not any(i["reason"] in ("contradicted", "disagreement") for i in assurance["items"]):
+        if not any(i["reason"] in ("contradicted", "disagreement", "different_currency") for i in assurance["items"]):
             return base
         snippets: list[str] = []
         for gp in (gp for w in contradiction_witnesses for gp in w.get("grounded_premises") or ()):
@@ -674,7 +680,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                  presentation=('Formal result for the model-structured goals and explicit premises; original-language interpretation is not certified by the core'
                                + (f"; parts of the claim not covered by any goal: {[sp['text'] for sp in coverage.get('uncovered_spans',[])]}" if coverage.get('uncovered_spans') else '')))
     interpretations = sorted({item for g in vp.get('goals', []) for item in g.get('assumptions', [])
-                              if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'unit_shared_by_model:', 'compound_unit_interpreted_by_model:'))})
+                              if isinstance(item, str) and item.startswith(('unit_inferred_by_model:', 'unit_shared_by_model:', 'unit_quoted_by_model:', 'compound_unit_interpreted_by_model:'))})
     if is_question and disposition=='INFORM':
         payload['human_summary'] = ('Cálculo de la pregunta original bajo las premisas citadas. No hay un valor afirmado que contrastar. '
                                     + payload['human_summary'])

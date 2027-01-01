@@ -2,12 +2,13 @@
 from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
+from unicodedata import normalize
 import re
 from .semantic_identity import property_identity
 from .contracts import ContextBundle, TaskSpec, ContractError
 from .fidelity import _extract_typed_v4_quantity_details, base_quantities_equivalent
-from .precision import declared_scale, display, is_written, rational, scaled_resolution
-from .premise_grounding import verify_claim_target_correspondence
+from .precision import declared_scale, display, followed_by_word, is_written, rational, scale_words, scaled_resolution, symbol_before
+from .premise_grounding import _find_matching_clauses_for_value, verify_claim_target_correspondence
 from .reconstruction import content_tokens
 from .vocabulary import PHYSICAL_UNITS, UnitRegistry, label_key
 
@@ -142,13 +143,25 @@ def claim_coverage(claim: str, goals) -> dict:
 _ISO_DAY = re.compile(r'(?<![\w-])\d{4}-\d{2}-\d{2}(?![\w-])')
 
 
-def _goal_scale(goal):
-    """Apply the scale that the answer itself states. The value is the number as the answer writes it."""
+def _goal_scale(goal, sources=(), registry=PHYSICAL_UNITS):
+    """Apply the scale of the answer. The value is the number as the answer writes it.
+
+    A bare number can take the scale of a source. The answer does not state it, so it is a supposition of the model.
+    """
+    quote,stated=goal.get('scale_quote'),True
     try:
-        factor=declared_scale(goal.get('scale_factor'),goal.get('scale_quote'),goal['original_quote'])
+        if isinstance(quote,str) and quote.strip() and quote not in goal['original_quote']:
+            text=next((t for t in sources if quote in t),None)
+            word=followed_by_word(goal['original_quote'],goal['value']) if isinstance(goal.get('value'),(int,float)) else None
+            if text is None or (word and registry.resolve_optional(word) is None):
+                raise ValueError('SCALE_QUOTE_NOT_FOUND')
+            stated=False
+            factor=declared_scale(goal.get('scale_factor'),quote,text)
+        else:
+            factor=declared_scale(goal.get('scale_factor'),quote,goal['original_quote'])
     except ValueError as exc:
         raise ContractError(str(exc),'In a goal, scale_factor is a power of ten and scale_quote the exact words of '
-                            'original_quote that state it. Leave both null when the claim states no scale.','interpretation') from exc
+                            'original_quote that state it. Only a bare number, with no word after it, can take the scale that a source states.','interpretation') from exc
     if factor is None:
         return None
     value=goal.get('value')
@@ -156,7 +169,7 @@ def _goal_scale(goal):
         raise ContractError('SCALE_ALREADY_APPLIED','With a scale, goal.value is the number exactly as written in '
                             'original_quote. Gate multiplies it.','interpretation')
     goal['value']=display(rational(value)*factor)
-    return dict(factor=factor,quote=goal['scale_quote'],written=value)
+    return dict(factor=factor,quote=quote,written=value,**({} if stated else dict(supposed=True)))
 
 
 def _supposed_scale(goal, claim, registry):
@@ -167,6 +180,42 @@ def _supposed_scale(goal, claim, registry):
     if scaled_resolution(goal['original_quote'],value) is None:
         return False
     return bool(verify_claim_target_correspondence(claim,goal,unit_registry=registry))
+
+
+def _unstated_unit(goal, claim, registry, scale):
+    """Whether the answer does not state the unit that the model declares for it: it states none, or another one."""
+    unit=goal.get('unit')
+    values=[v for v in (goal['value'],(scale or {}).get('written')) if isinstance(v,(int,float)) and not isinstance(v,bool)]
+    if unit is None or not values or label_letters(unit) in label_letters(claim):
+        return False
+    found=registry.resolve_optional(unit)
+    if found is not None and found.dimension=='count' and any(followed_by_word(claim,v) for v in values):
+        return False  # The word after the number says what is counted.
+    for value in values:
+        symbol=registry.resolve_optional(symbol_before(claim,value) or '')
+        if found is not None and symbol is not None and symbol.name==found.name:
+            return False
+        provenance=[]
+        _,error=_find_matching_clauses_for_value([claim.strip().rstrip('.')],value,unit,registry,provenance=provenance)
+        if error is None and {'explicit','converted'} & set(provenance):
+            return False
+    return True
+
+
+def _undeclared_words(goal, claim, registry):
+    """Whether the answer gives its number a unit or a scale that the model leaves out of the goal."""
+    value=goal.get('value')
+    if goal.get('unit') is not None or isinstance(value,bool) or not isinstance(value,(int,float)):
+        return False
+    word=followed_by_word(claim,value)
+    _,error=_find_matching_clauses_for_value([claim.strip().rstrip('.')],value,None,registry)
+    symbol=registry.resolve_optional(symbol_before(claim,value) or '')
+    return error=='EXPLICIT_UNIT_DROPPED' or symbol is not None or bool(word and scale_words(word))
+
+
+def label_letters(text):
+    """Letters and digits only, so that m², m2 and m^2 are the same text."""
+    return ''.join(c for c in normalize('NFKC',text).casefold() if c.isalnum())
 
 
 def validate_asserted_value(goal, claim, state):
@@ -216,7 +265,8 @@ def capture_task(
         if 'value' not in g or type(g.get('polarity',1)) is not int or g.get('polarity',1) not in (1,-1):
             raise ContractError('INVALID_GOAL','value and polarity are required','interpretation')
         validate_asserted_value(g,claim,state)
-        scale=_goal_scale(g)
+        registry=unit_registry or PHYSICAL_UNITS
+        scale=_goal_scale(g,[s['document']['text'] for s in context.payload['sources']],registry)
         if g.get('unit') is not None and not isinstance(g['unit'],str):
             raise ContractError('INVALID_GOAL','unit must be text or null','interpretation')
         if g.get('unit') is not None and g.get('value') is not None:
@@ -282,6 +332,10 @@ def capture_task(
             goals[-1]['requested_unit'] = requested
         if scale is not None:
             goals[-1]['scale'] = scale
+        if _unstated_unit(g,claim,registry,scale):
+            goals[-1]['unit_supposed'] = True
+        if scale is None and _undeclared_words(g,claim,registry):
+            goals[-1]['unit_left_out'] = True
     return TaskSpec.create(dict(goals=goals,ambiguities=raw.get('ambiguities',[]),
                                 claim_coverage=claim_coverage(claim,goals),
                                 semantic_responsibility='model',semantic_review='not_assessed',

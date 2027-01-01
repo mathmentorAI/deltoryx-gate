@@ -1,8 +1,9 @@
 """Layer 5: check source bindings and execute structured goals. No LLM or original claim input."""
 from __future__ import annotations
 from dataclasses import asdict
+from fractions import Fraction
 import time
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 from ..semantic.models import EvidenceRef, canonical
 from .contracts import ContextBundle, TaskSpec, PremiseSet, DerivationPlan, VerificationReceipt, problem
 from .context import documents
@@ -26,7 +27,7 @@ from .proof_search import backward_slice, proof_verdict
 from .obligations import check_condition, presence_signature
 from .semantic_identity import check_observation, same_property, same_role, same_value
 from .quantities import measurement_witness, contextual_witness
-from .precision import rational, node_value, compare_display, display, measurement_groups
+from .precision import rational, node_value, compare_display, display, measurement_groups, power_of_ten
 
 CORE_VERSION='verification-core-3'
 
@@ -117,30 +118,81 @@ def _collect_expr_ops(expr: Any) -> tuple[str, ...]:
     return tuple(sorted(ops))
 
 
-def _expression_numbers(node: Any) -> list[Any]:
-    """Every number written in a proposed expression."""
-    if isinstance(node, Mapping):
-        return ([node['const']] if 'const' in node else []) + [n for v in node.values() for n in _expression_numbers(v)]
-    if isinstance(node, (list, tuple)):
-        return [n for v in node for n in _expression_numbers(v)]
-    return []
+# A term of a formula: the power of ten of its own numbers, the product of its other numbers, the scale of its data.
+PLAIN = (0, Fraction(1), Fraction(1))
+
+
+def _number_term(value: Any) -> tuple[int, Fraction, Fraction]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value:
+        return PLAIN
+    tens = power_of_ten(abs(value))
+    return (0, abs(rational(value)), Fraction(1)) if tens is None else (tens, Fraction(1), Fraction(1))
+
+
+def _terms(node: Any, inputs: Mapping[str, set]) -> set:
+    if not isinstance(node, Mapping):
+        return {PLAIN}
+    if 'const' in node:
+        return {_number_term(node['const'])}
+    if 'input' in node:
+        return inputs.get(node['input'], {PLAIN})
+    if isinstance(node.get('let'), Mapping):
+        inner = dict(inputs)
+        for name, value in node['let'].items():
+            inner[name] = _terms(value, inner)
+        return _terms(node.get('in'), inner)
+    return _combine(node.get('op'), [_terms(arg, inputs) for arg in node.get('args') or ()]) or {PLAIN}
+
+
+def _combine(op: Any, args: Sequence[set]) -> set:
+    if op not in ('mul', 'div') or not args:
+        return set().union(*args)
+    sign, out = 1 if op == 'mul' else -1, args[0]
+    for other in args[1:]:
+        # Only the terms with the largest effect are kept in a very long formula.
+        out = set(sorted({(a+sign*x, b*y**sign, c*z**sign) for a, b, c in out for x, y, z in other},
+                         key=lambda term: (-abs(term[0]), term))[:256])
+    return out
+
+
+def _removes(term: tuple[int, Fraction, Fraction]) -> bool:
+    """Whether the numbers of a term cancel the scale of its data, in one step or in several."""
+    tens, number, scale = term
+    if scale == 1:
+        return False
+    if scale < 1:
+        tens, number, scale = -tens, 1/number, 1/scale
+    return Fraction(10)**-tens >= scale or (number*Fraction(10)**tens).denominator % scale == 0
 
 
 def _undone_scale(row, records, operations):
     """The declared scale of a datum that the derivation removes again, when the answer states no scale.
 
-    The result then depends on a multiplier that a reader of the answer cannot see. Gate compares two declarations of
-    the model, the scale of the datum and the numbers in its own formula. It reads no words.
+    The result then depends on a multiplier that a reader of the answer cannot see. Gate follows the numbers that the
+    formulas of the model multiply and divide by. It reads no words.
     """
     if row['target'].get('scale') or row['derivation_status'] != 'valid':
         return None
-    leaves = [records[pid] for pid in (row.get('proof') or {}).get('operand_leaves') or () if pid in records]
-    numbers = [r['value'] for r in leaves if not r.get('scale')]
+    leaves = {pid: records[pid] for pid in (row.get('proof') or {}).get('operand_leaves') or () if pid in records}
+    scaled = [r['scale'] for r in leaves.values() if r.get('scale')]
+    if not scaled:
+        return None
+    terms = {}
+    for pid, record in leaves.items():
+        value = record['value']
+        # A datum of the case is not a conversion. An exact power of ten can be one, such as "1 million = 1000000".
+        own = PLAIN if record.get('scale') else _number_term(value)
+        terms[pid] = {(own[0], Fraction(1), rational((record.get('scale') or {}).get('factor', 1)))}
+    last = set()
     for step in row['verified_steps']:
-        numbers += _expression_numbers(getattr(operations.get(step['operation']), 'expression', None))
-    numbers = {rational(n) for n in numbers if isinstance(n, (int, float)) and not isinstance(n, bool)}
-    return next((r['scale'] for r in leaves if r.get('scale')
-                 and {rational(r['scale']['factor']), 1/rational(r['scale']['factor'])} & numbers), None)
+        args = [terms.get(pid, {PLAIN}) for pid in step['premises']]
+        operation = operations.get(step['operation'])
+        if operation is not None and operation.expression is not None:
+            last = _terms(operation.expression, dict(zip(operation.inputs, args)))
+        else:
+            last = _combine(step['operation'], args)
+        terms[step['conclusion_id']] = last
+    return scaled[0] if any(map(_removes, last)) else None
 
 
 def _signature(node, predicate):
@@ -654,6 +706,8 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
                               for pid in sorted(leaves) if records[pid].get('unit_provenance')=='inferred')
     row['assumptions'].extend(f'unit_shared_by_model:{pid}:{records[pid]["unit"]}'
                               for pid in sorted(leaves) if records[pid].get('unit_provenance')=='shared')
+    row['assumptions'].extend(f'unit_quoted_by_model:{pid}:{records[pid]["unit"]}'
+                              for pid in sorted(leaves) if records[pid].get('unit_provenance')=='quoted')
     diff_sides=[set((records[p].get('diff_binding') or {}).get('sides',[])) for p in leaves if records[p].get('diff_binding')]
     mode=goal['revision']
     if mode in ('head','added','change') and diff_sides:
@@ -670,7 +724,7 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             'Both numeric quantities must declare compatible units, or both must be dimensionless',
             computed_unit=conc.unit,
             goal_unit=goal['unit'],
-            required_change='Declare compatible units on conclusion and goal. Copy missing goal.unit verbatim from original_quote. For a changed interpretation return full goals with reinterpretation=true.')
+            required_change='Declare compatible units on conclusion and goal. Copy missing goal.unit verbatim from original_quote. If the claim gives a bare number, give goal.unit the unit of the source and goal.scale_factor with the scale_quote of the source. For a changed interpretation return full goals with reinterpretation=true.')
         row['derivation_status']='invalid';return
     def _node_has_annual_rate(node_id: str) -> bool:
         if node_id in records:
@@ -703,6 +757,10 @@ def _execute_goal(row,gp,goal,records,profile,catalog,proposed,docs,as_of,verifi
             ):
                 if 'annual_period_currency_unit_assumed' not in row['assumptions']:
                     row['assumptions'].append('annual_period_currency_unit_assumed')
+            elif (conc_u.dimension.startswith('currency:') and goal_u.dimension.startswith('currency:')
+                    and not goal.get('unit_supposed')):
+                # The answer states its currency and the sources give another one. No repair of the plan changes that.
+                row['different_currency'] = True
             else:
                 bad('INCOMPATIBLE_TARGET_DIMENSIONS',
                     f"Computed unit '{conc_u.name}' (dimension '{conc_u.dimension}') is incompatible with goal unit '{goal_u.name}' (dimension '{goal_u.dimension}'); a dimension mismatch is not a refutation",

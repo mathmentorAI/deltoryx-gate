@@ -387,7 +387,7 @@ def test_planner51_prompts_and_orchestration_hint():
     from claimlayer.v4 import orchestration
     from claimlayer.v4.plan_synthesis import BACKWARD_PROMPT
 
-    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-54"
+    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-55"
     assert "do NOT flag in issues that the field is unnecessary or unrelated to the objective" in REVIEW_PROMPT
     assert "boolean_basis='not_mentioned'" in REVIEW_PROMPT
     assert "Never reject both an authorized default branch and abstention" in REVIEW_PROMPT

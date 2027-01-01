@@ -56,6 +56,8 @@ def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
         level, reason = "inferred", "unit_inferred"
     elif record.get("scale"):
         level, reason = "cited", "scale_read_by_model"
+    elif record.get("unit_provenance") == "quoted":
+        level, reason = "cited", "unit_read_by_model"
     elif "sign_read_by_model" in checks:
         level, reason = "cited", "sign_read_by_model"
     elif record.get("kind") == "literal":
@@ -68,7 +70,7 @@ def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
         level, reason = "cited", "value_not_in_quote"
     return _item("reading", level, reason, claim_id=premise_id,
                  concept=str(record.get("concept") or record.get("predicate") or ""),
-                 value=value, unit=record.get("unit"), scale=record.get("scale"),
+                 value=value, unit=record.get("unit"), scale=record.get("scale"), unit_quote=record.get("unit_quote"),
                  entity=str(record.get("entity") or "") or None if reason == "owner_unclear" else None,
                  event=str(record.get("event") or "") or None if reason == "event_unclear" else None,
                  document_id=evidence.get("document_id"),
@@ -98,6 +100,9 @@ def comparison_item(goal: Mapping[str, Any], chain_level: str) -> dict[str, Any]
     """A disagreement settles the matter only when everything else in the chain is demonstrated."""
     outcome, relation = goal.get("formal_comparison"), (goal.get("precision") or {}).get("relation")
     fields = dict(goal_id=goal.get("goal_id"), **_asserted_and_derived(goal))
+    if goal.get("different_currency"):
+        # Only an exchange rate could relate the two amounts, so they neither agree nor contradict each other.
+        return _item("comparison", "open", "different_currency", **fields)
     if outcome == "satisfied":
         return _item("comparison", "demonstrated", "equal", **fields)
     if outcome == "contradicted" and relation == "compatible_if_rounded":
@@ -128,11 +133,18 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
             if any(c.isspace() for c in text) and ":" not in text.split()[0]:
                 items.append(_item("rule", "inferred", "declared_assumption", note=text))
         target = goal.get("target") or {}
-        if (target.get("scale") or {}).get("supposed") or goal.get("undone_scale"):
+        scale = target.get("scale") or {}
+        if scale.get("supposed") or goal.get("undone_scale") or target.get("unit_supposed"):
             shown = target if target.get("value") is not None else goal.get("conclusion") or {}
-            items.append(_item("reading", "inferred", "scale_undeclared", goal_id=goal.get("goal_id"),
+            left_out = goal.get("undone_scale") or (scale if scale.get("quote") else None)
+            reason = "scale_undeclared" if scale.get("supposed") or goal.get("undone_scale") else "unit_undeclared"
+            items.append(_item("reading", "inferred", reason, goal_id=goal.get("goal_id"),
                                concept=str(target.get("concept") or target.get("predicate") or ""),
-                               value=shown.get("value"), unit=shown.get("unit"), left_out=goal.get("undone_scale")))
+                               value=shown.get("value"), unit=shown.get("unit"), left_out=left_out))
+        if target.get("unit_left_out"):
+            items.append(_item("reading", "inferred", "unit_left_out", goal_id=goal.get("goal_id"),
+                               concept=str(target.get("concept") or target.get("predicate") or ""),
+                               value=target.get("value")))
     # A passage that matters and has no rule leaves the chain open, whatever the passage is about.
     items.extend(_item("completeness", "open", "rule_missing", document_id=row["document_id"],
                        quote=row["quote"], note=row["reason"]) for row in unused if row["status"] == "rule_missing")

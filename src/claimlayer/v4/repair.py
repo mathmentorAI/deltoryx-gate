@@ -41,7 +41,7 @@ def retain_fact(old, new, restored):
         if all(new.get(k) in (None, old.get(k)) for k in ANCHOR):
             inherit(old, new, ANCHOR, name, restored)
     if old.get('unit') == new.get('unit') and all(old.get(k)==new.get(k) for k in ANCHOR):
-        inherit(old, new, ('shared_unit_span', 'scale_factor', 'scale_quote'), name, restored)
+        inherit(old, new, ('shared_unit_span', 'unit_quote', 'scale_factor', 'scale_quote'), name, restored)
 
 
 def obligations(goal):
@@ -162,7 +162,7 @@ def validation_state(event):
             signature.update(value=goal['scale']['written'], scale_factor=goal['scale']['factor'],
                              scale_quote=goal['scale']['quote'])
         # A registered unit alone does not establish that the claim uses it.
-        if signature.get('unit') and (
+        if signature.get('unit') and not goal.get('unit_supposed') and (
                 any('goal_unit' in i for i in row.get('issues', []))
                 or not fills_units([{**signature, 'unit':None}], [signature])):
             signature.pop('unit')
@@ -178,7 +178,7 @@ def validation_state(event):
             continue
         if rec['kind'] not in ('literal', 'quote') or rec['unit_provenance'] not in ('none', 'explicit'):
             continue
-        if item.get('measurement_group') or item.get('shared_unit_span') or item.get('scale_factor'):
+        if item.get('measurement_group') or item.get('shared_unit_span') or item.get('unit_quote') or item.get('scale_factor'):
             continue
         if rec['kind']=='quote' and (item.get('unit') or item.get('value') not in (None, rec['value'])):
             continue

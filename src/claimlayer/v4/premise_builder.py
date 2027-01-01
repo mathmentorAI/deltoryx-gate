@@ -8,7 +8,7 @@ from ..semantic.models import EvidenceRef, SourceDocument
 from .contracts import ContextBundle, TaskSpec, PremiseSet, ContractError, problem
 from .context import documents
 from .diff_evidence import parse_unified_diff, verify_diff_presence, diff_premise_metadata, find_revision_pair
-from .precision import declared_scale, display, enclosures, is_written, rational
+from .precision import declared_scale, display, enclosures, is_written, rational, unit_named
 from .premise_grounding import verify_premise_grounding, _quantity_spans
 from .reconstruction import premise_fidelity
 from .semantic_identity import property_identity
@@ -28,7 +28,9 @@ REPAIR_GUIDANCE={
     'INCOMPLETE_SCALE':'Declare scale_factor and scale_quote together, or leave both null.',
     'INVALID_SCALE_FACTOR':'scale_factor is the power of ten that multiplies the number as written, for example 1000 for a table in thousands. Use null when the number has no scale.',
     'SCALE_QUOTE_NOT_FOUND':'scale_quote must be an exact substring of the same document, the words that state the scale.',
+    'SCALE_WORDS_DISAGREE':'The words in scale_quote state another multiplier. Correct scale_factor or quote the words that govern this number.',
     'SCALE_ALREADY_APPLIED':'With a scale, value is the number exactly as written in the cited text. Gate multiplies it.',
+    'UNIT_QUOTE_NOT_FOUND':'unit_quote must be an exact substring of the same document, the words that state the unit of the number.',
     'SCALE_NEEDS_LITERAL':'A scale applies only to a literal number written in the source.',
     'DIRECTION_SIGN_MISMATCH':'Offsets toward the past (before, earlier, ago, antes, hace) must be NEGATIVE numbers with direction="before"; toward the future POSITIVE with direction="after".',
     'EVENT_VALUE_MISMATCH':'Check the referenced event against the competing source clause.',
@@ -251,6 +253,16 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
             raise ValueError('INVALID_SHARED_UNIT_SPAN')
         origin = 'shared'
         checks.append('shared_unit_span_bound')
+    unit_quote = raw.get('unit_quote')
+    if unit_quote is not None:
+        if not isinstance(unit_quote, str) or not unit_quote.strip() or unit_quote not in doc.text:
+            raise ValueError('UNIT_QUOTE_NOT_FOUND')
+        if unit is None or origin != 'inferred':
+            unit_quote = None
+        elif unit_named(unit_quote, unit, registry):
+            # The unit is in the source, away from the number. That it governs this number is the model's reading.
+            origin = 'quoted'
+            checks.append('unit_read_by_model')
     transformation = None if fixed else dict(source_text=ev_dict['quote'], interpreted_value=value,
                                               interpreted_unit=unit, responsibility='model')
     group = raw.get('measurement_group')
@@ -263,10 +275,12 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
                   revision_mode=presence['side'] if presence else raw.get('revision_mode','source'),evidence=ev_dict,
                   checks_passed=list(dict.fromkeys(checks)),value_fixed_by_source=fixed,
                   semantic_origin='source_procedure' if kind in ('quote','diff_presence') else 'model',
-                  grade='A' if fixed and scale is None and origin not in ('inferred','shared') and not (UNCLEAR | SIGN_READ) & set(checks) else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
+                  grade='A' if fixed and scale is None and origin not in ('inferred','shared','quoted') and not (UNCLEAR | SIGN_READ) & set(checks) else 'E',diff=diff,diff_binding=binding,diff_presence=presence,
                   event=raw.get('event',''),direction=raw.get('direction'),anchor_reference=raw.get('anchor_reference'))
     if scale is not None:
         result['scale'] = scale
+    if unit_quote is not None:
+        result['unit_quote'] = unit_quote
     if reclassified_by_gate is not None:
         result['model_declared_kind'] = kind
         result['reclassified_by_gate'] = reclassified_by_gate

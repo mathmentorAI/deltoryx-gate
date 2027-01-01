@@ -42,7 +42,8 @@ value was obtained does not state a difference. Use rule_missing when the establ
 limit, adjust or replace this value for this subject and no rule in the sources says so. Use incomplete when the
 item lacks something that the question or the sources give it, such as a unit, a scale, a qualifier or a condition. When a
 fact has scale, its value is the written number times factor. Check that quote means that factor and governs this row and
-column of the source. If another scale governs it, use other_value. A result computed from
+column of the source. If another scale governs it, use other_value. Do the
+same with unit_quote and the unit. A result computed from
 such facts is already in whole units and lacks no scale. For these
 three give document_id, an exact quote and a reason that names the other value, the missing rule or what is lacking.
 Otherwise use settled and leave document_id, quote and reason empty. Do not challenge an item for style, rounding or

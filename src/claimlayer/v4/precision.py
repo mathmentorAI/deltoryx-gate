@@ -1,6 +1,8 @@
 """Bounded rational arithmetic and non-authorizing display precision checks."""
 from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
+from itertools import takewhile
+import math
 import re
 
 
@@ -84,11 +86,32 @@ def power_of_ten(value):
     return n.exponent - d.exponent if n.digits == d.digits == (1,) else None
 
 
+def letter_runs(text):
+    """The words of a text, without digits or signs."""
+    return ''.join(c if c.isalpha() else ' ' for c in text).split()
+
+
+def scale_words(quote):
+    """The multipliers that the number reader of Gate finds in these words, each word on its own.
+
+    The reader understands a multiplier only between a number and a unit, so each word is read in that place.
+    """
+    from .fidelity import _extract_typed_v4_quantity_details
+    from .vocabulary import PHYSICAL_UNITS
+    found = set()
+    for word in letter_runs(quote):
+        for magnitude, unit, *_ in _extract_typed_v4_quantity_details(f'1 {word} USD', PHYSICAL_UNITS)[0]:
+            if unit == 'USD' and (power_of_ten(magnitude) or 0) > 0:
+                found.add(int(magnitude))
+    return found
+
+
 def declared_scale(factor, quote, text):
     """Check a multiplier that the model declares, such as a table given in thousands.
 
-    Gate checks that it is a power of ten and that the quote is in the text. That the words of the quote mean this
-    multiplier, and that they govern this number, is the model's reading. Gate has no list of scale words here.
+    Gate checks that it is a power of ten and that the quote is in the text. If the number reader of Gate understands
+    the words of the quote, they cannot mean another multiplier. Otherwise their meaning is the model's reading, and so
+    is, in every case, that they govern this number.
     """
     if (factor is None) != (quote is None):
         raise ValueError('INCOMPLETE_SCALE')
@@ -99,39 +122,59 @@ def declared_scale(factor, quote, text):
         raise ValueError('INVALID_SCALE_FACTOR')
     if not isinstance(quote, str) or not quote.strip() or quote not in text:
         raise ValueError('SCALE_QUOTE_NOT_FOUND')
+    read = scale_words(quote)
+    if read and 10 ** exponent not in {*read, math.prod(read)}:
+        raise ValueError('SCALE_WORDS_DISAGREE')
     return 10 ** exponent
 
 
-def is_written(text, value):
-    """Whether the text contains this number in digits, with either notation and any sign."""
+def unit_named(quote, unit, registry):
+    """Whether the quoted words name this unit, as far as the unit registry of Gate can tell.
+
+    A symbol after a letter, as in "S$", can be another unit, so it does not count.
+    """
+    def names(token):
+        found = registry.resolve_optional(token)
+        return found is not None and found.name == unit
+    symbols = [c for i, c in enumerate(quote) if not c.isalnum() and not c.isspace() and not (i and quote[i-1].isalpha())]
+    compound = [t.strip('()[]{},;:.') for t in quote.split()]
+    return any(names(t) for t in [*letter_runs(quote), *symbols, *compound] if t)
+
+
+def _places(text, value):
+    """Where the text writes this number in digits, with either notation and any sign."""
     target = abs(rational(value))
     for m in TOKEN.finditer(text):
         try:
             if written_as(m.group().lstrip('+-'), target) is not None:
-                return True
+                yield m
         except (ValueError, InvalidOperation):
             continue
-    return False
+
+
+def followed_by_word(text, value):
+    """The word that stands right after this number, as in "318 thousand"."""
+    after = (''.join(takewhile(str.isalpha, text[m.end():].lstrip())) for m in _places(text, value))
+    return next(filter(None, after), None)
+
+
+def symbol_before(text, value):
+    """The symbol that stands right before this number, as in "$-318"."""
+    before = (text[:m.start()].rstrip(' +-')[-1:] for m in _places(text, value))
+    return next((c for c in before if c and not c.isalnum()), None)
+
+
+def is_written(text, value):
+    """Whether the text contains this number in digits, with either notation and any sign."""
+    return any(True for _ in _places(text, value))
 
 
 def enclosures(text, value):
     """For each place where the text writes this number, whether parentheses enclose it and nothing else."""
-    target, found = abs(rational(value)), []
-    for m in TOKEN.finditer(text):
-        try:
-            if written_as(m.group().lstrip('+-'), target) is None:
-                continue
-        except (ValueError, InvalidOperation):
-            continue
-        before, after = '', ''
-        for c in reversed(text[:m.start()]):
-            if c.isalnum() or c in '()':
-                before = c
-                break
-        for c in text[m.end():]:
-            if c.isalnum() or c in '()':
-                after = c
-                break
+    found = []
+    for m in _places(text, value):
+        before = next((c for c in reversed(text[:m.start()]) if c.isalnum() or c in '()'), '')
+        after = next((c for c in text[m.end():] if c.isalnum() or c in '()'), '')
         found.append(before == '(' and after == ')')
     return found
 

@@ -1188,6 +1188,7 @@ GRADE_E_REASON_CODES: tuple[str, ...] = (
     "sign_read",
     "scale_declared",
     "unit_shared",
+    "unit_quoted",
     "unit_inferred",
     "unit_converted",
     "unit_explicit_interpreted",
@@ -1230,6 +1231,8 @@ def _classify_grade_e_premise(premise_id: str, record: Mapping[str, Any]) -> dic
     elif kind == "literal":
         if u_origin == "shared" or "shared_unit_span_bound" in checks:
             code, priority = "unit_shared", "low"
+        elif u_origin == "quoted":
+            code, priority = "unit_quoted", "low"
         elif u_origin == "inferred" or "unit_inferred" in checks:
             code, priority = "unit_inferred", "medium"
         else:

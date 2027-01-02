@@ -44,7 +44,7 @@ def challenged_items(items, ids, sources):
         raise ValueError(f'account needs exactly one entry for each of: {", ".join(sorted(ids))}')
     open_items = [row for row in items if row['status'] != 'settled']
     for row in open_items:
-        if (row['status'] not in ('other_value','rule_missing','incomplete') or not row['reason'].strip()
+        if (row['status'] not in ('other_value','unsettled','rule_missing','incomplete') or not row['reason'].strip()
                 or not row['quote'].strip() or row['quote'] not in docs.get(row['document_id'], '')):
             raise ValueError(f'{row["id"]}: a challenged item needs an exact quote and a reason')
     return [dict(row) for row in open_items]
@@ -70,7 +70,9 @@ def unused_evidence(items, ids, sources):
 
 
 def partition_assumed_inputs(items, verification):
-    """Separate unmet_inputs whose exact semantic_id matches a used boolean_basis='not_mentioned' premise."""
+    """Separate unmet_inputs whose exact semantic_id matches a used yes/no premise that no source states.
+
+    The derivation has a value for them, and the reader is asked about it."""
     used_leaves = set()
     for goal in verification.get('goals') or ():
         if not isinstance(goal, dict):
@@ -91,7 +93,7 @@ def partition_assumed_inputs(items, verification):
             continue
         pid = str(rec.get('claim_id') or '')
         sem_id = rec.get('semantic_id')
-        if pid in used_leaves and rec.get('boolean_basis') == 'not_mentioned' and isinstance(sem_id, str) and sem_id:
+        if pid in used_leaves and rec.get('boolean_basis') in ('not_mentioned','not_examined','inferred') and isinstance(sem_id, str) and sem_id:
             assumed_by_sem[sem_id] = pid
 
     remaining = []

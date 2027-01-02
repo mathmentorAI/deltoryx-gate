@@ -27,10 +27,11 @@ and scoped entity as in concept_registry. Identify omitted inputs for the ORIGIN
 objective even on an abstention. Inspect all applicable requirements independently
 of the reason given. Return unmet_inputs for necessary inputs missing in the sources,
 including other inputs besides the one tested. Do not list unused branches, convertible
-data, or inputs supplied by derivation. Each item must have entity, concept (resolved
+data, or inputs supplied by derivation, even if their value is open. Each item must have entity, concept (resolved
 unit-neutral name, never @ref), event (empty string if none), description, document_id,
 quote (exact source substring requiring this input). If an answer omits a required
-available input, flag it in issues.
+available input, flag it in issues. Raise an issue only for an error that a corrected derivation would remove. A doubt
+that the sources leave open is not an issue, because no derivation can settle it: declare it as unsettled in account.
 Then challenge every item. In account return exactly one entry for each ID in account_ids, which are the facts
 and the questions. Ask of each one: does anything in the sources, or in the established method for this quantity, give it
 another value? Each entry has id, status, value, unit, document_id, quote and reason. Use status other_value when another passage
@@ -44,13 +45,16 @@ difference in words: another subject, another property, or a moment outside the 
 for. A second reading, a repeat or a later one inside that moment or period is another value of the same datum, and so is
 one that does not say when or how it was obtained. declared_doubts lists what the derivation left undecided. Whenever one
 of them is about the value of a datum, report here or in unused the value that it did not use. Use rule_missing when the established method would
-limit, adjust or replace this value for this subject and no rule in the sources says so. Use incomplete when the
+limit, adjust or replace this value for this subject and no rule in the sources says so. Use unsettled when
+the sources do not decide whether the value in use holds for what the rule asks, such as an ambiguous finding or a
+measurement under other conditions. The person decides. Use incomplete when the
 item lacks something that the question or the sources give it, such as a unit, a scale, a qualifier or a condition. When a
 fact has scale, its value is the written number times factor. Check that quote means that factor and governs this row and
 column of the source. If another scale governs it, use other_value. Do the
 same with unit_quote and the unit. A result computed from
 such facts is already in whole units and lacks no scale. For these
-three give document_id, an exact quote and a reason that names the other value, the missing rule or what is lacking.
+four give document_id, an exact quote and a reason that names the other value, the missing rule, what is lacking or what
+is open.
 An ID that ends in :parts asks about a sum
 or an average: is there another part of the same whole in the sources that the derivation leaves out? If so, use
 incomplete and quote that part. A part that the question excludes is not missing. Parts that add up to a total that
@@ -63,7 +67,8 @@ quantity and that no step uses. Each item has document_id, quote (exact source s
 reason. First state the fact in other_value_of: the ID in account_ids of the datum for which this passage gives a
 different value, by the same test as above, with that value and unit, or an empty string and two nulls. It does not matter there which value is right. Then judge the
 rest of the passage in status.
-Use status rule_missing when the passage states something that would normally change an input, a limit, a branch,
+A passage that leaves open a
+datum of the derivation belongs to account as unsettled, not here: one doubt is one entry. Use status rule_missing when the passage states something that would normally change an input, a limit, a branch,
 a term or an adjustment of this quantity, but no rule in the sources says how to treat it. Name that rule in reason.
 Use your knowledge of how such quantities are determined. The choice between two values is not a missing rule. Use status no_effect when the passage does not change
 the result, and say why. That is never your conclusion about a passage with a value for a datum in use: put that datum in
@@ -75,7 +80,7 @@ EXTRA_FIELDS = {
     "account": {"type":"array","items":{"type":"object","additionalProperties":False,
         "required":["id","status","value","unit","document_id","quote","reason"],
         "properties":{"id":{"type":"string"},
-                      "status":{"type":"string","enum":["settled","other_value","rule_missing","incomplete"]},
+                      "status":{"type":"string","enum":["settled","other_value","unsettled","rule_missing","incomplete"]},
                       "value":{"type":["number","string","boolean","null"]},"unit":{"type":["string","null"]},
                       "document_id":{"type":"string"},"quote":{"type":"string"},"reason":{"type":"string"}}}},
     "unused": {"type":"array","items":{"type":"object","additionalProperties":False,

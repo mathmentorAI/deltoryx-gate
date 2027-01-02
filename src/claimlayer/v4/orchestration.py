@@ -430,7 +430,7 @@ class ClaimVerifier:
                                 if not findings:
                                     findings=selector_findings(proposal['selectors'],trial,bundle.payload['sources'])
                                     trial['selector_review']=proposal['selectors']
-                                if not findings:
+                                try:
                                     trial['semantic_review']='no_objection'
                                     validated_unmet=unmet_inputs(proposal['unmet_inputs'],bundle.payload['sources'])
                                     remaining_unmet, assumed_list = partition_assumed_inputs(validated_unmet, trial)
@@ -446,6 +446,10 @@ class ClaimVerifier:
                                     certify(trial,plan.payload,profile.effective_unit_registry())
                                     trial['repair_checks']=list(pending)
                                     trial['objective_progress']=progress(continuity,trial,proposal,profile.effective_unit_registry())
+                                except ValueError:
+                                    # An objection stands by itself. Without one, the rest of the review has to be complete.
+                                    if not findings:
+                                        raise
                             else:
                                 findings=review_findings(proposal,bundle.payload["sources"]) if review.ok else None
                         except ValueError as exc:
@@ -489,6 +493,7 @@ class ClaimVerifier:
                         vp['concept_registry']=reviewed_registry(continuity,vp,concepts)
                     verification=VerificationReceipt.create(vp,producer=verification.producer,
                                                             parents=[bundle,task,premises,plan])
+                stands=False
                 if needs_repair and not _repair_feedback(issues):
                     open_obs = [g['missing_premises'] for g in vp['goals']]
                     ob_summaries = []
@@ -522,6 +527,8 @@ class ClaimVerifier:
                                            for i in _repair_feedback(issues)])
                     event['repeated_defect']=last_failure==fingerprint
                     last_failure=fingerprint
+                    # The same objection twice is not a slip. The reader sees it instead of a third attempt.
+                    stands=event['repeated_defect'] and bool(vp.get('review_findings')) and vp['derivation_status']=='valid'
                 event.update(status='rejected' if needs_repair else 'completed',
                              issues=issues,verification=verification.to_dict(),artifacts=dict(
                                  task=task.to_dict(),premises=premises.to_dict(),plan=plan.to_dict()))
@@ -552,7 +559,7 @@ class ClaimVerifier:
                     event['status']='provider_error'
                     feedback=[i for i in issues if i['stage']=='infrastructure']
                     break
-                if not needs_repair:break
+                if not needs_repair or stands:break
             except (ContractError,ValueError,TypeError,KeyError,IndexError) as exc:
                 issue=exc.to_dict() if isinstance(exc,ContractError) else problem('MALFORMED_PROPOSAL',str(exc),stage='planning',detected_by='layer_contracts',repair_owner='planning')
                 failure=digest([issue.get('code'),issue.get('message')])

@@ -406,6 +406,8 @@ def format_assurance(assurance: Mapping[str, Any]) -> str:
                 text += " (la fuente no lo menciona)"
             elif item["reason"] == "not_examined":
                 text += f" (la fuente dice que no se ha examinado: «{item['quote']}»)"
+            elif item["reason"] == "unsettled":
+                text += f" (la fuente no lo deja claro, «{item['quote']}»: {item['note']})"
             elif item["reason"] == "owner_unclear":
                 text += f" (el modelo lo atribuye a {item['entity']}; la frase no lo dice)"
             elif item["reason"] == "other_value":
@@ -428,6 +430,8 @@ def format_assurance(assurance: Mapping[str, Any]) -> str:
                 text += f" ({item['note']})"
         elif item["reason"] == "parts_missing":
             text = f"a la suma le falta «{item['quote']}»: {item['note']}"
+        elif item["reason"] in ("objection", "input_missing"):
+            text = f"{'la revisión objeta' if item['reason'] == 'objection' else 'falta un dato'}: {item['note']}"
         elif item["reason"] in ("rule_missing", "incomplete"):
             what = "falta una regla" if item["reason"] == "rule_missing" else "falta completar un dato"
             text = f"{what} para «{item['quote']}»: {item['note']}"
@@ -534,7 +538,8 @@ def answer_resolution(vp, disposition, progress, state):
     response = dict(status='review_required', candidate=None, automatically_substituted=False)
     goals = vp.get('goals',[])
     if (disposition!='INFORM' or vp.get('derivation_status')!='valid'
-            or vp.get('semantic_review')!='no_objection' or len(goals)!=1):
+            or vp.get('semantic_review')!='no_objection' or len(goals)!=1
+            or vp.get('unmet_inputs') and state and state['response_kind'] in ('answer','question')):
         return response
     g = goals[0]
     response['submitted'] = g['target']
@@ -586,6 +591,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
     dependencies_current=verification.depends_on(context) and (task is None or verification.depends_on(task))
     state=context.payload.get('continuity')
     progress=vp.get('objective_progress')
+    flagged=vp.get('semantic_review')=='flagged'
     if state and not progress:
         progress=dict(key=state['key'],turn=state['turn'],status='open',answer_goals=[],
                       checks=[dict(obligation_id=i['obligation_id'],kind=i['kind'],category=i['category'],status='open',current_id=None)
@@ -596,7 +602,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         disposition='ESCALATE';escalation_category='infrastructure_error';reasons.append('PROVIDER_ERROR')
     elif capacity_limit:
         disposition='ESCALATE';escalation_category='capacity_limit';reasons.append('CAPACITY_LIMIT_EXCEEDED')
-    elif vp.get('semantic_review') in ('failed','flagged'):
+    elif vp.get('semantic_review')=='failed' or flagged and (action_policy is not None or vp['derivation_status']!='valid'):
         disposition='ESCALATE';escalation_category='planner_defect';reasons.append('SEMANTIC_REVIEW_UNRESOLVED')
     elif vp['derivation_status']=='incomplete':
         has_missing_premises = any(bool(g.get('missing_premises')) for g in goals)
@@ -624,11 +630,11 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
                                 reasons.append(cs)
     elif vp['derivation_status']!='valid':
         disposition='ESCALATE';escalation_category='planner_defect';reasons.append('PLANNER_OR_FORMAL_DEFECT')
-    elif vp.get('unmet_inputs') and state and state['response_kind'] in ('answer','question'):
+    elif action_policy is not None and vp.get('unmet_inputs') and state and state['response_kind'] in ('answer','question'):
         disposition='ESCALATE'
         escalation_category='insufficient_evidence'
         reasons.append('UNMET_SOURCE_REQUIREMENTS')
-    elif state and progress['status']!='fulfilled' and all(g['formal_comparison']=='satisfied' for g in goals):
+    elif not flagged and not vp.get('unmet_inputs') and state and progress['status']!='fulfilled' and all(g['formal_comparison']=='satisfied' for g in goals):
         disposition='ESCALATE';escalation_category='objective_unresolved';reasons.append('OPEN_PROOF_OBLIGATIONS')
     elif action_policy is None:
         threshold_breaches=[]
@@ -676,8 +682,11 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         escalation_category = 'unmentioned_assumptions'
         reasons.append('UNMENTIONED_ASSUMPTIONS_REQUIRE_REVIEW')
     is_question = bool(state and state['response_kind'] == 'question')
+    unmet = (vp.get('unmet_inputs') or ()) if state and state['response_kind'] in ('answer','question') else ()
     assurance = (build_assurance(goals, _with_cited_rules(vp), challenged=vp.get('challenged') or (), unused=vp.get('unused') or (),
                                  without_effect=vp.get('readings_without_effect') or (),
+                                 objections=(vp.get('review_findings') or ()) if flagged else (),
+                                 unmet=unmet,
                                  is_question=is_question)
                  if disposition in ('INFORM', 'PASS') and vp['derivation_status'] == 'valid' else None)
     semantic_review_val = vp.get('semantic_review', 'not_assessed')
@@ -724,7 +733,7 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         payload['human_summary'] += _format_quote_concept_pairs(quote_concept_pairs)
     elif unmentioned_assumptions:
         payload['human_summary'] += _format_unmentioned_assumptions(unmentioned_assumptions)
-    payload['claim_assessment']=('review_required' if vp.get('semantic_review') in ('failed','flagged')
+    payload['claim_assessment']=('review_required' if unmet or vp.get('semantic_review') in ('failed','flagged')
                                  else 'partial' if not coverage.get('complete') else 'all_spans_covered')
     payload['proof_verdicts'] = [
         dict(goal_id=g.get('goal_id'), verdict=g.get('proof_verdict','unverified'),

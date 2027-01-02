@@ -281,7 +281,7 @@ def test_omitted_boolean_basis_stays_undetermined_without_repair():
 
 
 def test_prompt_version_bumped_and_schema_supports_not_mentioned():
-    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-56"
+    assert DERIVATION_PLANNER_PROMPT_VERSION == "gate-layers-planner-57"
     schema = build_named_schema(["doc_1"], ["kg"])
     variants = schema["properties"]["facts"]["items"]["anyOf"]
     assert len(variants) == 3
@@ -384,7 +384,7 @@ def test_empty_strings_treated_as_null_and_stray_note_ignored():
 def test_review_payload_carries_boolean_basis_fields():
     from claimlayer.v4.obligations import REVIEW_MODE, REVIEW_PROMPT, review_payload
 
-    assert REVIEW_MODE == "source_rule_review_v26"
+    assert REVIEW_MODE == "source_rule_review_v28"
     assert "boolean_basis='stated'" in REVIEW_PROMPT
     assert "boolean_basis='inferred'" in REVIEW_PROMPT
     assert "boolean_basis='not_mentioned'" in REVIEW_PROMPT
@@ -507,6 +507,19 @@ def test_not_mentioned_confidence_interval_not_better_than_stated():
     ci_nm = res_nm.verification.payload["goals"][0]["confidence_interval"]
     assert ci_nm["lower"] <= ci_stated["lower"]
     assert ci_nm["width"] >= ci_stated["width"]
+
+
+def _assert_missing_datum_is_open(result):
+    from claimlayer.v4.assurance import confirmable, with_confirmation
+
+    d = result.decision.payload
+    missing = [i for i in d["assurance"]["items"] if i["reason"] == "input_missing"]
+    assert len(missing) == 1 and not confirmable(missing[0])
+    everything = range(len(d["assurance"]["items"]))
+    assert with_confirmation(d["assurance"], list(everything))["level"] == "open"
+    assert d["response_status"] == "open" and not d["authorized"]
+    assert d["claim_assessment"] == d["answer_resolution"]["status"] == "review_required"
+    assert d["gate_conclusion"] is None
 
 
 def test_unmet_inputs_partition_by_exact_semantic_id_and_escalate_cases():
@@ -634,7 +647,7 @@ def test_unmet_inputs_partition_by_exact_semantic_id_and_escalate_cases():
     assert dp_pol["escalation_category"] == "unmentioned_assumptions"
     assert "Resultado condicionado a suposiciones por datos no mencionados:" in dp_pol["human_summary"]
 
-    # 3. Missing datum without a premise -> ESCALATE
+    # 3. Missing datum without a premise -> the calculation is shown, never as settled, and nobody can confirm it away
     res_no_prem = verify_claim(
         sources,
         claim,
@@ -643,11 +656,10 @@ def test_unmet_inputs_partition_by_exact_semantic_id_and_escalate_cases():
         model=_StubModel([proposal, _review_with_unmet("Shipment 404", "package weight", "arrival")]),
         max_retries=0,
     )
-    assert res_no_prem.decision.payload["disposition"] == "ESCALATE"
-    assert "UNMET_SOURCE_REQUIREMENTS" in res_no_prem.decision.payload["reasons"]
+    _assert_missing_datum_is_open(res_no_prem)
     assert "Resultado condicionado a suposiciones por datos no mencionados:" in res_no_prem.decision.payload["human_summary"]
 
-    # 4. Different subject (entity) -> ESCALATE
+    # 4. Different subject (entity) -> also missing
     res_diff_subj = verify_claim(
         sources,
         claim,
@@ -656,10 +668,9 @@ def test_unmet_inputs_partition_by_exact_semantic_id_and_escalate_cases():
         model=_StubModel([proposal, _review_with_unmet("Shipment 999", "customs seal tampering", "arrival")]),
         max_retries=0,
     )
-    assert res_diff_subj.decision.payload["disposition"] == "ESCALATE"
-    assert "UNMET_SOURCE_REQUIREMENTS" in res_diff_subj.decision.payload["reasons"]
+    _assert_missing_datum_is_open(res_diff_subj)
 
-    # 5. Different event -> ESCALATE
+    # 5. Different event -> also missing
     res_diff_event = verify_claim(
         sources,
         claim,
@@ -668,8 +679,7 @@ def test_unmet_inputs_partition_by_exact_semantic_id_and_escalate_cases():
         model=_StubModel([proposal, _review_with_unmet("Shipment 404", "customs seal tampering", "departure")]),
         max_retries=0,
     )
-    assert res_diff_event.decision.payload["disposition"] == "ESCALATE"
-    assert "UNMET_SOURCE_REQUIREMENTS" in res_diff_event.decision.payload["reasons"]
+    _assert_missing_datum_is_open(res_diff_event)
 
     # 6. Premise NOT used in proof -> stays in unmet_inputs
     rem, ass = partition_assumed_inputs(

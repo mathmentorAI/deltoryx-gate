@@ -84,6 +84,12 @@ def mark_effects(checked: dict[str, Any], proposed: Sequence[Mapping[str, Any]],
         if record.get("kind") == "interpreted" and isinstance(record.get("value"), bool) and record.get("boolean_basis") != "stated":
             doubts.append((pid, {**record, "value": not record["value"]}))
             owners.append(pid)
+    for row in checked.get("challenged") or ():
+        # The source is not clear about a reading that the model takes as stated.
+        record = records.get(row["id"]) if row["status"] == "unsettled" and row["id"] in used else None
+        if record and record.get("kind") == "interpreted" and isinstance(record.get("value"), bool):
+            doubts.append((row["id"], {**record, "value": not record["value"]}))
+            owners.append(row)
     rows = [(row["id"], row) for row in checked.get("challenged") or () if row["status"] == "other_value"]
     rows += [(row["other_value_of"], row) for row in checked.get("unused") or () if row["other_value_of"]]
     for pid, row in rows:

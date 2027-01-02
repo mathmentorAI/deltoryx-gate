@@ -110,7 +110,8 @@ def _cmd_verify_claim(args: argparse.Namespace) -> int:
     print(rendered)
     status = result.decision.payload["disposition"]
     if status in ("PASS", "INFORM"):
-        return 0
+        # An objection that stands, or a missing datum, is shown with its calculation. It is not a success for a script.
+        return 3 if result.decision.payload.get("claim_assessment") == "review_required" else 0
     if status == "RETRY":
         return 2
     return 3

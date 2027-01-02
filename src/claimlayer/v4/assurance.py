@@ -122,9 +122,32 @@ def comparison_item(goal: Mapping[str, Any], chain_level: str) -> dict[str, Any]
     return _item("comparison", "open", "not_compared", **fields)
 
 
+def _harmless(row: Mapping[str, Any], without_effect: Sequence[str]) -> bool:
+    return row.get("effect") == "same_answer" or row["id"] in without_effect
+
+
+def _unsettle(items: list[dict[str, Any]], row: Mapping[str, Any], *, whole: bool, harmless: bool) -> None:
+    """Ask about a datum that the sources leave open. One datum is one question, whoever raises it."""
+    if harmless or whole and any(i["level"] not in SETTLED for i in items):
+        return
+    if whole:
+        items.append(_item("completeness", "open", "incomplete", claim_id=row["id"], document_id=row["document_id"],
+                           quote=row["quote"], note=row["reason"]))
+        return
+    for n, item in enumerate(items):
+        if item["link"] == "reading" and item.get("claim_id") == row["id"] and item["reason"] != "other_value":
+            if item["level"] in SETTLED:
+                # The passage speaks about the datum, so the rule about what nobody mentions no longer settles it.
+                items[n] = {**{k: v for k, v in item.items() if k != "cited_rule"}, "level": "inferred", "reason": "unsettled",
+                            "document_id": row["document_id"], "quote": row["quote"], "note": row["reason"]}
+            else:
+                items[n] = {**item, "note": row["reason"]}
+
+
 def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[str, Mapping[str, Any]]],
                     *, challenged: Sequence[Mapping[str, Any]] = (),
                     unused: Sequence[Mapping[str, Any]] = (), without_effect: Sequence[str] = (),
+                    objections: Sequence[Mapping[str, Any]] = (), unmet: Sequence[Mapping[str, Any]] = (),
                     is_question: bool = False) -> dict[str, Any]:
     """Return every supporting item with its level, and the level of the whole chain."""
     items = [reading_item(pid, record) for pid, record in leaves]
@@ -158,11 +181,20 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
             items.append(_item("reading", "inferred", "unit_left_out", goal_id=goal.get("goal_id"),
                                concept=str(target.get("concept") or target.get("predicate") or ""),
                                value=target.get("value")))
-    # A passage that matters and has no rule leaves the chain open, whatever the passage is about.
-    items.extend(_item("completeness", "open", "rule_missing", document_id=row["document_id"],
-                       quote=row["quote"], note=row["reason"]) for row in unused if row["status"] == "rule_missing")
-    # Something in the sources or in the known method would give a supporting item another value.
     known = {pid: record for pid, record in leaves}
+    # A passage that matters and has no rule leaves the chain open, whatever the passage is about.
+    # The same passage, already a question about the datum that it leaves open, is that question and not a second doubt.
+    asked = [row for row in challenged if row["status"] == "unsettled" and row["id"] in known and not _harmless(row, without_effect)]
+    items.extend(_item("completeness", "open", "rule_missing", document_id=row["document_id"],
+                       quote=row["quote"], note=row["reason"]) for row in unused if row["status"] == "rule_missing"
+                 and not any(row["document_id"] == q["document_id"] and row["quote"] in q["quote"] for q in asked))
+    # The model did not resolve an objection of its review, or the review names a datum that the derivation does not have.
+    # The calculation stands and is shown, but nobody can confirm these away.
+    items.extend(_item("completeness", "open", "objection", document_id=row["document_id"], quote=row["quote"],
+                       note=row["description"]) for row in objections)
+    items.extend(_item("completeness", "open", "input_missing", document_id=row.get("document_id"), quote=row.get("quote"),
+                       concept=row.get("concept"), note=row.get("description")) for row in unmet)
+    # Something in the sources or in the known method would give a supporting item another value.
     names = {goal.get("goal_id"): goal.get("target") or {} for goal in goals}
     # Two values for one datum is a fact about the sources. Which one applies is the model's choice, however sure it is.
     others = [dict(id=row["other_value_of"], status="other_value", document_id=row["document_id"], quote=row["quote"],
@@ -173,6 +205,11 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
     challenged = [row if row["status"] == "incomplete" else {**row, "id": row["id"].removesuffix(PARTS)} for row in challenged]
     for row in sorted([*challenged, *others], key=lambda row: row["id"] in names):
         if row.get("effect") == "same_value":
+            continue
+        if row["status"] == "unsettled":
+            _unsettle(items, row, whole=row["id"] in names, harmless=_harmless(row, without_effect))
+            if row in asked:
+                choices.append(row)
             continue
         if row["status"] == "other_value":
             # One passage is one choice for a datum. The result changes with that datum and is not a second choice.

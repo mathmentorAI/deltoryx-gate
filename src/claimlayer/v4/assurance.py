@@ -39,7 +39,7 @@ def _item(link: str, level: str, reason: str, **fields: Any) -> dict[str, Any]:
 
 
 def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
-    """Support of one reading: checked in the text, read from a real quote, or deduced by the model.
+    """Support of one reading: checked in the text, read from a real quote, settled by a written rule, or deduced by the model.
 
     Gate records when the value itself is not in the quote. That alone does not make it a deduction:
     a quote can state a fact in other words, and the schema asks for a declared basis only on yes/no facts.
@@ -47,8 +47,12 @@ def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
     evidence = record.get("evidence") if isinstance(record.get("evidence"), Mapping) else {}
     checks = set(record.get("checks_passed") or ())
     value, basis = record.get("value"), record.get("boolean_basis")
+    rule = record.get("cited_rule")
     if basis == "not_mentioned":
-        level, reason = "unconfirmed", "not_mentioned"
+        # Silence has no meaning of its own. A written rule gives it one. Otherwise only a person can.
+        level, reason = ("cited", "absent_by_rule") if rule else ("unconfirmed", "not_mentioned")
+    elif basis == "not_examined":
+        level, reason = "unconfirmed", "not_examined"
     elif record.get("kind") == "interpreted" and isinstance(value, bool):
         level, reason = ("cited", "stated") if basis == "stated" else ("inferred", basis or "undeclared")
     elif checks & {"owner_unclear", "subjects_undeclared", "event_unclear"}:
@@ -77,6 +81,7 @@ def reading_item(premise_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
                  value=value, unit=record.get("unit"), scale=record.get("scale"), unit_quote=record.get("unit_quote"),
                  entity=str(record.get("entity") or "") or None if reason == "owner_unclear" else None,
                  event=str(record.get("event") or "") or None if reason == "event_unclear" else None,
+                 cited_rule=rule if reason == "absent_by_rule" else None,
                  document_id=evidence.get("document_id"),
                  quote=str(evidence.get("quote") or "") or None,
                  note=str(record.get("basis_note") or "") or None)
@@ -119,9 +124,13 @@ def comparison_item(goal: Mapping[str, Any], chain_level: str) -> dict[str, Any]
 
 def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[str, Mapping[str, Any]]],
                     *, challenged: Sequence[Mapping[str, Any]] = (),
-                    unused: Sequence[Mapping[str, Any]] = (), is_question: bool = False) -> dict[str, Any]:
+                    unused: Sequence[Mapping[str, Any]] = (), without_effect: Sequence[str] = (),
+                    is_question: bool = False) -> dict[str, Any]:
     """Return every supporting item with its level, and the level of the whole chain."""
     items = [reading_item(pid, record) for pid, record in leaves]
+    # Gate repeated the calculation with the opposite reading and the answer is the same, so it does not depend on this one.
+    items = [{**i, "level": "demonstrated", "reason": "same_answer", "doubt": i["reason"]}
+             if i["level"] not in SETTLED and i["claim_id"] in without_effect else i for i in items]
     seen: set[str] = set()
     told: set[str] = set()
     for goal in goals:
@@ -157,11 +166,14 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
     names = {goal.get("goal_id"): goal.get("target") or {} for goal in goals}
     # Two values for one datum is a fact about the sources. Which one applies is the model's choice, however sure it is.
     others = [dict(id=row["other_value_of"], status="other_value", document_id=row["document_id"], quote=row["quote"],
-                   reason=row["reason"]) for row in unused if row["other_value_of"]]
+                   reason=row["reason"], effect=row.get("effect"), value=row.get("value"), unit=row.get("unit"))
+              for row in unused if row["other_value_of"]]
     choices: list[Mapping[str, Any]] = []
     # Any other answer about the parts is an answer about the result.
     challenged = [row if row["status"] == "incomplete" else {**row, "id": row["id"].removesuffix(PARTS)} for row in challenged]
     for row in sorted([*challenged, *others], key=lambda row: row["id"] in names):
+        if row.get("effect") == "same_value":
+            continue
         if row["status"] == "other_value":
             # One passage is one choice for a datum. The result changes with that datum and is not a second choice.
             if any(row["document_id"] == c["document_id"] and (row["quote"] in c["quote"] or c["quote"] in row["quote"])
@@ -181,6 +193,9 @@ def build_assurance(goals: Sequence[Mapping[str, Any]], leaves: Sequence[tuple[s
         fields = dict(claim_id=row["id"], document_id=row["document_id"], quote=row["quote"], note=row["reason"],
                       concept=str(subject.get("concept") or subject.get("predicate") or "") or None,
                       value=subject.get("value"), unit=subject.get("unit"))
+        if row.get("effect") == "same_answer":
+            items.append(_item("reading", "demonstrated", "same_answer", other=row.get("value"), other_unit=row.get("unit"), **fields))
+            continue
         items.append(_item("reading", "inferred", "other_value", **fields) if row["status"] == "other_value"
                      else _item("completeness", "open", row["status"], **fields))
     items.append(_item("calculation", "demonstrated", "recomputed") if goals

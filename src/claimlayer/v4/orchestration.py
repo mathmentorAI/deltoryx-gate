@@ -19,6 +19,7 @@ from .selector_alignment import reviewed_readings
 from .reasoning_state import (resolve_handles, reviewed_registry, unmet_inputs, challenged_items, unused_evidence, partition_assumed_inputs,
                               repair_requirements, extend_registry, public_registry)
 from .assurance import PARTS
+from .relevance import mark_effects
 from .obligations import selector_findings, review_findings, REVIEW_MODE, review_payload
 from .task_interpretation import capture_task
 from .premise_builder import build_premises
@@ -439,6 +440,9 @@ class ClaimVerifier:
                                         proposal['account'],review_input['account_ids'],bundle.payload['sources'])
                                     trial['unused']=unused_evidence(
                                         proposal['unused'],[i for i in review_input['account_ids'] if not i.endswith(PARTS)],bundle.payload['sources'])
+                                    mark_effects(trial,premises.payload['proposed'],documents(bundle),profile.effective_unit_registry(),
+                                                 lambda change: verify_derivation(bundle,task,premises,plan,profile=profile,catalog=self.catalog,
+                                                     verifier_registry=self.verifier_registry,count_definitions=self.count_definitions,what_if=change).payload)
                                     certify(trial,plan.payload,profile.effective_unit_registry())
                                     trial['repair_checks']=list(pending)
                                     trial['objective_progress']=progress(continuity,trial,proposal,profile.effective_unit_registry())

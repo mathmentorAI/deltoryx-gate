@@ -26,16 +26,20 @@ def unmet_inputs(items, sources):
     return result
 
 
+# What the other passage gives for the datum. A review that leaves them out gives Gate nothing to calculate with, so Gate asks.
+OTHER = ('value', 'unit')
+
+
 def challenged_items(items, ids, sources):
     """Check that every item was challenged once and that the passages against it are real.
 
     Whether another passage or a known rule changes an item stays the model's claim.
     """
     docs = {s['document']['document_id']:s['document']['text'] for s in sources}
-    if not isinstance(items, list) or any(not isinstance(row, dict) or set(row)!={
-            'id','status','document_id','quote','reason'} or any(not isinstance(v, str) for v in row.values())
+    if not isinstance(items, list) or any(not isinstance(row, dict) or set(row)-set(OTHER)!={
+            'id','status','document_id','quote','reason'} or any(not isinstance(v, str) for k,v in row.items() if k not in OTHER)
             for row in items):
-        raise ValueError('account needs entries with id, status, document_id, quote and reason')
+        raise ValueError('account needs entries with id, status, value, unit, document_id, quote and reason')
     if sorted(row['id'] for row in items) != sorted(ids):
         raise ValueError(f'account needs exactly one entry for each of: {", ".join(sorted(ids))}')
     open_items = [row for row in items if row['status'] != 'settled']
@@ -55,8 +59,8 @@ def unused_evidence(items, ids, sources):
     if not isinstance(items, list) or len(items)>64:
         raise ValueError('Expected unused list')
     for row in items:
-        if (not isinstance(row, dict) or set(row)!={'document_id','quote','other_value_of','status','reason'}
-                or any(not isinstance(v,str) or (k!='other_value_of' and not v.strip()) for k,v in row.items())
+        if (not isinstance(row, dict) or set(row)-set(OTHER)!={'document_id','quote','other_value_of','status','reason'}
+                or any(not isinstance(v,str) or (k!='other_value_of' and not v.strip()) for k,v in row.items() if k not in OTHER)
                 or row['status'] not in ('no_effect','rule_missing')
                 or row['quote'] not in docs.get(row['document_id'], '')):
             raise ValueError('Each unused passage needs an exact quote, a status and a reason')

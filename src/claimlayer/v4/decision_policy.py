@@ -156,6 +156,25 @@ def _supporting_leaf_records(vp: Mapping[str, Any]) -> list[tuple[str, Mapping[s
     return out
 
 
+def _with_cited_rules(vp: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    """Attach to each reading the rule that says how to treat what the sources do not mention."""
+    rules = {str(r.get("claim_id")): r.get("evidence") or {} for r in vp.get("evidence_checks") or () if isinstance(r, Mapping)}
+    steps = [step for goal in vp.get("goals") or () for step in goal.get("verified_steps") or ()]
+    out = []
+    for pid, record in _supporting_leaf_records(vp):
+        rule = rules.get(str(record.get("default_rule_id")))
+        # The rule that uses a datum does not say what silence about it means. It cannot be its own authority,
+        # and quoting the same passage twice, or a part of it, does not make two rules.
+        own = rule and any(all(rule.get("document_id") == r.get("document_id") and str(rule.get("quote")) in str(r.get("quote"))
+                               for r in (rules.get(str(source), {}) for source in step.get("rule_sources") or ()))
+                           for step in steps if pid in {*map(str, step.get("premises") or ()),
+                                                      *(str(c.get("fact_id")) for c in step.get("applicability") or ())})
+        if rule and not own:
+            record = {**record, "cited_rule": dict(quote=str(rule.get("quote") or "").strip(), document_id=rule.get("document_id"))}
+        out.append((pid, record))
+    return out
+
+
 def _extract_quote_concept_pairs(vp: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Collect ordered quote -> concept pairs (with full quotes and values) for human verification."""
     pairs_out: list[dict[str, Any]] = []
@@ -385,6 +404,8 @@ def format_assurance(assurance: Mapping[str, Any]) -> str:
             text = f"{item.get('concept')} = {_format_pair_value(item.get('value'), item.get('unit'))}"
             if item["reason"] == "not_mentioned":
                 text += " (la fuente no lo menciona)"
+            elif item["reason"] == "not_examined":
+                text += f" (la fuente dice que no se ha examinado: «{item['quote']}»)"
             elif item["reason"] == "owner_unclear":
                 text += f" (el modelo lo atribuye a {item['entity']}; la frase no lo dice)"
             elif item["reason"] == "other_value":
@@ -416,7 +437,15 @@ def format_assurance(assurance: Mapping[str, Any]) -> str:
     unused = "; ".join(f"«{row['quote']}»" for row in assurance.get("unused") or ())
     scales = dict.fromkeys(f"«{i['scale']['quote']}» como × {i['scale']['factor']}" for i in assurance["items"] if i.get("scale"))
     units = dict.fromkeys(f"«{i['unit_quote']}» como {i['unit']}" for i in assurance["items"] if i["reason"] != "unit_inferred" and i.get("unit_quote"))
-    return (head + (f" Unidad leída por el modelo: {'; '.join(units)}." if units else "") + (f" Escala leída por el modelo: {'; '.join(scales)}." if scales else "") + (" De ello depende: " + "; ".join(items) + "." if items else "")
+    ruled: dict[str, list[str]] = {}
+    for item in assurance["items"]:
+        if item["reason"] == "absent_by_rule":
+            ruled.setdefault(item["cited_rule"]["quote"], []).append(str(item.get("concept")))
+    rules = "".join(f" Ausente según la regla «{quote}»: {', '.join(names)}." for quote, names in ruled.items())
+    same = dict.fromkeys(f"{i.get('concept')}" + (f" («{i['quote']}»)" if i.get("quote") else "")
+                         for i in assurance["items"] if i["reason"] == "same_answer")
+    rules += f" Gate ha repetido la cuenta con el otro valor y la respuesta no cambia: {'; '.join(same)}." if same else ""
+    return (head + rules + (f" Unidad leída por el modelo: {'; '.join(units)}." if units else "") + (f" Escala leída por el modelo: {'; '.join(scales)}." if scales else "") + (" De ello depende: " + "; ".join(items) + "." if items else "")
             + (f" Consta, pero ninguna regla lo usa: {unused}." if unused else "") + _NOT_EXAMINED_SUMMARY)
 
 
@@ -647,7 +676,8 @@ def decide(context: ContextBundle, task: TaskSpec | None, verification: Verifica
         escalation_category = 'unmentioned_assumptions'
         reasons.append('UNMENTIONED_ASSUMPTIONS_REQUIRE_REVIEW')
     is_question = bool(state and state['response_kind'] == 'question')
-    assurance = (build_assurance(goals, _supporting_leaf_records(vp), challenged=vp.get('challenged') or (), unused=vp.get('unused') or (),
+    assurance = (build_assurance(goals, _with_cited_rules(vp), challenged=vp.get('challenged') or (), unused=vp.get('unused') or (),
+                                 without_effect=vp.get('readings_without_effect') or (),
                                  is_question=is_question)
                  if disposition in ('INFORM', 'PASS') and vp['derivation_status'] == 'valid' else None)
     semantic_review_val = vp.get('semantic_review', 'not_assessed')

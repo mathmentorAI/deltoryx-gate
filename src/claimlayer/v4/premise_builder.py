@@ -49,12 +49,12 @@ REPAIR_GUIDANCE={
     'DIFF_PRESENCE_SIDE_MISMATCH':'The declared side conflicts with the cited lines. Choose the intended range and its actual side; do not relabel removed or context lines as added.',
     'DIFF_PRESENCE_INVALID_SIDE':'Use side=added, removed or context, or omit it only for a range that unambiguously identifies one file and one side.',
     'UNKNOWN_PREMISE_KIND':'Premise kind MUST be one of "literal", "interpreted", "quote", or "diff_presence" (never "fact" or "claim"; "fact" is only for task.goals[].kind).',
-    'INVALID_BOOLEAN_BASIS':'boolean_basis is allowed only on interpreted boolean premises and must be "stated", "inferred", or "not_mentioned".',
-    'MISSING_BASIS_NOTE':'boolean_basis="inferred" requires a nonempty basis_note explaining the inference from the cited quote.',
+    'INVALID_BOOLEAN_BASIS':'boolean_basis is allowed only on interpreted boolean premises and must be "stated", "inferred", "not_mentioned" or "not_examined".',
+    'MISSING_BASIS_NOTE':'boolean_basis="inferred" or "not_examined" requires a nonempty basis_note explaining the reading of the cited quote.',
     'INVALID_DEFAULT_RULE_REFERENCE':'default_rule_id is allowed only with boolean_basis="not_mentioned" and must reference an admitted quote premise.',
 }
 
-BOOLEAN_BASES = ('stated', 'inferred', 'not_mentioned')
+BOOLEAN_BASES = ('stated', 'inferred', 'not_mentioned', 'not_examined')
 
 
 def _reference(raw,doc):
@@ -137,7 +137,7 @@ def bind_premise(raw: Mapping[str,Any], docs: Mapping[str,SourceDocument], regis
     elif boolean_basis is not None:
         if boolean_basis not in BOOLEAN_BASES:
             raise ValueError('INVALID_BOOLEAN_BASIS')
-        if boolean_basis == 'inferred' and (not isinstance(basis_note, str) or not basis_note):
+        if boolean_basis in ('inferred', 'not_examined') and (not isinstance(basis_note, str) or not basis_note):
             raise ValueError('MISSING_BASIS_NOTE')
         if boolean_basis != 'not_mentioned' and default_rule_id is not None:
             raise ValueError('INVALID_DEFAULT_RULE_REFERENCE')

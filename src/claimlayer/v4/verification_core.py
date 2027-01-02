@@ -201,8 +201,12 @@ def _signature(node, predicate):
 
 def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseSet, plan: DerivationPlan,
                       *, profile: Any, catalog: OperationCatalog=DEFAULT_OPERATION_CATALOG,
-                      verifier_registry=None, count_definitions=None) -> VerificationReceipt:
-    """No semantic comparison to original_claim. Formal inputs are untrusted and rechecked."""
+                      verifier_registry=None, count_definitions=None,
+                      what_if: Mapping[str, Mapping[str, Any]] | None = None) -> VerificationReceipt:
+    """No semantic comparison to original_claim. Formal inputs are untrusted and rechecked.
+
+    what_if replaces checked data with other values, to see whether the answer depends on them. It never supports a result.
+    """
     start=time.monotonic();issues=[];registry=profile.effective_unit_registry();docs=documents(context)
     def bad(code,message,owner='planning',**details):
         return problem(code,message,stage='verification',detected_by='verification_core',repair_owner=owner,**details)
@@ -233,6 +237,7 @@ def verify_derivation(context: ContextBundle, task: TaskSpec, premises: PremiseS
                 )
     if canonical(list(records.values()))!=canonical(premises.payload.get('admitted',[])):
         issues.append(bad('PREMISE_ARTIFACT_MISMATCH','Stored premise values do not match independent source checks','premises'))
+    records.update(what_if or {})
     measurements = measurement_groups(records,registry)
     for check in measurements:
         if check['relation'] in ('unresolved','inconsistent'):

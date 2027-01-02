@@ -1240,7 +1240,7 @@ def _classify_grade_e_premise(premise_id: str, record: Mapping[str, Any]) -> dic
         if isinstance(value, bool):
             code, priority = "interpreted_boolean", "high"
             bb = record.get("boolean_basis")
-            if bb in ("stated", "inferred", "not_mentioned"):
+            if bb in ("stated", "inferred", "not_mentioned", "not_examined"):
                 yes_no_basis = str(bb)
             else:
                 yes_no_basis = "not_mentioned" if record.get("diff_presence") == "absent" else "undetermined"
